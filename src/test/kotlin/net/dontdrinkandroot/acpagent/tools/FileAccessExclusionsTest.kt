@@ -2,12 +2,14 @@ package net.dontdrinkandroot.acpagent.tools
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import net.dontdrinkandroot.acpagent.spec.Pins
 
 @Pins("configuration", "The project overlay may only extend permissions")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
+@Pins("file-tools", "Glob groups alternate between branches")
 @Pins("run-configurations", "The generic file tools cannot write the configuration file")
 class FileAccessExclusionsTest {
 
@@ -74,6 +76,22 @@ class FileAccessExclusionsTest {
         assertEquals("secrets/**", exclusions.matchingRule("secrets/api/key.txt"))
         assertEquals("secrets/**", exclusions.matchingRule("secrets/key.txt"))
         assertNull(exclusions.matchingRule("src/secrets/api/key.txt"))
+    }
+
+    @Test
+    fun `rules share the alternating grammar`() {
+        val exclusions = FileAccessExclusions.of(listOf("*.{env,secret}"))
+        assertEquals("*.{env,secret}", exclusions.matchingRule("deep/secrets.env"))
+        assertEquals("*.{env,secret}", exclusions.matchingRule("config.secret"))
+        assertNull(exclusions.matchingRule("config.public"))
+    }
+
+    @Test
+    fun `a negating rule is refused at load`() {
+        // The policy is a deny list: a negated rule would deny everything but its pattern.
+        val error = assertFailsWith<IllegalArgumentException> { FileAccessExclusions.of(listOf("!vendor/**")) }
+        assertTrue(error.message!!.contains("!vendor/**"), error.message)
+        assertTrue(error.message!!.contains("must not negate"), error.message)
     }
 
     @Test

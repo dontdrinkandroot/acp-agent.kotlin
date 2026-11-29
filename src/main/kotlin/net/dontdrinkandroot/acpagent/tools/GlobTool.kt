@@ -7,12 +7,16 @@ import kotlinx.serialization.json.JsonObject
 public class GlobTool : AgentTool {
     override val name = "glob"
     override val description =
-        "Find files matching a glob pattern (e.g. src/**/*.kt) under a directory. " +
-                "Files matching an exclusion rule are omitted."
+        "Find files matching a glob pattern under a directory. .git directories, symlinks and files " +
+                "matching an exclusion rule are skipped; no ignore file is consulted as a rule."
     override val kind = ToolKind.SEARCH
     override val mutating = false
     override val parameters: JsonObject = jsonSchema(
-        required("pattern", PropType.STRING, "Glob pattern (e.g. src/**/*.kt); ** crosses directory boundaries."),
+        required(
+            "pattern",
+            PropType.STRING,
+            "Glob pattern for file selection. $FILE_SELECTION_GRAMMAR $SEARCH_NOTE_HINT",
+        ),
         optional(
             "path",
             PropType.STRING,
@@ -29,16 +33,38 @@ public class GlobTool : AgentTool {
         val root = absoluteToolPath(context.cwd, rawRoot)
         val pattern = arguments.stringArg("pattern") ?: return ToolResult(arguments.argError("pattern"), true)
         return executeSafely("Glob failed") {
-            val regex = globToRegex(pattern)
-            val base = Path(root)
             searchRootError(root)?.let { return@executeSafely ToolResult(it, true) }
+            val selection = GlobPattern.parse(pattern)
+            val candidates = SearchCandidates(root, context.cwd)
+            val counters = SearchCounters()
             val results = mutableListOf<String>()
-            walk(base, 0) { f ->
-                if (context.fileExclusions.matchingRuleForPath(context.cwd, f.toString()) != null) return@walk
-                val rel = relativeToRoot(root, f.toString())
-                if (regex.matches(rel)) results += rel
+            walk(
+                Path(root), 0, counters,
+                prunesDirectory = { entry ->
+                    selection.prunesDirectory(candidates.forPath(entry.toString()), entry.name)
+                },
+            ) { file ->
+                counters.filesConsidered++
+                val pathCandidates = candidates.forPath(file.toString())
+                if (context.fileExclusions.matchingRuleForPath(context.cwd, file.toString()) != null) {
+                    counters.excluded++
+                    return@walk
+                }
+                if (!selection.selects(pathCandidates, file.name)) {
+                    counters.rejectedByPattern++
+                    return@walk
+                }
+                results += pathCandidates.first()
             }
-            ToolResult(formatCappedListing(results))
+            val listing = formatCappedListing(results)
+            // A rejected file *is* the shape of a non-empty listing, so only an
+            // empty one carries the note - and a listing shares its renderer
+            // with list_dir, which stays note-free.
+            if (results.isEmpty()) {
+                ToolResult("$listing\n...(${counters.emptyResultNote(includeContentBuckets = false)})")
+            } else {
+                ToolResult(listing)
+            }
         }
     }
 }

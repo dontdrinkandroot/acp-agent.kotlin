@@ -12,7 +12,8 @@ public class GrepTool : AgentTool {
     override val description =
         "Search file contents for a regex pattern. The search path may be a directory (searched recursively) " +
                 "or a single file (only that file is searched; the glob filter is ignored). " +
-                "Files matching an exclusion rule are skipped; binary files are skipped."
+                "Binary files, symlinks, .git directories and files matching an exclusion rule are skipped; " +
+                "no ignore file is consulted as a rule."
     override val kind = ToolKind.SEARCH
     override val mutating = false
     override val parameters: JsonObject = jsonSchema(
@@ -26,7 +27,8 @@ public class GrepTool : AgentTool {
         optional(
             "glob",
             PropType.STRING,
-            "Optional glob filter; only files matching it are searched. Ignored when the search path is a single file."
+            "Optional filter selecting which files are searched; ignored when the search path is a single file. " +
+                    FILE_SELECTION_GRAMMAR + " " + SEARCH_NOTE_HINT,
         ),
     )
 
@@ -43,10 +45,13 @@ public class GrepTool : AgentTool {
         return executeSafely("Grep failed") {
             val meta = SystemFileSystem.metadataOrNull(Path(path))
                 ?: return@executeSafely ToolResult("Path not found: $path", true)
+            if (meta.isDirectory) searchRootError(path)?.let { return@executeSafely ToolResult(it, true) }
+            // Validation is ordered (root, then regex, then pattern) so a call
+            // with several mistakes is told about the one it must fix first. On
+            // a single-file path the filter is ignored without being parsed.
             val regex = Regex(pattern)
             if (meta.isDirectory) {
-                searchRootError(path)?.let { return@executeSafely ToolResult(it, true) }
-                searchDirectory(path, regex, glob, context)
+                searchDirectory(path, regex, glob?.takeIf { it.isNotEmpty() }, context)
             } else {
                 searchSingleFile(path, rawPath, regex, context)
             }
@@ -55,49 +60,71 @@ public class GrepTool : AgentTool {
 
     /**
      * The recursive directory search. Unreadable subdirectories mid-walk are
-     * silently pruned (the walk-time swallow is deliberate); only the root is
-     * validated loudly.
+     * counted instead of failing (only the root is validated loudly). Each
+     * visited file lands in exactly one bucket of the note.
      */
     private fun searchDirectory(root: String, regex: Regex, glob: String?, context: ToolContext): ToolResult {
-        val fileFilter = glob?.let { globToRegex(it) }
-        val base = Path(root)
-        var skippedBinaryOrExcluded = 0
+        val filter = glob?.let { GlobPattern.parse(it) }
+        val candidates = SearchCandidates(root, context.cwd)
+        val counters = SearchCounters()
         // Bounded as the walk goes: only the first MAX_MATCHES matches by
         // path/line are kept, so a broad pattern over a large tree cannot grow
         // the tool's memory with the repository instead of with its output.
         val matches = BoundedMatches(MAX_MATCHES)
-        walk(base, 0) { f ->
-            if (context.fileExclusions.matchingRuleForPath(context.cwd, f.toString()) != null) {
-                skippedBinaryOrExcluded++
+        walk(
+            Path(root), 0, counters,
+            prunesDirectory = { entry ->
+                filter != null && filter.prunesDirectory(candidates.forPath(entry.toString()), entry.name)
+            },
+        ) { file ->
+            counters.filesConsidered++
+            val pathCandidates = candidates.forPath(file.toString())
+            val label = pathCandidates.first()
+            if (context.fileExclusions.matchingRuleForPath(context.cwd, file.toString()) != null) {
+                counters.excluded++
                 return@walk
             }
-            val rel = relativeToRoot(root, f.toString())
-            if (fileFilter != null && !fileFilter.matches(rel)) return@walk
+            if (filter != null && !filter.selects(pathCandidates, file.name)) {
+                counters.rejectedByPattern++
+                return@walk
+            }
             // Early exit: once the cap is full, a file sorting after the
             // largest kept match cannot contribute, so its read and regex scan
             // are skipped. How much this saves depends on the walk order (which
             // is filesystem-dependent); the kept set does not. Because this
             // check runs before the read/binary checks, a late-sorting binary
-            // file is cap-pruned instead of counted in the skip note.
-            if (!matches.admits(rel)) return@walk
-            // The scan stages its matches and discards them when the file
-            // turns out binary (NUL sniff over the whole file, issue #24).
-            val scan = scanStagedMatches(f, rel, regex) ?: return@walk
-            if (scan.binary) {
-                skippedBinaryOrExcluded++
+            // file is cap-pruned instead of counted in the note.
+            if (!matches.admits(label)) {
+                counters.filesNotReadAtMatchCap++
                 return@walk
             }
+            // The scan stages its matches and discards them when the file
+            // turns out binary (NUL sniff over the whole file, issue #24).
+            val scan = scanStagedMatches(file, label, regex)
+            if (scan == null) {
+                counters.unreadable++
+                return@walk
+            }
+            if (scan.binary) {
+                counters.binary++
+                return@walk
+            }
+            // A file whose own staging overflowed was truncated even when the
+            // global set had room for everything it kept.
+            if (scan.matches.capReached) counters.matchCapReached = true
+            counters.searched++
             scan.matches.toSortedList().forEach { matches.add(it) }
         }
+        counters.matchCapReached = counters.matchCapReached || matches.capReached
         val rendered = matches.toSortedList().map { "${it.path}:${it.line}:${it.text}" }
-        return ToolResult(renderMatches(rendered) + skipSuffix(skippedBinaryOrExcluded))
+        return ToolResult(renderMatchOutput(rendered, counters))
     }
 
     /**
      * Searches a single explicitly named file (ripgrep model): the glob filter
      * does not apply to an explicit file path; exclusion rules and symlinks
      * are refused; an unreadable or binary file is reported through
-     * the shared skip note instead of a bare "No matches". Match lines echo
+     * the shared note instead of a bare "No matches". Match lines echo
      * the path argument as given.
      */
     private fun searchSingleFile(
@@ -111,46 +138,54 @@ public class GrepTool : AgentTool {
         // checked in execute() (directory roots follow the walk-side rules).
         val target = resolveToolTarget(context, path)
         if (target is ToolTarget.Rejected) return target.error
+        val counters = SearchCounters().apply { filesConsidered = 1 }
         val scan =
             if (Files.isReadable(NioPath.of(path))) scanStagedMatches(Path(path), rawPath, regex) else null
-        if (scan == null || scan.binary) {
+        if (scan == null) {
+            counters.unreadable++
+            return ToolResult(renderMatchOutput(emptyList(), counters))
+        }
+        if (scan.binary) {
             // Binary content (NUL sniff) would surface mojibake matches; a
             // named-but-unsearchable file must not read as a bare "No matches".
-            return ToolResult("No matches" + skipSuffix(1))
+            counters.binary++
+            return ToolResult(renderMatchOutput(emptyList(), counters))
         }
+        counters.searched++
+        counters.matchCapReached = scan.matches.capReached
         val rendered = scan.matches.toSortedList().map { "${it.path}:${it.line}:${it.text}" }
-        return ToolResult(renderMatches(rendered))
+        return ToolResult(renderMatchOutput(rendered, counters))
     }
-
-    /**
-     * Streams [file] line by line and stages at most [MAX_MATCHES] matches of
-     * [regex] labeled with [pathLabel] (issue #24: no whole-file
-     * materialization). Matching runs on each line's kept prefix
-     * ([MAX_LINE_ACCUMULATION_BYTES], see [StreamingLineReader]) - a match
-     * past the cap inside one line is the documented trade-off. A NUL byte
-     * anywhere in the file (including clamped tails) marks it binary and the
-     * staged matches are discarded by the caller. Null when the file cannot
-     * be read (skipped silently like before).
-     */
-    private fun scanStagedMatches(file: Path, pathLabel: String, regex: Regex): StagedScan? = runCatching {
-        val staged = BoundedMatches(MAX_MATCHES)
-        val reader = StreamingLineReader(file)
-        try {
-            while (!reader.sawNul) {
-                // readLine() advances lineNumber past the line it returns, so
-                // the number of the line being read must be captured first.
-                val lineNumber = reader.lineNumber
-                val line = reader.readLine() ?: break
-                if (regex.containsMatchIn(line.text)) {
-                    staged.add(GrepMatch(pathLabel, lineNumber, truncateMatchLine(line.text)))
-                }
-            }
-            StagedScan(binary = reader.sawNul, matches = staged)
-        } finally {
-            reader.close()
-        }
-    }.getOrNull()
 }
+
+/**
+ * Streams [file] line by line and stages at most [MAX_MATCHES] matches of
+ * [regex] labeled with [pathLabel] (issue #24: no whole-file
+ * materialization). Matching runs on each line's kept prefix
+ * ([MAX_LINE_ACCUMULATION_BYTES], see [StreamingLineReader]) - a match
+ * past the cap inside one line is the documented trade-off. A NUL byte
+ * anywhere in the file (including clamped tails) marks it binary and the
+ * staged matches are discarded by the caller. Null when the file cannot
+ * be read.
+ */
+private fun scanStagedMatches(file: Path, pathLabel: String, regex: Regex): StagedScan? = runCatching {
+    val staged = BoundedMatches(MAX_MATCHES)
+    val reader = StreamingLineReader(file)
+    try {
+        while (!reader.sawNul) {
+            // readLine() advances lineNumber past the line it returns, so
+            // the number of the line being read must be captured first.
+            val lineNumber = reader.lineNumber
+            val line = reader.readLine() ?: break
+            if (regex.containsMatchIn(line.text)) {
+                staged.add(GrepMatch(pathLabel, lineNumber, truncateMatchLine(line.text)))
+            }
+        }
+        StagedScan(binary = reader.sawNul, matches = staged)
+    } finally {
+        reader.close()
+    }
+}.getOrNull()
 
 /** Result of [GrepTool] staging: the per-file matches plus the binary verdict. */
 private class StagedScan(val binary: Boolean, val matches: BoundedMatches)
@@ -165,13 +200,24 @@ internal data class GrepMatch(val path: String, val line: Int, val text: String)
  * applied). The kept set is exactly the sorted prefix the cap renders, so
  * bounding the collection does not change the output. [admits] is the walk's
  * early exit over the same invariant.
+ *
+ * Both eviction paths - a new match pushed past the limit in [add] and a file
+ * refused by [admits] - set [capReached], so a truncated answer can never go
+ * unmarked. The reverse is not guaranteed: the marker reports where the search
+ * stopped, not how much it dropped.
  */
 internal class BoundedMatches(private val limit: Int) {
     private val kept = sortedSetOf(MATCH_ORDER)
 
+    var capReached = false
+        private set
+
     fun add(match: GrepMatch) {
         kept.add(match)
-        if (kept.size > limit) kept.remove(kept.last())
+        if (kept.size > limit) {
+            kept.remove(kept.last())
+            capReached = true
+        }
     }
 
     /**
@@ -180,7 +226,11 @@ internal class BoundedMatches(private val limit: Int) {
      * paths at or before the largest kept match (whose earlier lines may still
      * sort into the prefix).
      */
-    fun admits(relativePath: String): Boolean = kept.size < limit || relativePath <= kept.last().path
+    fun admits(relativePath: String): Boolean {
+        if (kept.size < limit || relativePath <= kept.last().path) return true
+        capReached = true
+        return false
+    }
 
     fun toSortedList(): List<GrepMatch> = kept.toList()
 
@@ -195,8 +245,12 @@ private const val MAX_MATCH_LINE_CHARS = 500
 private fun truncateMatchLine(line: String): String =
     if (line.length > MAX_MATCH_LINE_CHARS) line.take(MAX_MATCH_LINE_CHARS) + "..." else line
 
-private fun renderMatches(matches: List<String>): String =
-    matches.joinToString("\n").ifEmpty { "No matches" }
-
-private fun skipSuffix(count: Int): String =
-    if (count > 0) "\n...($count binary or excluded files skipped)" else ""
+/**
+ * Renders the result: the match lines, or `No matches` plus the full note (an
+ * empty result always explains itself). A non-empty body carries only the
+ * withheld part of the note, and a clean result stays bare.
+ */
+private fun renderMatchOutput(matches: List<String>, counters: SearchCounters): String {
+    val body = matches.joinToString("\n")
+    return if (body.isEmpty()) "No matches\n...(${counters.emptyResultNote()})" else body + counters.withheldNote()
+}

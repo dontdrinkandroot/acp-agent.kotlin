@@ -12,9 +12,9 @@ private val logger = KotlinLogging.logger {}
 /**
  * The shared search/list/tree-walk infrastructure of the path tools
  * (glob/grep/list_dir plus the tree-diff walkers of the move/delete tools):
- * the walker, the glob matcher, search-root validation and the capped listing
- * convention. Tool classes call these; the policies they implement live here
- * so the directory-consuming tools cannot drift apart (issue #82).
+ * the walker, search-root validation, the search candidates and the capped
+ * listing convention. Tool classes call these; the policies they implement
+ * live here so the directory-consuming tools cannot drift apart (issue #82).
  */
 
 internal const val MAX_LISTING_ENTRIES = 500
@@ -23,7 +23,8 @@ internal const val MAX_LISTING_ENTRIES = 500
  * Renders [results] as the capped listing convention shared by the
  * listing/search tools: sorted, at most [MAX_LISTING_ENTRIES] entries, a
  * `...(N more entries omitted)` suffix when entries were dropped, "No matches"
- * when empty.
+ * when empty. `list_dir` uses it without any walk note: an exclusion is a
+ * stated policy, not a per-result diagnostic.
  */
 internal fun formatCappedListing(results: Collection<String>): String {
     val sorted = results.sorted()
@@ -36,14 +37,33 @@ internal fun formatCappedListing(results: Collection<String>): String {
 }
 
 /**
- * Renders [path] relative to [root]; the form the glob patterns and the
- * file-filter match against. Absolute results (a symlinked root resolved
- * outside) keep their absolute form so the match still sees the escape.
+ * The candidate strings a file-selection pattern is matched against, in a
+ * fixed order whose first element is the anchor.
+ *
+ * The candidates are the path relative to the search root and, only when the
+ * root lies inside the session cwd, the path relative to the cwd. A root
+ * outside the cwd contributes no cwd candidate: a disjoint root has no relative
+ * form and an ancestor root's form begins with `..`, which no pattern spells -
+ * synthesizing an absolute candidate would only make the result depend on how
+ * the caller spelled the root.
  */
-internal fun relativeToRoot(root: String, path: String): String {
-    val rootPath = NioPath.of(root).toAbsolutePath().normalize()
-    val abs = NioPath.of(path).toAbsolutePath().normalize()
-    return if (abs.startsWith(rootPath)) rootPath.relativize(abs).toString() else abs.toString()
+internal class SearchCandidates(root: String, cwd: String) {
+    private val rootPath = NioPath.of(root).toAbsolutePath().normalize()
+    private val cwdPath = NioPath.of(cwd).toAbsolutePath().normalize()
+    private val rootInsideCwd = rootPath.startsWith(cwdPath)
+
+    /**
+     * The ordered candidates for [path]; the root-relative form (absolute when
+     * a symlinked root resolved outside) always leads.
+     */
+    fun forPath(path: String): List<String> {
+        val absolute = NioPath.of(path).toAbsolutePath().normalize()
+        val rootRelative =
+            if (absolute.startsWith(rootPath)) rootPath.relativize(absolute).toString() else absolute.toString()
+        if (!rootInsideCwd) return listOf(rootRelative)
+        val cwdRelative = cwdPath.relativize(absolute).toString()
+        return if (cwdRelative == rootRelative) listOf(rootRelative) else listOf(rootRelative, cwdRelative)
+    }
 }
 
 /**
@@ -63,20 +83,46 @@ internal fun searchRootError(root: String): String? {
  * inside the search root could otherwise smuggle reads or listings outside the
  * project the permission flow approved. `.git` directories are skipped at any
  * depth (packed object files would flood a content search with binary noise).
+ * These two are the only skips by name - no ignore file is consulted as a rule
+ * and a hidden file is visited like any other.
+ *
+ * [prunesDirectory] is the caller's pattern-based prune: a directory it selects
+ * is not entered, so a negative pattern costs nothing on a large tree.
+ *
+ * Every skip is counted by its own reason in [counters], so an empty result can
+ * say why it is empty.
  */
 internal fun walk(
     dir: Path,
     depth: Int,
-    visit: (Path) -> Unit
+    counters: SearchCounters,
+    prunesDirectory: (Path) -> Boolean,
+    visit: (Path) -> Unit,
 ) {
-    if (depth > MAX_WALK_DEPTH) return
-    val entries = runCatching { SystemFileSystem.list(dir) }.getOrNull() ?: return
+    if (depth > MAX_WALK_DEPTH) {
+        counters.directoriesNotEntered++
+        return
+    }
+    val entries = runCatching { SystemFileSystem.list(dir) }.getOrNull()
+    if (entries == null) {
+        counters.directoriesNotEntered++
+        return
+    }
     for (entry in entries) {
-        if (isSymbolicLink(entry.toString())) continue
-        if (entry.name == GIT_DIR) continue
-        val meta = SystemFileSystem.metadataOrNull(entry)
-        if (meta?.isDirectory == true) {
-            walk(entry, depth + 1, visit)
+        if (isSymbolicLink(entry.toString())) {
+            counters.symlinks++
+            continue
+        }
+        if (entry.name == GIT_DIR) {
+            counters.gitEntries++
+            continue
+        }
+        if (SystemFileSystem.metadataOrNull(entry)?.isDirectory == true) {
+            if (prunesDirectory(entry)) {
+                counters.directoriesPrunedByPattern++
+                continue
+            }
+            walk(entry, depth + 1, counters, prunesDirectory, visit)
         } else {
             visit(entry)
         }
@@ -85,37 +131,6 @@ internal fun walk(
 
 internal const val MAX_WALK_DEPTH = 64
 internal const val GIT_DIR = ".git"
-
-internal fun globToRegex(glob: String): Regex {
-    val sb = StringBuilder("^")
-    var i = 0
-    while (i < glob.length) {
-        when (val c = glob[i]) {
-            '*' -> when {
-                i + 1 < glob.length && glob[i + 1] == '*' && i + 2 < glob.length && glob[i + 2] == '/' -> {
-                    sb.append("(?:.*/)?")
-                    i += 3
-                    continue
-                }
-
-                i + 1 < glob.length && glob[i + 1] == '*' -> {
-                    sb.append(".*")
-                    i += 2
-                    continue
-                }
-
-                else -> sb.append("[^/]*")
-            }
-
-            '?' -> sb.append("[^/]")
-            '.', '(', ')', '+', '|', '^', '$', '@', '%', '{', '}', '[', ']', '\\' -> sb.append('\\').append(c)
-            else -> sb.append(c)
-        }
-        i++
-    }
-    sb.append("$")
-    return Regex(sb.toString())
-}
 
 /**
  * The regular files under [root] for tree diffs, in deterministic sorted path

@@ -273,6 +273,13 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   the session store reuses the instance.
 - **Stale e2e binary**: a single test run from the IDE against an old `installDist` validates
   stale sources - re-link first.
+- **One file-selection grammar** (`tools/GlobGrammar.kt`) serves `grep`'s filter, `glob`'s
+  `pattern` and the exclusion rules, which must be positive (a negating rule is refused at load).
+  Candidates are the root-relative path plus the cwd-relative one when the root lies inside it; a
+  branch without `/` tests the basename, a leading `/` pins to the anchor, a leading `!` always
+  negates. `.git` and symlinks are the only skips by name - a negated branch also prunes a
+  matching directory entry, and no ignore file is a rule. `SearchCounters` renders the one result
+  note: always on an empty result, on a hit only what was withheld.
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile` and `openspec/**` do).

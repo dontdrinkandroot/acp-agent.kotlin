@@ -14,11 +14,11 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 import com.agentclientprotocol.model.*
 
 /**
- * Black-box file-access exclusions (the fixed `.env*.local` secret rule and the
- * `.ai/run.json` privilege-boundary rule, issue #70):
- * direct-target tool calls on an excluded file fail loudly without reading it
- * (no client fs proxy round trip, no permission prompt), and listings/searches
- * hide excluded entries instead of surfacing their existence.
+ * Black-box file-access exclusions (the fixed default rule set, including the
+ * `.env*.local` secret rule, issue #70): direct-target tool calls on an excluded
+ * file fail loudly without reading it (no client fs proxy round trip, no
+ * permission prompt), and listings/searches hide excluded entries instead of
+ * surfacing their existence.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
 @Pins("configuration", "The project overlay may only extend permissions")

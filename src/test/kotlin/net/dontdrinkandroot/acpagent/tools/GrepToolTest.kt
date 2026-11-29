@@ -16,6 +16,11 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 @Pins("file-tools", "Listing and searching bound their results and hide excluded files")
 @Pins("file-tools", "Walks never follow discovered symlinks or enter .git")
 @Pins("file-tools", "grep accepts a single file as its path, glob does not")
+@Pins("file-tools", "Glob patterns anchor by path separator")
+@Pins("file-tools", "Glob groups alternate between branches")
+@Pins("file-tools", "A leading bang negates the pattern")
+@Pins("file-tools", "Unsupported glob syntax fails loudly")
+@Pins("file-tools", "A search result says what it withholds")
 class GrepToolTest {
 
     @Test
@@ -47,7 +52,7 @@ class GrepToolTest {
         )
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "^$") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
-        assertEquals("No matches", grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 searched)", grep.text)
     }
 
     @Test
@@ -64,7 +69,7 @@ class GrepToolTest {
             testContext(dir)
         )
         assertFalse(grep.isError, grep.text)
-        assertEquals("No matches", grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 searched)", grep.text)
     }
 
     @Test
@@ -92,7 +97,8 @@ class GrepToolTest {
             testContext(dir)
         )
         assertFalse(empty.isError, empty.text)
-        assertEquals("No matches", empty.text)
+        // An empty file is still a considered, searched file.
+        assertEquals("No matches\n...(1 file considered; 1 searched)", empty.text)
     }
 
     @Test
@@ -130,6 +136,61 @@ class GrepToolTest {
         )
         assertTrue(result.isError)
         assertEquals("Path not found: /nonexistent-root", result.text)
+    }
+
+    @Test
+    fun `an unusable root wins over a syntax error in the filter`() = runBlocking {
+        // Validation order: root, then regex, then the file-selection pattern.
+        val result = GrepTool().execute(
+            buildJsonObject {
+                put("path", "/nonexistent-root")
+                put("pattern", "[invalid")
+                put("glob", "*.js,*.ts")
+            },
+            testContext("/tmp"),
+        )
+        assertTrue(result.isError)
+        assertEquals("Path not found: /nonexistent-root", result.text)
+    }
+
+    @Test
+    fun `the regex outranks the filter`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/a.txt"); put("content", "needle") },
+            testContext(dir)
+        )
+        val result = GrepTool().execute(
+            buildJsonObject {
+                put("path", dir)
+                put("pattern", "[invalid")
+                put("glob", "*.js,*.ts")
+            },
+            testContext(dir),
+        )
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("Grep failed"), result.text)
+        assertFalse(
+            result.text.contains("file-selection pattern"),
+            "the regex error must win over the filter error: ${result.text}",
+        )
+    }
+
+    @Test
+    fun `grep fails loudly on an unsupported filter`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/a.txt"); put("content", "needle") },
+            testContext(dir)
+        )
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "[ab].txt") },
+            testContext(dir),
+        )
+        assertTrue(grep.isError, "an unsupported filter must fail instead of matching nothing: ${grep.text}")
+        assertTrue(grep.text.contains("'[ab].txt'"), grep.text)
+        assertTrue(grep.text.contains("character classes"), grep.text)
     }
 
     @Test
@@ -200,6 +261,22 @@ class GrepToolTest {
     }
 
     @Test
+    fun `a filter on a single-file path is not parsed`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/a.txt"); put("content", "needle") },
+            testContext(dir),
+        )
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/a.txt"); put("pattern", "needle"); put("glob", "[malformed") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, "the filter cannot select anything on a named file: ${grep.text}")
+        assertEquals("$dir/a.txt:1:needle", grep.text)
+    }
+
+    @Test
     fun `grep refuses an excluded file as path`() = runBlocking {
         val dir = tmpDir()
         java.io.File(dir, ".env.local").writeText("SECRET=needle")
@@ -249,13 +326,13 @@ class GrepToolTest {
             testContext(dir)
         )
         assertFalse(grep.isError, "a binary file must be skipped, not an error: ${grep.text}")
-        assertEquals("No matches\n...(1 binary or excluded files skipped)", grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 binary)", grep.text)
     }
 
     /**
      * The 1 MB skip is gone (issue #24): a large single file is searched like
      * any other (its single giant line clamps visibly), while an unreadable
-     * one is still reported through the skip note.
+     * one is still reported through the note.
      */
     @Test
     fun `grep searches a large file as path and skips an unreadable one with the note`() = runBlocking {
@@ -283,7 +360,7 @@ class GrepToolTest {
                 testContext(dir)
             )
             assertFalse(locked.isError, "an unreadable file must be skipped, not an error: ${locked.text}")
-            assertEquals("No matches\n...(1 binary or excluded files skipped)", locked.text)
+            assertEquals("No matches\n...(1 file considered; 1 unreadable)", locked.text)
         }
     }
 
@@ -328,7 +405,26 @@ class GrepToolTest {
             testContext(dir)
         )
         assertFalse(grep.isError, grep.text)
-        assertEquals(500, grep.text.split("\n").size, "the walk-mode match cap applies to single files, too")
+        val lines = grep.text.split("\n")
+        assertEquals(501, lines.size, "500 matches plus the note")
+        // 600 matches inside one file are truncated, so the answer must say so.
+        assertEquals("...(match cap reached)", lines.last())
+    }
+
+    @Test
+    fun `a single file's overflow marks a directory search as capped`() = runBlocking {
+        val dir = tmpDir()
+        // One file only: a second one could be refused at the full cap depending
+        // on the filesystem's walk order, which would add the "not read" counter
+        // and make the expected note depend on that order.
+        java.io.File(dir, "a.txt").writeText("hit\n".repeat(600))
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "hit") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        val lines = grep.text.split("\n")
+        assertEquals(501, lines.size, "500 matches plus the note")
+        // The per-file staging already dropped matches, so the answer is truncated.
+        assertEquals("...(match cap reached)", lines.last())
     }
 
     @Test
@@ -343,9 +439,10 @@ class GrepToolTest {
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "hit") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
         val lines = grep.text.split("\n")
-        assertEquals(500, lines.size, "the match cap bounds the output")
+        assertEquals(501, lines.size, "the match cap bounds the output, plus the note")
         assertEquals("a.txt:1:hit", lines.first(), "the cap keeps the earliest matches by path and line")
-        assertTrue(lines.drop(1).all { it.startsWith("z.txt:") }, grep.text.lines().take(3).toString())
+        assertTrue(lines.drop(1).dropLast(1).all { it.startsWith("z.txt:") }, grep.text.lines().take(3).toString())
+        assertTrue(lines.last().contains("match cap reached"), lines.last())
     }
 
     @Test
@@ -356,6 +453,7 @@ class GrepToolTest {
         // evicted again immediately.
         val matches = BoundedMatches(2)
         assertTrue(matches.admits("zz.txt"), "an empty accumulator admits every path")
+        assertFalse(matches.capReached)
 
         matches.add(GrepMatch("b.txt", 1, "hit"))
         matches.add(GrepMatch("m.txt", 4, "hit"))
@@ -364,6 +462,7 @@ class GrepToolTest {
             matches.admits("z.txt"),
             "a path sorting after the largest kept match is refused, so its read is skipped"
         )
+        assertTrue(matches.capReached, "a refused file marks the answer as capped")
     }
 
     @Test
@@ -379,12 +478,13 @@ class GrepToolTest {
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "hit") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
         val lines = grep.text.split("\n")
-        assertEquals(500, lines.size, "the match cap bounds the output")
+        assertEquals(501, lines.size, "the match cap bounds the output, plus the note")
         assertEquals(
             (1..500).map { "a.txt:$it:hit" },
-            lines,
+            lines.dropLast(1),
             "the kept prefix is the sorted prefix, not the walk order"
         )
+        assertTrue(lines.last().contains("match cap reached"), lines.last())
     }
 
     @Test
@@ -422,6 +522,20 @@ class GrepToolTest {
     }
 
     @Test
+    fun `a dot git miss is distinguishable from a real absence`() = runBlocking {
+        val dir = tmpDir()
+        SystemFileSystem.createDirectories(Path("$dir/.git/objects"))
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/.git/objects/ab"); put("content", "needle") },
+            testContext(dir),
+        )
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals("No matches\n...(0 files considered; 1 entry in .git)", grep.text)
+    }
+
+    @Test
     fun `grep searches large files and skips binary ones with a note`() = runBlocking {
         val dir = tmpDir()
         // NUL byte -> binary sniff
@@ -439,7 +553,7 @@ class GrepToolTest {
         assertTrue(grep.text.contains("a.txt:1:findme"), grep.text)
         assertFalse(grep.text.contains("blob.bin"), grep.text)
         assertTrue(grep.text.contains("big.log:1:"), "a large file must be searched: ${grep.text}")
-        assertTrue(grep.text.contains("binary or excluded files skipped"), grep.text)
+        assertTrue(grep.text.endsWith("...(1 binary)"), grep.text)
     }
 
     @Test
@@ -484,7 +598,7 @@ class GrepToolTest {
         assertFalse(grep.isError, grep.text)
         assertTrue(grep.text.contains("code.txt:1:SECRET=1"), grep.text)
         assertFalse(grep.text.contains(".env.local"), grep.text)
-        assertTrue(grep.text.contains("binary or excluded files skipped"), grep.text)
+        assertTrue(grep.text.endsWith("...(1 excluded)"), grep.text)
     }
 
     @Test
@@ -501,9 +615,287 @@ class GrepToolTest {
     }
 
     @Test
-    fun `schema pins pattern with optional path and glob`() {
+    fun `a filtered hit does not report its own rejections`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, "a.kt").writeText("needle")
+        java.io.File(dir, "b.txt").writeText("needle")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "*.kt") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        // The filter is the shape the caller asked for, not something withheld.
+        assertEquals("a.kt:1:needle", grep.text)
+    }
+
+    @Test
+    fun `a bare filter reaches every depth`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/src/deep/main.cpp"); put("content", "needle") },
+            testContext(dir),
+        )
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/notes.txt"); put("content", "needle") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "*.cpp") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals("src/deep/main.cpp:1:needle", grep.text)
+    }
+
+    @Test
+    fun `a rooted filter matches against the session cwd`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/src/main/App.kt"); put("content", "needle") },
+            testContext(dir),
+        )
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/src"); put("pattern", "needle"); put("glob", "src/main/*.kt") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals("main/App.kt:1:needle", grep.text)
+    }
+
+    @Test
+    fun `a bare branch of a mixed group keeps its basename rule`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/doc/readme.md"); put("content", "needle") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/src/main.kt"); put("content", "needle") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/other/main.kt"); put("content", "needle") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "{src/*,*.md}") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals(listOf("doc/readme.md:1:needle", "src/main.kt:1:needle"), grep.text.split("\n"))
+    }
+
+    @Test
+    fun `a root outside the cwd has no cwd candidate`() = runBlocking {
+        val cwd = tmpDir()
+        val outsideRoot = "$cwd-outside/sub"
+        SystemFileSystem.createDirectories(Path(outsideRoot))
+        java.io.File(outsideRoot, "x.txt").writeText("needle")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", outsideRoot); put("pattern", "needle"); put("glob", "sub/**") },
+            testContext(cwd),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 rejected by the pattern)", grep.text)
+    }
+
+    @Test
+    fun `a leading slash pins the filter to the search root`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/README.md"); put("content", "needle") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/sub/README.md"); put("content", "needle") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "/README.md") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals("README.md:1:needle", grep.text)
+    }
+
+    @Test
+    fun `an empty filter selects every file`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/a.txt"); put("content", "needle") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/b.kt"); put("content", "needle") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals(listOf("a.txt:1:needle", "b.kt:1:needle"), grep.text.split("\n"))
+    }
+
+    @Test
+    fun `a bare negation prunes a directory at any depth`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/a/vendor/lib/x.txt"); put("content", "needed") },
+            testContext(dir),
+        )
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needed"); put("glob", "!vendor") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        // A pruned directory is its own counter: no file was ever considered.
+        assertEquals("No matches\n...(0 files considered; 1 directory pruned by the pattern)", grep.text)
+    }
+
+    @Test
+    fun `a rooted directory negation leaves a nested directory searched`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/vendor/root.txt"); put("content", "needed") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/a/vendor/nested.txt"); put("content", "needed") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needed"); put("glob", "!vendor/") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertEquals("a/vendor/nested.txt:1:needed", grep.text)
+    }
+
+    @Test
+    fun `a negated directory is tested like a file`() = runBlocking {
+        val dir = tmpDir()
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/src/vendor/x.txt"); put("content", "needed") }, testContext(dir))
+        WriteFileTool().execute(buildJsonObject { put("path", "$dir/src/keep.txt"); put("content", "nothing") }, testContext(dir))
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/src"); put("pattern", "needed"); put("glob", "!src/vendor/**") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
         assertEquals(
-            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression matched against each line."},"path":{"type":"string","description":"Directory or single file to search, absolute or relative to the working directory; defaults to the working directory."},"glob":{"type":"string","description":"Optional glob filter; only files matching it are searched. Ignored when the search path is a single file."}},"required":["pattern"]}""",
+            "No matches\n...(1 file considered; 1 directory pruned by the pattern; 1 searched)",
+            grep.text,
+        )
+    }
+
+    @Test
+    fun `grep explains an empty tree`() = runBlocking {
+        val dir = tmpDir()
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals("No matches\n...(0 files considered)", grep.text)
+    }
+
+    @Test
+    fun `an exclusion is distinguished from a filter rejection`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".env.local").writeText("needle")
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 excluded)", grep.text)
+    }
+
+    @Test
+    fun `a symlink is counted and nothing behind it is searched`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, "real.txt").writeText("nothing")
+        java.nio.file.Files.createSymbolicLink(
+            java.nio.file.Path.of("$dir/link.txt"),
+            java.nio.file.Path.of("$dir/real.txt"),
+        )
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 searched; 1 symlink)", grep.text)
+    }
+
+    @Test
+    fun `every visited file lands in exactly one bucket`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, "searched.txt").writeText("nothing here")
+        java.io.FileOutputStream("$dir/blob.bin").use { it.write(byteArrayOf(0, 1, 2, 3)) }
+        java.io.File(dir, "locked.txt").writeText("nothing here")
+        java.io.File(dir, ".env.local").writeText("SECRET=1")
+        SystemFileSystem.createDirectories(Path("$dir/.git/objects"))
+        java.io.File("$dir/.git/objects/ab").writeText("x")
+        java.nio.file.Files.createSymbolicLink(
+            java.nio.file.Path.of("$dir/link.txt"),
+            java.nio.file.Path.of("$dir/searched.txt"),
+        )
+        val nioLocked = java.nio.file.Path.of("$dir/locked.txt")
+        nioLocked.toFile().setReadable(false)
+        if (java.nio.file.Files.isReadable(nioLocked)) {
+            println("Skipping bucket test: process can read chmod-000 files (likely running as root)")
+            return@runBlocking
+        }
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals(
+            "No matches\n...(4 files considered; 1 searched; 1 binary; 1 unreadable; 1 excluded; " +
+                "1 entry in .git; 1 symlink)",
+            grep.text,
+        )
+    }
+
+    @Test
+    fun `no ignore file hides anything from a search`() = runBlocking {
+        // The walk's negative closure: no ignore file acts as a rule, no
+        // directory name is suppressed, hidden files are visited.
+        val dir = tmpDir()
+        java.io.File(dir, ".gitignore").writeText("build/\nignored-needle")
+        SystemFileSystem.createDirectories(Path("$dir/build"))
+        java.io.File(dir, "build/generated.txt").writeText("needle")
+        SystemFileSystem.createDirectories(Path("$dir/vendor/lib"))
+        java.io.File(dir, "vendor/lib/x.txt").writeText("needle")
+        java.io.File(dir, ".hidden.txt").writeText("needle")
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals(
+            listOf(
+                ".gitignore:2:ignored-needle",
+                ".hidden.txt:1:needle",
+                "build/generated.txt:1:needle",
+                "vendor/lib/x.txt:1:needle",
+            ),
+            grep.text.split("\n"),
+        )
+    }
+
+    @Test
+    fun `the empty note inflects and orders its counters`() {
+        val counters = SearchCounters().apply {
+            filesConsidered = 16
+            rejectedByPattern = 12
+            directoriesPrunedByPattern = 2
+            searched = 3
+            binary = 1
+        }
+        assertEquals(
+            "16 files considered; 12 rejected by the pattern; 2 directories pruned by the pattern; 3 searched; 1 binary",
+            counters.emptyResultNote(),
+        )
+        assertEquals("0 files considered", SearchCounters().emptyResultNote())
+        assertEquals(
+            "1 file considered; 1 entry in .git; 1 symlink; 1 directory not entered",
+            SearchCounters().apply {
+                filesConsidered = 1
+                gitEntries = 1
+                symlinks = 1
+                directoriesNotEntered = 1
+            }.emptyResultNote(),
+        )
+    }
+
+    @Test
+    fun `the withheld note renders only the omission`() {
+        assertEquals("", SearchCounters().withheldNote(), "a clean match result stays bare")
+        assertEquals("\n...(3 binary)", SearchCounters().apply { binary = 3 }.withheldNote())
+        assertEquals(
+            "\n...(match cap reached; 1 file not read at the match cap)",
+            SearchCounters().apply {
+                matchCapReached = true
+                filesNotReadAtMatchCap = 1
+            }.withheldNote(),
+        )
+    }
+
+    @Test
+    fun `schema pins the shared grammar in the glob filter description`() {
+        assertEquals(
+            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression matched against each line."},"path":{"type":"string","description":"Directory or single file to search, absolute or relative to the working directory; defaults to the working directory."},"glob":{"type":"string","description":"Optional filter selecting which files are searched; ignored when the search path is a single file. Shared glob grammar (also glob's pattern): '?' matches one character, '*' within a path segment, '**/' crosses directories, a trailing '/**' selects everything below, '{a,b}' alternates, a leading '/' pins to the search root, a leading '!' excludes (it always negates), a trailing '/' means the directory's content. Case-sensitive; '*' also matches a leading dot; character classes and backslash escapes are refused. An empty result always ends with a '...(...)' note naming what the walk did; a result with matches carries it only when the tool withheld something (binary, unreadable or excluded files, a reached match cap)."}},"required":["pattern"]}""",
             llmWireJson.encodeToString(GrepTool().parameters),
         )
     }

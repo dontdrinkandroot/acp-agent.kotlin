@@ -130,6 +130,15 @@ class ListDirToolTest {
     }
 
     @Test
+    fun `list_dir keeps the shared listing renderer without a walk note`() = runBlocking {
+        // Negative pin: the note is a search diagnostic, and list_dir has no walk.
+        val dir = tmpDir()
+        val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
+        assertFalse(list.isError, list.text)
+        assertEquals("No matches", list.text)
+    }
+
+    @Test
     fun `schema pins path`() {
         assertEquals(
             """{"type":"object","properties":{"path":{"type":"string","description":"Directory path, absolute or relative to the working directory."}},"required":["path"]}""",

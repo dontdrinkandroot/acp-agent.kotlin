@@ -122,10 +122,10 @@ internal fun mutationResult(base: String, path: String, outcome: DiffOutcome): T
  * order (the reported prefix is deterministic). A file whose content is
  * unreadable, binary (NUL byte) or over [MAX_DIFF_CONTENT_LENGTH] is skipped -
  * warned and counted, never silently (issue #57); the caps themselves surface
- * through [partialNote]. Files matching the file-access exclusion policy
- * (`.env*.local`, `.ai/run.json`) are skipped without emitting content: the
- * tree mutation may remove them, but excluded content must never flow into
- * tool results - their bytes stay out of every diff block and the result text.
+ * through [partialNote]. Files matching the file-access exclusion policy are
+ * skipped without emitting content: the tree mutation may remove them, but
+ * excluded content must never flow into tool results - their bytes stay out of
+ * every diff block and the result text.
  */
 internal class TreeDiffCollector(
     private val fileStore: FileStore,

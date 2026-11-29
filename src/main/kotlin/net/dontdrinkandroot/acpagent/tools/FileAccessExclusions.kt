@@ -10,20 +10,22 @@ import java.nio.file.Path
  * from listings and searches (list_dir/glob/grep). Direct-target refusals are
  * hard tool errors; listings simply omit matching entries.
  *
- * Rule semantics follow gitignore conventions: a bare name (no '/') matches at
- * any depth, a rooted pattern matches against the cwd-relative path. The
- * default rule set holds the `.env*.local` secret-file exclusion and the two
- * rooted privilege boundaries of the `.ai` directory (`.ai/run.json`,
- * `.ai/ddr-acp-agent.json`). The designed future source is a gitignore-style
- * `.aiignore` in the project root: its parsed patterns would feed
- * [Companion.of], and no tool code changes.
+ * A rule is a positive pattern of the shared file-selection grammar
+ * ([GlobPattern]): its cwd-relative path is the anchor, a branch without `/`
+ * matches the basename at any depth. The policy is a deny list, so a rule that
+ * negates is refused at load - a negated deny rule would deny everything but
+ * its pattern. The default rule set holds the `.env*.local` secret-file
+ * exclusion and the two rooted privilege boundaries of the `.ai` directory
+ * (`.ai/run.json`, `.ai/ddr-acp-agent.json`). The designed future source is a
+ * gitignore-style `.aiignore` in the project root: its parsed patterns would
+ * feed [Companion.of], and no tool code changes.
  */
 internal class FileAccessExclusions private constructor(private val rules: List<Rule>) {
 
-    internal data class Rule(val glob: String, private val regex: Regex, private val bareName: Boolean) {
+    internal data class Rule(val glob: String, private val pattern: GlobPattern) {
 
         fun matches(relativePath: String): Boolean =
-            if (bareName) regex.matches(relativePath.substringAfterLast('/')) else regex.matches(relativePath)
+            pattern.selects(listOf(relativePath), relativePath.substringAfterLast('/'))
     }
 
     /**
@@ -36,15 +38,11 @@ internal class FileAccessExclusions private constructor(private val rules: List<
 
     /**
      * The first rule matching an absolute [path]: checked as a cwd-relative
-     * path and, when it lies outside the cwd (e.g. a trusted read path), as
-     * its basename. The variant the walk-based tools (glob/grep/list_dir)
-     * call for each visited entry.
+     * path, or as its basename when it lies outside the cwd (e.g. a trusted
+     * read path). The variant the walk-based tools (glob/grep/list_dir) call
+     * for each visited entry.
      */
-    fun matchingRuleForPath(cwd: String, path: String): String? {
-        matchingRule(relativeTo(cwd, path))?.let { return it }
-        val name = Path.of(path).fileName?.toString() ?: return null
-        return matchingRule(name)
-    }
+    fun matchingRuleForPath(cwd: String, path: String): String? = matchingRule(relativeTo(cwd, path))
 
     /**
      * The first rule matching an absolute direct-target [path]: [matchingRuleForPath]
@@ -88,7 +86,12 @@ internal class FileAccessExclusions private constructor(private val rules: List<
         fun of(globs: List<String>): FileAccessExclusions =
             FileAccessExclusions(
                 globs.map { glob ->
-                    Rule(glob, globToRegex(glob), bareName = '/' !in glob)
+                    val pattern = GlobPattern.parse(glob)
+                    require(!pattern.negates) {
+                        "Exclusion rule '$glob' must not negate: the policy is a deny list, so a negated " +
+                            "rule would deny everything but its pattern"
+                    }
+                    Rule(glob, pattern)
                 }
             )
     }

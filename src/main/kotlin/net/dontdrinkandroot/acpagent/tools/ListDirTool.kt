@@ -8,8 +8,7 @@ import kotlinx.serialization.json.JsonObject
 public class ListDirTool : AgentTool {
     override val name = "list_dir"
     override val description =
-        "List the contents of a directory. Entries matching an exclusion rule " +
-                "(the .env*.local secret files and .ai/run.json) are omitted."
+        "List the contents of a directory. Entries matching an exclusion rule are omitted."
     override val kind = ToolKind.READ
     override val mutating = false
     override val parameters: JsonObject = jsonSchema(
