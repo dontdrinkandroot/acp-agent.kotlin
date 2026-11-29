@@ -96,6 +96,9 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 * **Commit messages are always a single line**: `<type>(<scope>): <summary>`,
   optionally ending in `(closes #N)` / `(fixes #N)` — no body, no trailing
   paragraphs (e.g. `fix(tools): keep .git out of tree-mutation diff evidence (fixes #79)`).
+* **Backward compatibility is not a constraint**: This project is evolving rapidly; backward compatibility (including
+  for sessions) is not a primary consideration during ongoing development—the only requirement is to keep
+  users appropriately informed.
 
 ## Building / running
 
