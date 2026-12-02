@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -11,6 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "Deleting a directory is refused when it contains a symlink")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
@@ -101,12 +101,12 @@ class DeleteDirectoryToolTest {
     }
 
     @Test
-    fun `delete_directory never reports the content of excluded files`() = runBlocking {
-        // File-access exclusion boundary: .env*.local content must never flow
-        // into tool results. The tree deletion may remove it (issue #71's
-        // containing-directory residual), but its content is not diff evidence:
-        // the file is skipped, counted in the note, and its bytes stay out of
-        // every diff block and the result text.
+    fun `delete_directory refuses a tree holding an excluded file`() = runBlocking {
+        // The tree gate asks the write axis: a tree holding an entry the model
+        // may not write - here the `.env*.local` secret - is refused whole, so
+        // the write hole does not open exactly where the damage is largest.
+        // The refusal names the offending entry and the deciding rule, and
+        // leaves the tree untouched.
         val dir = tmpDir()
         val target = "$dir/gone"
         SystemFileSystem.createDirectories(Path(target))
@@ -116,14 +116,73 @@ class DeleteDirectoryToolTest {
         )
         java.io.File("$target/.env.local").writeText("SECRET_TOKEN=hunter2\n")
         val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", target) }, testContext(dir))
-        assertFalse(result.isError, result.text)
-        assertTrue(result.text.contains("(original content reported for 1 of 2 files)"), result.text)
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$target/.env.local"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.env*.local'"), result.text)
         assertFalse(result.text.contains("hunter2"), "the secret must not appear in the result text")
-        assertEquals(
-            listOf(ToolResultDiff("$target/a.txt", "", "ay")),
-            result.diffs,
-            "the excluded file must not produce a diff block",
+        assertTrue(java.io.File("$target/.env.local").isFile, "the refused tree must stay untouched")
+        assertTrue(java.io.File("$target/a.txt").isFile, "the refused tree must stay untouched")
+    }
+
+    @Test
+    fun `delete_directory refuses the session project holding its own policy file`() = runBlocking {
+        // The floor guards the session project's own `.ai/run.json` (not every
+        // same-named file), so deleting the project root itself is refused -
+        // the policy file is never writable, also not as part of a tree.
+        val dir = tmpDir()
+        SystemFileSystem.createDirectories(Path("$dir/.ai"))
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$dir/a.txt"); put("content", "ay") },
+            testContext(dir),
         )
+        java.io.File("$dir/.ai/run.json").writeText("""{"test":{"command":"echo hi"}}""")
+
+        val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$dir/.ai/run.json"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.ai/run.json'"), result.text)
+        assertTrue(java.io.File("$dir/.ai/run.json").isFile, "the refused tree must stay untouched")
+    }
+
+    @Test
+    fun `delete_directory refuses a tree holding an aiignore`() = runBlocking {
+        // `.aiignore` is never writable at any depth, so it cannot be removed
+        // with the tree around it either - whoever can write it can lift an
+        // exclusion and read the file afterwards.
+        val dir = tmpDir()
+        val target = "$dir/gone"
+        SystemFileSystem.createDirectories(Path(target))
+        java.io.File("$target/.aiignore").writeText("build/\n")
+
+        val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", target) }, testContext(dir))
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$target/.aiignore"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.aiignore'"), result.text)
+        assertTrue(java.io.File("$target/.aiignore").isFile, "the refused tree must stay untouched")
+    }
+
+    @Test
+    fun `delete_directory refuses a tree holding an excluded empty directory`() = runBlocking {
+        // The gate scans entries, not only files: an empty excluded directory
+        // must block its parent's deletion just as an excluded file does, or
+        // the same state were reachable through the parent.
+        val dir = tmpDir()
+        val target = "$dir/gone"
+        SystemFileSystem.createDirectories(Path("$target/cache"))
+        // The rule anchors at its own file's directory, so it spells the
+        // `cache/` inside the deleted tree from the project root.
+        java.io.File(dir, ".aiignore").writeText("gone/cache/\n")
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$target/a.txt"); put("content", "ay") },
+            testContext(dir),
+        )
+
+        val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", target) }, testContext(dir))
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$target/cache"), result.text)
+        assertTrue(result.text.contains("exclusion rule 'gone/cache/'"), result.text)
+        assertTrue(java.io.File("$target/cache").isDirectory, "the refused tree must stay untouched")
+        assertTrue(java.io.File("$target/a.txt").isFile, "the refused tree must stay untouched")
     }
 
     @Test

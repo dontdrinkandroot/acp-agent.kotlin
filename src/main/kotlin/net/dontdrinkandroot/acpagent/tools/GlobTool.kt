@@ -8,7 +8,7 @@ public class GlobTool : AgentTool {
     override val name = "glob"
     override val description =
         "Find files matching a glob pattern under a directory. .git directories, symlinks and files " +
-                "matching an exclusion rule are skipped; no ignore file is consulted as a rule."
+                "matching an exclusion rule are skipped; `.aiignore` is the only ignore file consulted as a rule."
     override val kind = ToolKind.SEARCH
     override val mutating = false
     override val parameters: JsonObject = jsonSchema(
@@ -33,23 +33,22 @@ public class GlobTool : AgentTool {
         val root = absoluteToolPath(context.cwd, rawRoot)
         val pattern = arguments.stringArg("pattern") ?: return ToolResult(arguments.argError("pattern"), true)
         return executeSafely("Glob failed") {
+            // The shared validation order: arguments, the root's exclusion,
+            // then its usability, then the pattern's syntax.
+            val exclusions = RootedExclusions(context.fileExclusions, context.cwd, root)
+            exclusions.refusal(root, GlobEntryKind.DIRECTORY)?.let { return@executeSafely ToolResult(it, true) }
             searchRootError(root)?.let { return@executeSafely ToolResult(it, true) }
             val selection = GlobPattern.parse(pattern)
             val candidates = SearchCandidates(root, context.cwd)
             val counters = SearchCounters()
             val results = mutableListOf<String>()
             walk(
-                Path(root), 0, counters,
+                Path(root), 0, counters, exclusions,
                 prunesDirectory = { entry ->
                     selection.prunesDirectory(candidates.forPath(entry.toString()), entry.name)
                 },
             ) { file ->
-                counters.filesConsidered++
                 val pathCandidates = candidates.forPath(file.toString())
-                if (context.fileExclusions.matchingRuleForPath(context.cwd, file.toString()) != null) {
-                    counters.excluded++
-                    return@walk
-                }
                 if (!selection.selects(pathCandidates, file.name)) {
                     counters.rejectedByPattern++
                     return@walk
@@ -58,8 +57,10 @@ public class GlobTool : AgentTool {
             }
             val listing = formatCappedListing(results)
             // A rejected file *is* the shape of a non-empty listing, so only an
-            // empty one carries the note - and a listing shares its renderer
-            // with list_dir, which stays note-free.
+            // empty one carries the note. A non-empty listing stays bare: a
+            // rejected file is not part of the answer, so nothing was withheld
+            // from it - the listing shares its renderer with list_dir, which
+            // states its own withheld entries in a note.
             if (results.isEmpty()) {
                 ToolResult("$listing\n...(${counters.emptyResultNote(includeContentBuckets = false)})")
             } else {

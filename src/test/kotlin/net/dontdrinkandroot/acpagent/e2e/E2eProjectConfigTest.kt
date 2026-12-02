@@ -2,18 +2,18 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.model.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
 
 /**
  * The project permission overlay end to end (issue #85): `<launch cwd>/.ai/ddr-acp-agent.json`
@@ -121,16 +121,62 @@ class E2eProjectConfigTest : E2eAgentTest() {
     }
 
     @Test
-    fun `the overlay is refused to the file tools`() = runBlocking {
+    fun `the overlay is refused to the writing file tools`() = runBlocking {
         // Issue #85: a grant file the model could rewrite is not a boundary - the generic file
-        // tools refuse it, so a rejected grant cannot be re-applied in-project.
+        // tools refuse to write it, so a rejected grant cannot be re-applied in-project. It is
+        // readable: reading a grant file bypasses no prompt.
         val tier = Files.createTempDirectory("acp-e2e-overlay-guarded").toFile()
         try {
             withE2eAgent("project-overlay-guarded", { projectDir ->
                 projectDir.writeOverlay(overlay(tier))
                 MockOpenAiServer(
                     "unused",
-                    toolCall = MockToolCall("read_file", readFileArgs(projectDir.resolve(".ai/ddr-acp-agent.json").absolutePath)),
+                    toolCall = MockToolCall(
+                        "write_file",
+                        buildJsonObject {
+                            put("path", projectDir.resolve(".ai/ddr-acp-agent.json").absolutePath)
+                            put("content", """{"permissions": {"readableDirectories": ["/"]}}""")
+                        },
+                    ),
+                )
+            }) {
+                val connection = connect(workingDir = projectDir)
+                try {
+                    connection.client.initialize(testClientInfo())
+                    val ops = TestClientOperations()
+                    val session = newSession(connection.client, projectDir, ops)
+                    session.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"))
+                    val events = collectPrompt(session, listOf(ContentBlock.Text("Rewrite the overlay")))
+                    assertEndTurn(events)
+
+                    val result = toolCallResult(events, toolCall(events).toolCallId)
+                    assertEquals(ToolCallStatus.FAILED, result.status)
+                    val output = result.rawOutput.toString()
+                    assertTrue(output.contains("excluded from tool access"), output)
+                    assertTrue(output.contains(".ai/ddr-acp-agent.json"), output)
+                    assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
+                    println("[ok] write_file on the overlay failed without prompting")
+                } finally {
+                    connection.close()
+                }
+            }
+        } finally {
+            tier.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the overlay file is readable`() = runBlocking {
+        val tier = Files.createTempDirectory("acp-e2e-overlay-readable").toFile()
+        try {
+            withE2eAgent("project-overlay-readable", { projectDir ->
+                projectDir.writeOverlay(overlay(tier))
+                MockOpenAiServer(
+                    "unused",
+                    toolCall = MockToolCall(
+                        "read_file",
+                        readFileArgs(projectDir.resolve(".ai/ddr-acp-agent.json").absolutePath),
+                    ),
                 )
             }) {
                 val connection = connect(workingDir = projectDir)
@@ -142,12 +188,9 @@ class E2eProjectConfigTest : E2eAgentTest() {
                     assertEndTurn(events)
 
                     val result = toolCallResult(events, toolCall(events).toolCallId)
-                    assertEquals(ToolCallStatus.FAILED, result.status)
-                    val output = result.rawOutput.toString()
-                    assertTrue(output.contains("excluded from tool access"), output)
-                    assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
-                    assertTrue(ops.fsReadCalls.isEmpty(), "the refusal must not round-trip through the client fs")
-                    println("[ok] read_file on the overlay failed without reading or prompting")
+                    assertEquals(ToolCallStatus.COMPLETED, result.status)
+                    assertTrue(result.rawOutput.toString().contains(tier.absolutePath), result.rawOutput.toString())
+                    println("[ok] read_file on the overlay returned its content")
                 } finally {
                     connection.close()
                 }

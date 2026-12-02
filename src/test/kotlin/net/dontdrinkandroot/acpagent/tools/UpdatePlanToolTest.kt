@@ -4,14 +4,16 @@ import com.agentclientprotocol.model.PlanEntry
 import com.agentclientprotocol.model.PlanEntryPriority
 import com.agentclientprotocol.model.PlanEntryStatus
 import com.agentclientprotocol.model.ToolKind
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import net.dontdrinkandroot.acpagent.llm.llmWireJson
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.runBlocking
-import net.dontdrinkandroot.acpagent.llm.llmWireJson
-import net.dontdrinkandroot.acpagent.spec.Pins
-import kotlinx.serialization.json.*
 
 @Pins("plan-tracking", "Plan entries are validated strictly")
 @Pins("plan-tracking", "update_plan replaces the whole plan")
@@ -23,6 +25,7 @@ class UpdatePlanToolTest {
         client = null,
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+        fileExclusions = testExclusions("/tmp"),
     )
 
     @Test
@@ -49,6 +52,7 @@ class UpdatePlanToolTest {
             client = null,
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+            fileExclusions = testExclusions("/tmp"),
             updatePlan = { received = it },
         )
         val result = tool.execute(
@@ -87,6 +91,7 @@ class UpdatePlanToolTest {
             client = null,
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+            fileExclusions = testExclusions("/tmp"),
             updatePlan = { emitted = true },
         )
         val result = tool.execute(
@@ -113,6 +118,7 @@ class UpdatePlanToolTest {
             client = null,
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+            fileExclusions = testExclusions("/tmp"),
             updatePlan = { emitted = true },
         )
         val result = tool.execute(
@@ -138,6 +144,7 @@ class UpdatePlanToolTest {
             client = null,
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+            fileExclusions = testExclusions("/tmp"),
         )
         for (entry in listOf(
             buildJsonObject {
@@ -162,6 +169,7 @@ class UpdatePlanToolTest {
             client = null,
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
+            fileExclusions = testExclusions("/tmp"),
         )
         val result = tool.execute(buildJsonObject { }, context)
         assertTrue(result.isError)

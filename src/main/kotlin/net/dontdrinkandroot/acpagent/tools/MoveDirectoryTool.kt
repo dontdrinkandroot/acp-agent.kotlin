@@ -10,7 +10,9 @@ import kotlinx.serialization.json.JsonObject
  * not exist; missing parent directories of the destination are created. Every
  * moved file is reported as a delete+add diff pair so both sides keep a
  * rollback baseline (issue #56), bounded and in sorted path order like the
- * tree deletion evidence.
+ * tree deletion evidence. A tree holding an entry the exclusion policy refuses
+ * on the *write* axis is refused whole before the destination's parents are
+ * created, so a refused move leaves the filesystem as it found it.
  */
 public class MoveDirectoryTool : AgentTool {
     override val name = "move_directory"
@@ -49,11 +51,14 @@ public class MoveDirectoryTool : AgentTool {
  * still moves with the tree.
  */
 private suspend fun moveTreeEvidence(source: String, destination: String, context: ToolContext): MoveEvidence {
-    val collector = TreeDiffCollector(context.fileStore, context.fileExclusions, context.cwd)
-    for (file in treeFilesSorted(SystemFileSystem, Path(source))) {
-        val relative = file.removePrefix(source).trimStart('/')
+    val collector = TreeDiffCollector(context.fileStore, context.fileExclusions)
+    for (entry in treeEntriesSorted(SystemFileSystem, Path(source))) {
+        val relative = entry.path.removePrefix(source).trimStart('/')
         val movedTo = if (relative.isEmpty()) destination else "$destination/$relative"
-        collector.collect(file, movedTo = movedTo)
+        collector.collect(entry, movedTo = movedTo)
+        collector.writeExcluded?.let { refusal ->
+            return MoveEvidence(emptyList(), "content unchanged", treeGateRefusal("move", source, refusal))
+        }
     }
     val note = collector.partialNote()
     val facts = if (note == null) "content unchanged" else "content unchanged; ${note.removeSurrounding("(", ")")}"

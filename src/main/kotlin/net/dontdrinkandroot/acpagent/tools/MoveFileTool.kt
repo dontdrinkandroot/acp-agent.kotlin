@@ -67,10 +67,13 @@ internal enum class MoveKind(
  * diffs (per affected file) plus the fact phrase the result text states in
  * parentheses. "content unchanged" is the rename fact that disambiguates the
  * v1 delete+add diff pair - the bytes did not change, only their location.
+ * [refusal] is a tree gate's refusal, which must stop the move before anything
+ * is created or renamed.
  */
 internal data class MoveEvidence(
     val diffs: List<ToolResultDiff>,
     val facts: String,
+    val refusal: String? = null,
 )
 
 /**
@@ -122,11 +125,15 @@ internal suspend fun executeMove(
     val rawSource = arguments.stringArg("source") ?: return ToolResult(arguments.argError("source"), true)
     val rawDestination = arguments.stringArg("destination")
         ?: return ToolResult(arguments.argError("destination"), true)
-    val source = when (val target = resolveToolTarget(context, rawSource)) {
+    // Both named paths are judged on the write axis: an excluded path may be
+    // neither the source (moving it away removes it like a delete) nor the
+    // destination (which would create or replace it).
+    val entryKind = if (kind.expectsDirectory) GlobEntryKind.DIRECTORY else GlobEntryKind.FILE
+    val source = when (val target = resolveToolTarget(context, rawSource, AccessAxis.WRITE, entryKind)) {
         is ToolTarget.Rejected -> return target.error
         is ToolTarget.Resolved -> target.path
     }
-    val destination = when (val target = resolveToolTarget(context, rawDestination)) {
+    val destination = when (val target = resolveToolTarget(context, rawDestination, AccessAxis.WRITE, entryKind)) {
         is ToolTarget.Rejected -> return target.error
         is ToolTarget.Resolved -> target.path
     }
@@ -141,8 +148,13 @@ internal suspend fun executeMove(
         }
         val destinationPath = Path(destination)
         if (fs.exists(destinationPath)) return@executeSafely ToolResult("Destination exists: $destination", true)
-        fs.createDirectories(destinationPath.parent ?: Path("."))
+        // The evidence (and with it the tree gate) runs before the
+        // destination's missing parents are created: creating them is a
+        // mutation too, so a refused call must leave the filesystem as it
+        // found it.
         val evidence = collectEvidence(source, destination)
+        evidence.refusal?.let { return@executeSafely ToolResult(it, true) }
+        fs.createDirectories(destinationPath.parent ?: Path("."))
         movePath(sourcePath, destinationPath)
         ToolResult("${kind.successPrefix} $source to $destination (${evidence.facts})", diffs = evidence.diffs)
     }

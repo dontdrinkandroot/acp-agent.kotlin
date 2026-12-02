@@ -46,6 +46,9 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   delegating to the client's terminal and keeps ignoring the `terminal` capability.
 - **Permissions are decided by path, never by trust** - cwd, the matching directory tier or (for
   reads) the scratch dir; `unlistedPaths = deny` refuses instead of prompting (`permissions`).
+- **Exclusions are a second, independent layer** - a path a tier permits can still be excluded
+  by the `.aiignore` chain or the code floor, and the chain never changes what runs prompt-free (`file-tools`). The
+  prompt states the mechanism and names no rule; only the refusal does.
 - **One LLM provider:** OpenRouter's Responses API. `llm/models/ResponsesWireModels.kt` is the
   internal LLM contract; `LlmClient` is transport only (`llm-streaming`).
 - **Wire items stay raw.** History items are `JsonObject`s, re-typed only when the typed value
@@ -280,12 +283,24 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
 - **Stale e2e binary**: a single test run from the IDE against an old `installDist` validates
   stale sources - re-link first.
 - **One file-selection grammar** (`tools/GlobGrammar.kt`) serves `grep`'s filter, `glob`'s
-  `pattern` and the exclusion rules, which must be positive (a negating rule is refused at load).
+  `pattern` and the `.aiignore` rules (`GlobPattern.verdict`, a rule verdict next to `selects`).
   Candidates are the root-relative path plus the cwd-relative one when the root lies inside it; a
   branch without `/` tests the basename, a leading `/` pins to the anchor, a leading `!` always
-  negates. `.git` and symlinks are the only skips by name - a negated branch also prunes a
-  matching directory entry, and no ignore file is a rule. `SearchCounters` renders the one result
-  note: always on an empty result, on a hit only what was withheld.
+  negates. `.git` and symlinks are the only skips by name; a negated branch also prunes a
+  matching directory entry, and `.aiignore` is the only ignore file consulted as a rule. An
+  exclusion rule anchors at its own file's directory (never the cwd) and is tested against the
+  judged path relative to it. `SearchCounters` renders the one result note: always on an empty
+  result, on a hit only what was withheld.
+- **The exclusion policy is one per turn.** `FileAccessExclusions` (`tools/FileAccessExclusions.kt`,
+  `tools/AiIgnoreChain.kt`) composes the code floor with the `.aiignore` chain behind one
+  `verdict(path, entryKind, axis)`. The chain root is the outermost trusted directory containing
+  the path (cwd, both tiers, scratch); a `.aiignore` governs its own directory's contents and a
+  broken one throws - cached for the turn, never a silent fallback. The floor is a complete layer
+  above the chain (`.env*.local` read+write, `.aiignore` read-only, the two `.ai/` files
+  write-only) and outranks `!` re-admission. Policy files are readable but never writable;
+  `delete_directory`/`move_directory` gate on the write axis over every entry (empty excluded
+  directories included) before mutating. No size cap; the ancestor-directory verdict is memoized
+  per turn (once per directory, not per visited entry), and a rule edit applies from the next turn.
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile` and `openspec/**` do).

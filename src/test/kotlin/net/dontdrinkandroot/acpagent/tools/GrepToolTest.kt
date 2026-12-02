@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -11,6 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "An unusable search root fails loudly")
 @Pins("file-tools", "Listing and searching bound their results and hide excluded files")
@@ -21,6 +21,7 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 @Pins("file-tools", "A leading bang negates the pattern")
 @Pins("file-tools", "Unsupported glob syntax fails loudly")
 @Pins("file-tools", "A search result says what it withholds")
+@Pins("file-tools", "A search root inside an excluded tree is refused")
 class GrepToolTest {
 
     @Test
@@ -293,7 +294,135 @@ class GrepToolTest {
     }
 
     @Test
-    fun `grep refuses a symlink as path instead of following it`() = runBlocking {
+    fun `an excluded root is refused before its regex is parsed`() = runBlocking {
+        // The shared validation order: argument decoding, the root's exclusion,
+        // its usability, then grep's regex and the filter.
+        val dir = tmpDir()
+        java.io.File(dir, "build").mkdirs()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/build"); put("pattern", "[unclosed") },
+            testContext(dir),
+        )
+        assertTrue(grep.isError, grep.text)
+        assertTrue(grep.text.contains("excluded from tool access"), grep.text)
+    }
+
+    @Test
+    fun `an excluded missing path reports the exclusion instead of a missing path`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/build"); put("pattern", "needle") },
+            testContext(dir),
+        )
+        assertTrue(grep.isError, grep.text)
+        assertTrue(grep.text.contains("excluded from tool access"), grep.text)
+        assertFalse(grep.text.contains("Path not found"), grep.text)
+    }
+
+    @Test
+    fun `grep's root is judged as both entry kinds, directory first`() = runBlocking {
+        // The root's kind is unknown before the probe; the directory verdict
+        // comes first, so a path named only by a directory rule is refused
+        // although it is in fact a file.
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("target/\n")
+        java.io.File(dir, "target").writeText("needle")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/target"); put("pattern", "needle") },
+            testContext(dir),
+        )
+        assertTrue(grep.isError, grep.text)
+        assertTrue(grep.text.contains("exclusion rule 'target/'"), grep.text)
+    }
+
+    @Test
+    fun `a symlink root is judged at its resolved location too`() = runBlocking {
+        // The named spelling is not excluded, but the configured tier's own
+        // rule names the child at the link's target - the walk gets a second
+        // verdict at the resolved location, so it agrees with read_file about
+        // that tree, while reported paths keep the named spelling. The tier
+        // sits outside the cwd on purpose: only then does the resolved spelling
+        // have a chain root of its own.
+        val dir = tmpDir()
+        val cwd = "$dir/proj"
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(cwd))
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of("$dir/tier/data/build"))
+        java.io.File("$dir/tier/data/build/x.txt").writeText("needle")
+        java.io.File("$dir/tier/data/keep.txt").writeText("needle")
+        java.io.File("$dir/tier/.aiignore").writeText("data/build/\n")
+        java.nio.file.Files.createSymbolicLink(
+            java.nio.file.Path.of("$cwd/link"),
+            java.nio.file.Path.of("$dir/tier/data"),
+        )
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$cwd/link"); put("pattern", "needle") },
+            testContext(cwd, fileExclusions = testExclusions(cwd, readableDirectories = listOf("$dir/tier"))),
+        )
+        assertFalse(grep.isError, grep.text)
+        assertFalse(grep.text.contains("data/build"), grep.text)
+        // The walk judged the child at the resolved location (where the tier's
+        // rule names it) while reported paths keep the named root, and the
+        // hit's withheld note leads with the excluded directory.
+        assertEquals("keep.txt:1:needle\n...(1 directory excluded)", grep.text)
+    }
+
+    @Test
+    fun `grep refuses a file inside an excluded tree`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File("$dir/build").mkdirs()
+        java.io.File("$dir/build/notes.txt").writeText("needle")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", "$dir/build/notes.txt"); put("pattern", "needle") },
+            testContext(dir),
+        )
+        assertTrue(grep.isError, grep.text)
+        assertTrue(grep.text.contains("exclusion rule 'build/' from '.aiignore'"), grep.text)
+    }
+
+    @Test
+    fun `an excluded directory is pruned and counted`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File(dir, "build").mkdirs()
+        java.io.File("$dir/build/generated.txt").writeText("needle")
+        java.io.File(dir, "src.txt").writeText("needle")
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertEquals("src.txt:1:needle\n...(1 directory excluded)", grep.text)
+        assertTrue(!grep.text.contains("generated"), grep.text)
+    }
+
+    @Test
+    fun `an excluded directory the pattern also prunes is counted once`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File(dir, "build").mkdirs()
+        java.io.File("$dir/build/x.txt").writeText("needle")
+
+        val grep = GrepTool().execute(
+            buildJsonObject { put("path", dir); put("pattern", "needle"); put("glob", "!build/**") },
+            testContext(dir),
+        )
+        assertFalse(grep.isError, grep.text)
+        // The exclusion test runs before the pattern test: the directory is
+        // counted as excluded only, never as pruned by the pattern too.
+        assertEquals(
+            "No matches\n...(1 file considered; 1 directory excluded; 1 searched)",
+            grep.text,
+        )
+    }
+
+    @Test
+    fun `a symlink as path is refused before its regex is parsed`() = runBlocking {
         val dir = tmpDir()
         WriteFileTool().execute(
             buildJsonObject { put("path", "$dir/real.txt"); put("content", "needle") },
@@ -305,8 +434,10 @@ class GrepToolTest {
         )
 
         val grep = GrepTool().execute(
-            buildJsonObject { put("path", "$dir/link.txt"); put("pattern", "needle") },
-            testContext(dir)
+            // The invalid regex is never parsed: the kind check follows the
+            // exclusion and precedes the syntax parse.
+            buildJsonObject { put("path", "$dir/link.txt"); put("pattern", "[unclosed") },
+            testContext(dir),
         )
         assertTrue(grep.isError, "a symlink path must be refused, was: ${grep.text}")
         assertEquals("Refusing to search a symlink: $dir/link.txt", grep.text)
@@ -598,11 +729,13 @@ class GrepToolTest {
         assertFalse(grep.isError, grep.text)
         assertTrue(grep.text.contains("code.txt:1:SECRET=1"), grep.text)
         assertFalse(grep.text.contains(".env.local"), grep.text)
-        assertTrue(grep.text.endsWith("...(1 excluded)"), grep.text)
+        assertTrue(grep.text.endsWith("...(1 file excluded)"), grep.text)
     }
 
     @Test
-    fun `grep hides the run configuration file`() = runBlocking {
+    fun `grep searches the run configuration file`() = runBlocking {
+        // A policy file is readable: only writing it is refused, so a refusal
+        // or a broken line stays quotable by the model.
         val dir = tmpDir()
         java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
         java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
@@ -611,7 +744,22 @@ class GrepToolTest {
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "SECRET") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
         assertTrue(grep.text.contains("code.txt:1:SECRET=1"), grep.text)
+        assertTrue(grep.text.contains("run.json:1:"), grep.text)
+    }
+
+    @Test
+    fun `a project rule may hide the run configuration file from a search`() = runBlocking {
+        val dir = tmpDir()
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
+        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
+        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+        java.io.File(dir, "code.txt").writeText("SECRET=1")
+
+        val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "SECRET") }, testContext(dir))
+        assertFalse(grep.isError, grep.text)
+        assertTrue(grep.text.contains("code.txt:1:SECRET=1"), grep.text)
         assertFalse(grep.text.contains("run.json"), grep.text)
+        assertTrue(grep.text.endsWith("...(1 file excluded)"), grep.text)
     }
 
     @Test
@@ -783,7 +931,7 @@ class GrepToolTest {
 
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
-        assertEquals("No matches\n...(1 file considered; 1 excluded)", grep.text)
+        assertEquals("No matches\n...(1 file considered; 1 file excluded)", grep.text)
     }
 
     @Test
@@ -823,7 +971,7 @@ class GrepToolTest {
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "needle") }, testContext(dir))
         assertFalse(grep.isError, grep.text)
         assertEquals(
-            "No matches\n...(4 files considered; 1 searched; 1 binary; 1 unreadable; 1 excluded; " +
+            "No matches\n...(4 files considered; 1 searched; 1 binary; 1 unreadable; 1 file excluded; " +
                 "1 entry in .git; 1 symlink)",
             grep.text,
         )
@@ -869,6 +1017,18 @@ class GrepToolTest {
         )
         assertEquals("0 files considered", SearchCounters().emptyResultNote())
         assertEquals(
+            "2 files considered; 1 rejected by the pattern; 3 directories pruned by the pattern; " +
+                    "4 directories excluded; 5 searched; 6 files excluded",
+            SearchCounters().apply {
+                filesConsidered = 2
+                rejectedByPattern = 1
+                directoriesPrunedByPattern = 3
+                directoriesExcluded = 4
+                searched = 5
+                excludedFiles = 6
+            }.emptyResultNote(),
+        )
+        assertEquals(
             "1 file considered; 1 entry in .git; 1 symlink; 1 directory not entered",
             SearchCounters().apply {
                 filesConsidered = 1
@@ -895,7 +1055,7 @@ class GrepToolTest {
     @Test
     fun `schema pins the shared grammar in the glob filter description`() {
         assertEquals(
-            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression matched against each line."},"path":{"type":"string","description":"Directory or single file to search, absolute or relative to the working directory; defaults to the working directory."},"glob":{"type":"string","description":"Optional filter selecting which files are searched; ignored when the search path is a single file. Shared glob grammar (also glob's pattern): '?' matches one character, '*' within a path segment, '**/' crosses directories, a trailing '/**' selects everything below, '{a,b}' alternates, a leading '/' pins to the search root, a leading '!' excludes (it always negates), a trailing '/' means the directory's content. Case-sensitive; '*' also matches a leading dot; character classes and backslash escapes are refused. An empty result always ends with a '...(...)' note naming what the walk did; a result with matches carries it only when the tool withheld something (binary, unreadable or excluded files, a reached match cap)."}},"required":["pattern"]}""",
+            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regular expression matched against each line."},"path":{"type":"string","description":"Directory or single file to search, absolute or relative to the working directory; defaults to the working directory."},"glob":{"type":"string","description":"Optional filter selecting which files are searched; ignored when the search path is a single file. Shared glob grammar (also glob's pattern): '?' matches one character, '*' within a path segment, '**/' crosses directories, a trailing '/**' selects everything below, '{a,b}' alternates, a leading '/' pins to the search root, a leading '!' excludes (it always negates), a trailing '/' means the directory's content. Case-sensitive; '*' also matches a leading dot; character classes and backslash escapes are refused. An empty result always ends with a '...(...)' note naming what the walk did; a result with matches carries it only when the tool withheld something (binary or unreadable files, excluded directories or files, a reached match cap)."}},"required":["pattern"]}""",
             llmWireJson.encodeToString(GrepTool().parameters),
         )
     }

@@ -31,7 +31,7 @@ public class DeleteFileTool : AgentTool {
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val path = when (val target = resolveToolTarget(context, arguments)) {
+        val path = when (val target = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE)) {
             is ToolTarget.Rejected -> return target.error
             is ToolTarget.Resolved -> target.path
         }

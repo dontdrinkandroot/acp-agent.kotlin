@@ -2,11 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
-import java.nio.file.Files
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
@@ -16,8 +12,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
 import net.dontdrinkandroot.acpagent.tools.*
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /** Collects emitted events for assertions. */
 private class RecordingEmitter : FlowCollector<Event> {
@@ -89,6 +89,7 @@ class ToolCallExecutorTest {
         client = client,
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = SessionId("sess_tooltest000001"),
+        fileExclusions = net.dontdrinkandroot.acpagent.tools.testExclusions("/project"),
     )
 
     private suspend fun execute(

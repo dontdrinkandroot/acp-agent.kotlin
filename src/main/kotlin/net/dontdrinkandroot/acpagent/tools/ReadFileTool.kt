@@ -27,10 +27,9 @@ public class ReadFileTool : AgentTool {
         arguments.stringArg("path")
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val path = when (val target = resolveToolTarget(context, arguments)) {
-            is ToolTarget.Rejected -> return target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        // Arguments are decoded and validated before the path is judged: a
+        // malformed call is fixed first, whatever the path's policy says.
+        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
         if (arguments.isNullArg("line")) return ToolResult(arguments.argError("line", "an integer"), true)
         val line = arguments.longArg("line")
         val limit = arguments.longArg("limit")
@@ -38,6 +37,10 @@ public class ReadFileTool : AgentTool {
         if (limit == null) return ToolResult(arguments.argError("limit", "an integer"), true)
         if (limit < 1 || limit > MAX_WINDOW_LINES) {
             return ToolResult("'limit' must be between 1 and $MAX_WINDOW_LINES", true)
+        }
+        val path = when (val target = resolveToolTarget(context, rawPath)) {
+            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Resolved -> target.path
         }
         return executeSafely("Read failed") {
             val start = line?.toInt() ?: 1

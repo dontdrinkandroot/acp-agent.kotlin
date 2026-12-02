@@ -119,7 +119,6 @@ internal class AgentSessionImpl(
         todayProvider,
         runConfigsProvider = { loadRunConfigs(cwd) },
         permissionPolicy = permissionPolicy,
-        excludedFileGlobs = FileAccessExclusions.DEFAULT.globs(),
     )
 
     private fun modelInfo(): OpenRouterModel? = models.forModel(state.currentModel)
@@ -315,6 +314,14 @@ internal class AgentSessionImpl(
         val clientCapabilities = runCatching { currentCoroutineContext().clientInfo.capabilities }.getOrNull()
             ?: ClientCapabilities()
         val instructions = loadAgentsInstructions(cwd)
+        // One exclusion policy per turn: its rule-file cache is the turn's
+        // snapshot, so every tool call of the turn agrees about a directory
+        // and an edit applies from the next turn - like AGENTS.md.
+        val fileExclusions = FileAccessExclusions.create(
+            cwd = cwd,
+            readableDirectories = permissionPolicy.readableDirectories,
+            writableDirectories = permissionPolicy.writableDirectories,
+        )
         val userParts = contentBlocksToInputParts(
             blocks = content,
             modelSupportsImage = modelInfo()?.architecture?.inputModalities?.contains("image") == true,
@@ -342,6 +349,7 @@ internal class AgentSessionImpl(
             sessionId = sessionId,
             updatePlan = { entries -> setPlan(entries, client) },
             fileStore = selectFileStore(client, clientCapabilities, config.fsProxyEnabled),
+            fileExclusions = fileExclusions,
             bashTimeoutSeconds = config.bashTimeoutSeconds,
             webFetchAllowPrivate = config.webFetchAllowPrivate,
             modeStatusText = { state.modeStatusTextForCurrent() },

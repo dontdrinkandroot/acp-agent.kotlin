@@ -2,10 +2,6 @@ package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -14,6 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "Path arguments are decoded strictly")
 @Pins("file-tools", "edit_file applies a delta and both writes report the whole file")
@@ -78,6 +78,7 @@ class WriteFileToolTest {
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
             fileStore = failingRawStore,
+            fileExclusions = testExclusions(dir),
         )
         val write = WriteFileTool().execute(buildJsonObject { put("path", "$dir/f.txt"); put("content", "x") }, ctx)
         assertFalse(write.isError, write.text)
@@ -107,6 +108,7 @@ class WriteFileToolTest {
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
             fileStore = unreadableStore,
+            fileExclusions = testExclusions(dir),
         )
         val write = WriteFileTool().execute(buildJsonObject { put("path", "$dir/f.txt"); put("content", "x") }, ctx)
         assertFalse(write.isError, write.text)

@@ -1,10 +1,8 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.common.Event
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
@@ -24,8 +22,10 @@ import net.dontdrinkandroot.acpagent.tools.AgentTool
 import net.dontdrinkandroot.acpagent.tools.ToolContext
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import net.dontdrinkandroot.acpagent.tools.ToolResult
-import com.agentclientprotocol.model.*
-import kotlinx.coroutines.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Collects emitted events for assertions. */
 private class PromptRecordingEmitter : FlowCollector<Event> {
@@ -238,6 +238,7 @@ class PromptRunnerTest {
         client = null,
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = SessionId("sess_prompttest0001"),
+        fileExclusions = net.dontdrinkandroot.acpagent.tools.testExclusions("/project"),
     )
 
     private fun runner(

@@ -1,15 +1,15 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "Client proxy reads never claim a completeness they cannot know")
 @Pins("file-tools", "Line-based reads share one line-counting convention")
@@ -425,7 +425,31 @@ class ReadFileToolTest {
     }
 
     @Test
-    fun `read_file refuses the run configuration file`() = runBlocking {
+    fun `a symlink to an excluded file is refused by its resolved name`() = runBlocking {
+        // A basename test cannot see a directory rule, so the whole chain runs
+        // against the resolved path too: an alias link must not smuggle the
+        // read past the guard.
+        val dir = tmpDir()
+        val secret = java.io.File(dir, ".env.local").apply { writeText("SECRET_KEY=abc") }
+        java.nio.file.Files.createSymbolicLink(
+            java.nio.file.Path.of("$dir/alias.txt"),
+            secret.toPath(),
+        )
+
+        val read = ReadFileTool().execute(
+            buildJsonObject { put("path", "$dir/alias.txt"); put("limit", 100) },
+            testContext(dir),
+        )
+        assertTrue(read.isError, read.text)
+        assertTrue(read.text.contains("exclusion rule '.env*.local'"), read.text)
+        assertFalse(read.text.contains("SECRET_KEY"), read.text)
+    }
+
+    @Test
+    fun `read_file reads the run configuration file`() = runBlocking {
+        // The policy files are readable: only writing them is refused, because
+        // writing bypasses the dedicated tools' permission prompt - reading
+        // one bypasses nothing.
         val dir = tmpDir()
         val file = java.io.File(dir, ".ai/run.json").apply {
             parentFile.mkdirs()
@@ -436,9 +460,20 @@ class ReadFileToolTest {
             buildJsonObject { put("path", file.absolutePath); put("limit", 100) },
             testContext(dir)
         )
-        assertTrue(read.isError, read.text)
-        assertTrue(read.text.contains("exclusion rule '.ai/run.json'"), read.text)
-        assertFalse(read.text.contains("curl"), read.text)
+        assertFalse(read.isError, read.text)
+        assertTrue(read.text.contains("curl https://example.test/x"), read.text)
+    }
+
+    @Test
+    fun `read_file reads an aiignore`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        val read = ReadFileTool().execute(
+            buildJsonObject { put("path", "$dir/.aiignore"); put("limit", 100) },
+            testContext(dir),
+        )
+        assertFalse(read.isError, read.text)
+        assertTrue(read.text.contains("build/"), read.text)
     }
 
     @Test
@@ -455,6 +490,36 @@ class ReadFileToolTest {
     }
 
     @Test
+    fun `a malformed window is rejected before the exclusion is judged`() = runBlocking {
+        // Arguments are decoded and validated first: a malformed call is fixed
+        // first, whatever the path's policy says (the order this change turns
+        // around - the exclusion used to run before the window).
+        val dir = tmpDir()
+        java.io.File(dir, ".env.local").writeText("SECRET_KEY=abc")
+
+        val read = ReadFileTool().execute(
+            buildJsonObject { put("path", "$dir/.env.local"); put("limit", 0) },
+            testContext(dir),
+        )
+        assertTrue(read.isError, read.text)
+        assertEquals("'limit' must be between 1 and $MAX_WINDOW_LINES", read.text)
+    }
+
+    @Test
+    fun `an excluded missing path reports the exclusion instead of a missing file`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+
+        val read = ReadFileTool().execute(
+            buildJsonObject { put("path", "$dir/build/gone.txt"); put("limit", 100) },
+            testContext(dir),
+        )
+        assertTrue(read.isError, read.text)
+        assertTrue(read.text.contains("excluded from tool access"), read.text)
+        assertFalse(read.text.contains("not found"), read.text)
+    }
+
+    @Test
     fun `read_file still reads non-excluded env files`() = runBlocking {
         val dir = tmpDir()
         val file = java.io.File(dir, ".env.example").apply { writeText("plain=1") }
@@ -468,14 +533,17 @@ class ReadFileToolTest {
     }
 
     @Test
-    fun `custom exclusion rules inject through the tool context`() = runBlocking {
+    fun `a project rule excludes a file for the read tool`() = runBlocking {
         val dir = tmpDir()
         java.io.File(dir, "secrets.env").writeText("A=1")
-        val ctx = testContext(dir, fileExclusions = FileAccessExclusions.of(listOf("secrets.env")))
+        java.io.File(dir, ".aiignore").writeText("secrets.env\n")
 
-        val read = ReadFileTool().execute(buildJsonObject { put("path", "$dir/secrets.env"); put("limit", 100) }, ctx)
+        val read = ReadFileTool().execute(
+            buildJsonObject { put("path", "$dir/secrets.env"); put("limit", 100) },
+            testContext(dir),
+        )
         assertTrue(read.isError, read.text)
-        assertTrue(read.text.contains("exclusion rule 'secrets.env'"), read.text)
+        assertTrue(read.text.contains("exclusion rule 'secrets.env' from '.aiignore'"), read.text)
     }
 
     @Test

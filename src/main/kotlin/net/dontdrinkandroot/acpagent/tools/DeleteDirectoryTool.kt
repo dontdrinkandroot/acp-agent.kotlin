@@ -15,6 +15,11 @@ import kotlinx.serialization.json.JsonObject
  * in sorted path order (`DiffPolicy.kt`, issue #56), so the client has a
  * rollback baseline for the tree - except VCS metadata (`.git`, issue #79),
  * which is not rollback material but is still deleted with the tree.
+ *
+ * A tree holding an entry the exclusion policy refuses on the *write* axis (a
+ * policy file, an excluded subtree - empty or not) is refused whole before
+ * anything is removed, so the write axis has no hole where the damage is
+ * largest.
  */
 public class DeleteDirectoryTool : AgentTool {
     override val name = "delete_directory"
@@ -33,24 +38,36 @@ public class DeleteDirectoryTool : AgentTool {
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
         val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        val path = absoluteToolPath(context.cwd, rawPath)
+        val target =
+            when (val resolved = resolveToolTarget(context, rawPath, AccessAxis.WRITE, GlobEntryKind.DIRECTORY)) {
+                is ToolTarget.Rejected -> return resolved.error
+                is ToolTarget.Resolved -> resolved.path
+            }
         return executeSafely("Delete failed") {
             val fs = SystemFileSystem
-            val target = Path(path)
-            val meta = fs.metadataOrNull(target)
-                ?: return@executeSafely ToolResult("Path not found: $path", true)
-            if (!meta.isDirectory) return@executeSafely ToolResult("Not a directory: $path (use delete_file)", true)
-            if (isSymbolicLink(path)) {
-                return@executeSafely ToolResult("Refusing to delete a symlink: $path", true)
+            val root = Path(target)
+            val meta = fs.metadataOrNull(root)
+                ?: return@executeSafely ToolResult("Path not found: $target", true)
+            if (!meta.isDirectory) return@executeSafely ToolResult("Not a directory: $target (use delete_file)", true)
+            if (isSymbolicLink(target)) {
+                return@executeSafely ToolResult("Refusing to delete a symlink: $target", true)
             }
-            containsSymlink(fs, target, 0)?.let { link ->
+            containsSymlink(fs, root, 0)?.let { link ->
                 return@executeSafely ToolResult("Refusing to delete directory containing symlinks: $link", true)
             }
-            val collector = TreeDiffCollector(context.fileStore, context.fileExclusions, context.cwd)
-            for (file in treeFilesSorted(fs, target)) collector.collect(file)
-            deleteRecursively(fs, target, 0)
+            // The tree gate runs before anything is removed: a tree holding a
+            // write-excluded entry (a policy file, an excluded subtree - empty
+            // or not) is refused whole, naming the first entry in sorted order.
+            val collector = TreeDiffCollector(context.fileStore, context.fileExclusions)
+            for (entry in treeEntriesSorted(fs, root)) {
+                collector.collect(entry)
+                collector.writeExcluded?.let { refusal ->
+                    return@executeSafely ToolResult(treeGateRefusal("delete", target, refusal), true)
+                }
+            }
+            deleteRecursively(fs, root, 0)
             val note = collector.partialNote()
-            val text = if (note == null) "Deleted directory $path" else "Deleted directory $path $note"
+            val text = if (note == null) "Deleted directory $target" else "Deleted directory $target $note"
             ToolResult(text, diffs = collector.diffs)
         }
     }

@@ -3,118 +3,254 @@ package net.dontdrinkandroot.acpagent.tools
 import net.dontdrinkandroot.acpagent.config.PROJECT_CONFIG_RELATIVE_PATH
 import java.nio.file.Path
 
+/** The access axis a verdict is taken for. */
+internal enum class AccessAxis { READ, WRITE }
+
+/** What the policy decided for one path, entry kind and axis. */
+internal sealed interface ExclusionVerdict {
+
+    /** The path may be used. */
+    data object Allowed : ExclusionVerdict
+
+    /**
+     * The path is refused. [rule] is the deciding rule line or code-floor entry,
+     * [origin] the `.aiignore` carrying a project rule (null for a code-floor
+     * entry, which has no file the user could edit).
+     */
+    data class Excluded(val rule: String, val origin: String?) : ExclusionVerdict
+}
+
 /**
- * The file-access exclusion policy applied by the file tools: glob rules
- * (relative to the session cwd) whose matching files are refused to
- * direct-target tools (read_file/edit_file/write_file/delete_file) and hidden
- * from listings and searches (list_dir/glob/grep). Direct-target refusals are
- * hard tool errors; listings simply omit matching entries.
- *
- * A rule is a positive pattern of the shared file-selection grammar
- * ([GlobPattern]): its cwd-relative path is the anchor, a branch without `/`
- * matches the basename at any depth. The policy is a deny list, so a rule that
- * negates is refused at load - a negated deny rule would deny everything but
- * its pattern. The default rule set holds the `.env*.local` secret-file
- * exclusion and the two rooted privilege boundaries of the `.ai` directory
- * (`.ai/run.json`, `.ai/ddr-acp-agent.json`). The designed future source is a
- * gitignore-style `.aiignore` in the project root: its parsed patterns would
- * feed [Companion.of], and no tool code changes.
+ * A `.aiignore` on a judged path's chain could not be read or parsed. The
+ * message names the file (plus line and pattern for a parse error) and states
+ * that the failure is cached for the turn, because a retry cannot help. It is
+ * an exception - not a verdict - because the walk and the tree gate have no
+ * other abort channel, and a silently un-ignored rule file is the exact
+ * under-exclusion this format refuses everywhere else.
  */
-internal class FileAccessExclusions private constructor(private val rules: List<Rule>) {
+internal class ExclusionRuleFileException(message: String) : Exception(message)
 
-    internal data class Rule(val glob: String, private val pattern: GlobPattern) {
+/**
+ * The file-access exclusion policy: the code floor plus the `.aiignore` chain,
+ * behind one `verdict(path, entry kind, axis)` entry point - a path is judged
+ * by one chain, whoever asks.
+ *
+ * The chain root of a judged path is the outermost trusted directory that
+ * contains it (the session cwd or one of the configured directory tiers,
+ * including the agent's scratch directory). Rules come from every `.aiignore`
+ * between that root and the judged path's parent directory, so a rule file
+ * governs its own directory's contents and never the directory itself. The
+ * code floor is a complete layer above the chain: a floor entry that denies an
+ * axis is the decision, an excluded ancestor directory outranks the floor's
+ * read allowance, and only an axis the floor leaves open reaches the chain.
+ *
+ * One instance is created per turn, so its rule-file cache and its
+ * ancestor-directory memo are the turn's snapshot: tool calls of one turn
+ * cannot disagree about a directory, while an edit applies from the next turn -
+ * the same cadence as `AGENTS.md`.
+ */
+internal class FileAccessExclusions private constructor(
+    private val floor: ExclusionFloor,
+    private val chain: AiIgnoreChain,
+) {
 
-        fun matches(relativePath: String): Boolean =
-            pattern.selects(listOf(relativePath), relativePath.substringAfterLast('/'))
+    /**
+     * The turn's memo of ancestor-directory verdicts, keyed by chain root,
+     * directory and axis: a walk asks about every entry, and the ancestor chain
+     * of one directory is the ancestor chain of the next. Keying on the root
+     * too because one real directory can be judged under two roots (a spelling
+     * below a root and the same bytes at a resolved location).
+     */
+    private val ancestorVerdicts = mutableMapOf<AncestorKey, ExclusionVerdict.Excluded?>()
+
+    private data class AncestorKey(val root: Path, val directory: Path, val axis: AccessAxis)
+
+    /**
+     * The verdict for [path] as the entry kind [kind] on the access [axis].
+     *
+     * Precedence: a floor entry denying the axis, then an ancestor directory
+     * excluded by either layer (it outranks the floor's read allowance), then a
+     * floor entry allowing the axis, then the chain's own verdict.
+     *
+     * A path is excluded as soon as any ancestor directory is - by a project
+     * rule or by a code default - and only a rule re-admitting that directory
+     * itself can lift it, as in git. Ancestors are tested as directories,
+     * existing or not, so a destination tree about to be created is judged too.
+     *
+     * @throws ExclusionRuleFileException when a `.aiignore` of the chain cannot
+     * be read or parsed.
+     */
+    fun verdict(path: String, kind: GlobEntryKind, axis: AccessAxis): ExclusionVerdict {
+        val normalized = Path.of(path).toAbsolutePath().normalize()
+        floor.denyingRule(normalized, kind, axis)?.let { return ExclusionVerdict.Excluded(it, null) }
+        val position = chain.position(normalized)
+        // A path inside no trusted directory has no chain, but the floor is
+        // still judged like a project rule - its ancestor rule included.
+        val ancestorRefusal = if (position == null) {
+            ancestorsOutermostFirst(normalized).firstNotNullOfOrNull { floorAncestorRefusal(it, axis) }
+        } else {
+            position.path.parent?.let { excludedDirectory(position, it, axis) }
+        }
+        ancestorRefusal?.let { return it }
+        // The floor's read allowance (`.aiignore`) outranks the chain, so its
+        // own possibly broken rule file - the last one the chain would read -
+        // is never consulted: the call that quotes a broken line still works.
+        floor.allowingRule(normalized, kind, axis)?.let { return ExclusionVerdict.Allowed }
+        return position?.let { directVerdict(it, it.path, kind, axis) } ?: ExclusionVerdict.Allowed
+    }
+
+    /** The floor's verdict for one ancestor directory, without any chain. */
+    private fun floorAncestorRefusal(ancestor: Path, axis: AccessAxis): ExclusionVerdict.Excluded? =
+        floor.denyingRule(ancestor, GlobEntryKind.DIRECTORY, axis)?.let { ExclusionVerdict.Excluded(it, null) }
+
+    /**
+     * The outermost excluded directory among the chain root's descendants down
+     * to [directory], or null when none is excluded - the ancestor rule as a
+     * recursion: the answer for a directory is its parent's answer or the
+     * directory's own verdict, so the outermost excluded ancestor wins and
+     * everything below it needs no second run. Memoized per turn, because a
+     * walk asks this for every entry while only the directories are new.
+     */
+    private fun excludedDirectory(
+        position: AiIgnoreChain.Position,
+        directory: Path,
+        axis: AccessAxis,
+    ): ExclusionVerdict.Excluded? {
+        if (!directory.startsWith(position.root)) return null
+        val key = AncestorKey(position.root, directory, axis)
+        if (key in ancestorVerdicts) return ancestorVerdicts[key]
+        val verdict = if (directory == position.root) {
+            directVerdict(position, directory, GlobEntryKind.DIRECTORY, axis)
+        } else {
+            excludedDirectory(position, directory.parent, axis)
+                ?: directVerdict(position, directory, GlobEntryKind.DIRECTORY, axis)
+        }
+        ancestorVerdicts[key] = verdict
+        return verdict
     }
 
     /**
-     * The first rule matching the given cwd-relative path (its glob, for error
-     * messages and the system-prompt section), or null when the path is not
-     * excluded.
+     * The verdict for one path of the chain, without the ancestor rule: a floor
+     * entry naming it decides first, otherwise its chain's last deciding rule.
      */
-    fun matchingRule(relativePath: String): String? =
-        rules.firstOrNull { it.matches(relativePath) }?.glob
-
-    /**
-     * The first rule matching an absolute [path]: checked as a cwd-relative
-     * path, or as its basename when it lies outside the cwd (e.g. a trusted
-     * read path). The variant the walk-based tools (glob/grep/list_dir) call
-     * for each visited entry.
-     */
-    fun matchingRuleForPath(cwd: String, path: String): String? = matchingRule(relativeTo(cwd, path))
-
-    /**
-     * The first rule matching an absolute direct-target [path]: [matchingRuleForPath]
-     * plus the symlink-resolved name, so an alias link to an excluded file
-     * cannot smuggle the read past the guard. Unresolvable paths only skip
-     * that extra check: this is a block, not a gate, so failing open here
-     * keeps dangling links harmless.
-     */
-    fun matchingRuleForTarget(cwd: String, path: String): String? {
-        matchingRuleForPath(cwd, path)?.let { return it }
-        val resolved = resolveAgainstSessionCwd(cwd, path) ?: return null
-        return matchingRule(resolved.fileName.toString())
+    private fun directVerdict(
+        position: AiIgnoreChain.Position,
+        judged: Path,
+        kind: GlobEntryKind,
+        axis: AccessAxis,
+    ): ExclusionVerdict.Excluded? {
+        floor.denyingRule(judged, kind, axis)?.let { return ExclusionVerdict.Excluded(it, null) }
+        return chain.verdict(position, judged, kind)
     }
-
-    /** The globs of all rules, for the system-prompt "excluded files" line. */
-    fun globs(): List<String> = rules.map { it.glob }
 
     companion object {
 
-        val EMPTY: FileAccessExclusions = of(emptyList())
+        /**
+         * Builds the one policy of a turn from the session cwd and both
+         * directory tiers. The scratch directory is part of the read tier the
+         * caller passes, so the chain reaches exactly the paths the permission
+         * flow trusts - a rule file reached through a link therefore still
+         * roots its chain.
+         */
+        fun create(
+            cwd: String,
+            readableDirectories: List<String> = emptyList(),
+            writableDirectories: List<String> = emptyList(),
+        ): FileAccessExclusions {
+            val normalizedCwd = Path.of(cwd).toAbsolutePath().normalize()
+            val roots = (listOf(cwd) + readableDirectories + writableDirectories)
+                .map { resolvedOrSelf(normalizedCwd, it) }
+                .distinct()
+            return FileAccessExclusions(
+                floor = ExclusionFloor.create(normalizedCwd),
+                chain = AiIgnoreChain(normalizedCwd, roots),
+            )
+        }
+
+        private fun resolvedOrSelf(cwd: Path, path: String): Path =
+            resolveAgainstSessionCwd(cwd.toString(), path) ?: Path.of(path).toAbsolutePath().normalize()
+    }
+}
+
+/** Every directory above [path], outermost first - the ancestor rule's order. */
+private fun ancestorsOutermostFirst(path: Path): List<Path> {
+    val ancestors = ArrayDeque<Path>()
+    var current = path.parent
+    while (current != null) {
+        ancestors.addFirst(current)
+        current = current.parent
+    }
+    return ancestors
+}
+
+/**
+ * The code defaults: the non-negotiable floor above the chain. Each entry names
+ * the axes it denies and the axes it allows; an entry that names the judged
+ * path is the decision for its axis, so no project rule can lift the secret
+ * rule and none can make a policy file writable.
+ *
+ * The entries keep exactly the reach the policy had before the chain existed:
+ * judged against the cwd-relative path, or the basename for a path outside the
+ * cwd - a bare name reaches any depth, while `.ai/run.json` guards only the
+ * session project's own file.
+ */
+internal class ExclusionFloor private constructor(private val cwd: Path, private val entries: List<Entry>) {
+
+    private class Entry(
+        val rule: String,
+        val pattern: GlobPattern,
+        val deniedAxes: Set<AccessAxis>,
+        val allowedAxes: Set<AccessAxis>,
+    )
+
+    /** The rule of the first entry denying [axis] for [path], or null. */
+    fun denyingRule(path: Path, kind: GlobEntryKind, axis: AccessAxis): String? =
+        entries.firstOrNull { axis in it.deniedAxes && it.names(path, kind) }?.rule
+
+    /** The rule of the first entry allowing [axis] for [path], or null. */
+    fun allowingRule(path: Path, kind: GlobEntryKind, axis: AccessAxis): String? =
+        entries.firstOrNull { axis in it.allowedAxes && it.names(path, kind) }?.rule
+
+    private fun Entry.names(path: Path, kind: GlobEntryKind): Boolean {
+        val basename = path.fileName?.toString() ?: return false
+        val candidate = if (path.startsWith(cwd)) cwd.relativize(path).toString() else basename
+        return pattern.verdict(candidate, kind) == RuleVerdict.NAMED
+    }
+
+    internal companion object {
 
         /**
-         * The fixed default rule set - two kinds of files:
-         *
-         * - `.env*.local` is a secret: its content must never enter the context.
-         * - The `.ai` entries are privilege boundaries. `.ai/run.json`'s command
-         *   strings are executed by the prompt-free `run` tool, so letting the
-         *   generic file tools write it would bypass the permission prompt of the
-         *   dedicated run-config write tools (a rejected `create_run_config` could
-         *   simply be re-applied by an in-project `edit_file`, issue #70).
-         *   `.ai/ddr-acp-agent.json` is the project permission overlay itself: a
-         *   grant file the model could rewrite is not a boundary (issue #85), and
-         *   the generic tools would otherwise let it re-apply a refused grant.
-         *
-         * The dedicated tools (run configurations) keep full access: they read and
-         * write their file directly, never through this policy, and the system
-         * prompt lists the configurations anyway.
+         * `.env*.local` is a secret and `.aiignore` is the rule source: both
+         * are code decisions no project rule may lift, which is why
+         * `.aiignore` is readable (a refusal and a broken line stay quotable)
+         * and never writable. The two `.ai/` files are privilege boundaries,
+         * writable only through their dedicated tools; a project rule may still
+         * narrow them on the read axis.
          */
-        val DEFAULT: FileAccessExclusions = of(listOf(".env*.local", ".ai/run.json", PROJECT_CONFIG_RELATIVE_PATH))
+        fun create(cwd: Path): ExclusionFloor = ExclusionFloor(
+            cwd,
+            listOf(
+                entry(".env*.local", denied = setOf(AccessAxis.READ, AccessAxis.WRITE)),
+                entry(AI_IGNORE_NAME, denied = setOf(AccessAxis.WRITE), allowed = setOf(AccessAxis.READ)),
+                entry(".ai/run.json", denied = setOf(AccessAxis.WRITE)),
+                entry(PROJECT_CONFIG_RELATIVE_PATH, denied = setOf(AccessAxis.WRITE)),
+            ),
+        )
 
-        fun of(globs: List<String>): FileAccessExclusions =
-            FileAccessExclusions(
-                globs.map { glob ->
-                    val pattern = GlobPattern.parse(glob)
-                    require(!pattern.negates) {
-                        "Exclusion rule '$glob' must not negate: the policy is a deny list, so a negated " +
-                            "rule would deny everything but its pattern"
-                    }
-                    Rule(glob, pattern)
-                }
-            )
+        private fun entry(
+            rule: String,
+            denied: Set<AccessAxis>,
+            allowed: Set<AccessAxis> = emptySet(),
+        ): Entry = Entry(rule, GlobPattern.parse(rule), denied, allowed)
     }
 }
 
 /**
- * Renders [path] relative to [cwd] when it lies inside it, else returns its
- * basename (the form bare-name rules match against).
+ * The user-facing refusal for a direct-target tool call on an excluded path:
+ * keeps the `'<path>' is excluded from tool access` prefix and names the
+ * deciding rule plus, for a project rule, the file carrying it - the one place
+ * the model learns which rule applied, since the prompt names none.
  */
-private fun relativeTo(cwd: String, path: String): String {
-    val cwdPath = Path.of(cwd).toAbsolutePath().normalize()
-    val abs = Path.of(path).toAbsolutePath().normalize()
-    return if (abs.startsWith(cwdPath)) {
-        cwdPath.relativize(abs).toString()
-    } else {
-        abs.fileName.toString()
-    }
-}
-
-/**
- * The user-facing refusal for a direct-target tool call on an excluded file;
- * names the matched rule so the model can correlate the refusal with the
- * stated exclusion.
- */
-internal fun exclusionError(path: String, rule: String): String =
-    "'$path' is excluded from tool access (matches exclusion rule '$rule')"
+internal fun exclusionError(path: String, excluded: ExclusionVerdict.Excluded): String =
+    "'$path' is excluded from tool access (matches exclusion rule '${excluded.rule}'" +
+            (excluded.origin?.let { " from '$it'" } ?: "") + ")"

@@ -183,11 +183,13 @@ public class ToolContext internal constructor(
     internal val fileStore: FileStore = LocalFileStore(),
     internal val bashTimeoutSeconds: Int = 600,
     /**
-     * The file-access exclusion policy
-     * ([FileAccessExclusions], including the `.ai` privilege boundaries): a
-     * direct target matching a rule is refused, listings/searches hide matches.
+     * The file-access exclusion policy of this turn ([FileAccessExclusions]:
+     * the code floor plus the `.aiignore` chain): a direct target an axis
+     * excludes is refused, listings/searches hide matches. No default - a
+     * construction path that forgot the policy would silently fall back to a
+     * different rule set.
      */
-    internal val fileExclusions: FileAccessExclusions = FileAccessExclusions.DEFAULT,
+    internal val fileExclusions: FileAccessExclusions,
     /**
      * When true, `web_fetch` may reach non-public hosts (loopback, link-local,
      * private, CGNAT, IPv6 unique-local, multicast, ...)

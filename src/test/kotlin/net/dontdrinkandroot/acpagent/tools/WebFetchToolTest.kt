@@ -4,16 +4,16 @@ import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.ToolKind
 import com.sun.net.httpserver.HttpServer
-import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
-import java.util.concurrent.Executors
-import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.util.concurrent.Executors
+import java.util.zip.GZIPOutputStream
 import kotlin.test.*
 
 @Pins("web-fetch", "Every redirect hop is re-validated")
@@ -46,6 +46,7 @@ class WebFetchToolTest {
         client = null,
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
+        fileExclusions = testExclusions("/tmp"),
         webFetchAllowPrivate = true, // the loopback mock server is the point of these tests
     )
 

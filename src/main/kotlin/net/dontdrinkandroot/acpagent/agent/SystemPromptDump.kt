@@ -12,8 +12,6 @@ private val examplePermissionPolicy = PermissionPolicy(
     writableDirectories = listOf("/srv/scratch"),
 )
 
-private val exampleExcludedFileGlobs = listOf(".env*.local", ".ai/run.json", "secrets/**")
-
 private val exampleRunConfigs = listOf(
     RunConfig("build", "./gradlew build", "Compile + run all unit and e2e tests"),
     RunConfig("test_class", "./gradlew test --tests [args]", "Run a single test class via [args]"),
@@ -34,11 +32,12 @@ public fun main() {
 /**
  * Assembles the system prompt like [AgentSessionImpl] does it, but without the
  * project instructions (AGENTS.md) and from invented example values instead of
- * the actual environment: the working directory, the trusted read paths, the
- * exclusion rules and the run configurations are all made up, so the review is
- * reproducible and always renders every section - a real cwd would silently
- * drop the sections it has no data for. Only the build hash and today's date
- * come from the running build.
+ * the actual environment: the working directory, the trusted read paths and
+ * the run configurations are all made up, so the review is reproducible and
+ * always renders every section - a real cwd would silently drop the sections it
+ * has no data for. The excluded-files section needs no example value: it states
+ * the mechanism and names no rule. Only the build hash and today's date come
+ * from the running build.
  */
 internal fun reviewSystemPrompt(): String =
     SystemPromptBuilder(
@@ -46,5 +45,4 @@ internal fun reviewSystemPrompt(): String =
         ::isoDateToday,
         runConfigsProvider = { exampleRunConfigs },
         permissionPolicy = examplePermissionPolicy,
-        excludedFileGlobs = exampleExcludedFileGlobs,
     ).build(null)
