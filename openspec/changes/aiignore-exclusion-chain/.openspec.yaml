@@ -1,6 +1,7 @@
 schema: spec-driven
 created: 2026-11-30
-goal: "A gitignore-shaped .aiignore chain from the filesystem root to the judged path
-  is the project rule source of the file-access exclusion policy: last match wins, an
-  excluded ancestor excludes its subtree, walks prune excluded directories, policy files
-  become readable but stay unwritable, and the system prompt renders the cwd chain."
+goal: "A gitignore-shaped .aiignore chain from the outermost trusted directory above the judged
+  path to that path is the project rule source of the file-access exclusion policy: last match
+  wins, an excluded ancestor excludes its subtree, walks prune excluded directories, policy files
+  become readable but stay unwritable, and the system prompt states the mechanism without naming
+  a rule."
