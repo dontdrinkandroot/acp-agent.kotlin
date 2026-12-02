@@ -3,16 +3,16 @@ package net.dontdrinkandroot.acpagent.tools
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.ToolKind
-import java.nio.file.Files
+import kotlinx.coroutines.*
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import java.nio.file.Files
 import kotlin.test.*
-import kotlinx.coroutines.*
-import kotlinx.serialization.json.*
 
 @Pins("command-execution", "Cancellation terminates the running command")
 @Pins("run-configurations", "Arguments reach the command as positional parameters")
@@ -28,6 +28,7 @@ class RunToolTest {
         client = null,
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
+        fileExclusions = testExclusions(cwd),
     )
 
     @Test

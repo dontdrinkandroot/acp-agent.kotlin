@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -11,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.*
 
 @Pins("file-tools", "move_file renames without overwriting")
 @Pins("tool-call-presentation", "Diff payloads are bounded per call")
@@ -68,6 +65,60 @@ class MoveDirectoryToolTest {
             ),
             result.diffs,
         )
+    }
+
+    @Test
+    fun `move_directory refuses a tree holding a write-excluded entry and creates no parent`() = runBlocking {
+        // The gate runs before the destination's missing parents are created:
+        // creating them is a mutation too, so a refused call leaves the
+        // filesystem as it found it.
+        val dir = tmpDir()
+        val source = "$dir/src"
+        SystemFileSystem.createDirectories(Path("$source/secret"))
+        java.io.File("$source/.env.local").writeText("SECRET_TOKEN=hunter2\n")
+        WriteFileTool().execute(
+            buildJsonObject { put("path", "$source/a.txt"); put("content", "a") },
+            testContext(dir),
+        )
+        val destination = "$dir/missing/parents/dst"
+
+        val result = MoveDirectoryTool().execute(
+            buildJsonObject { put("source", source); put("destination", destination) },
+            testContext(dir),
+        )
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$source/.env.local"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.env*.local'"), result.text)
+        assertTrue(SystemFileSystem.exists(Path("$source/a.txt")), "the refused tree must stay in place")
+        assertFalse(SystemFileSystem.exists(Path("$dir/missing")), "no destination parent may be created")
+    }
+
+    @Test
+    fun `a broken chain file fails the delete and the move before anything changes`() = runBlocking {
+        val dir = tmpDir()
+        val source = "$dir/src"
+        SystemFileSystem.createDirectories(Path(source))
+        java.io.File("$source/a.txt").writeText("a")
+        java.io.File(dir, ".aiignore").writeText("[broken\n")
+
+        // The policy read is the tool's prologue, so the failure surfaces as
+        // the exception the executor turns into the model-facing error result.
+        val moved = assertFailsWith<ExclusionRuleFileException> {
+            MoveDirectoryTool().execute(
+                buildJsonObject { put("source", source); put("destination", "$dir/dst") },
+                testContext(dir),
+            )
+        }
+        assertTrue(moved.message!!.contains(".aiignore"), moved.message)
+        assertTrue(moved.message!!.contains("line 1"), moved.message)
+        assertTrue(SystemFileSystem.exists(Path("$source/a.txt")), "the refused tree must stay in place")
+        assertFalse(SystemFileSystem.exists(Path("$dir/dst")), "nothing may be renamed")
+
+        val deleted = assertFailsWith<ExclusionRuleFileException> {
+            DeleteDirectoryTool().execute(buildJsonObject { put("path", source) }, testContext(dir))
+        }
+        assertTrue(deleted.message!!.contains(".aiignore"), deleted.message)
+        assertTrue(SystemFileSystem.exists(Path("$source/a.txt")), "the refused tree must stay in place")
     }
 
     @Test

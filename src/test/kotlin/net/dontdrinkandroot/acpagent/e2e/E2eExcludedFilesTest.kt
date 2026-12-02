@@ -2,16 +2,16 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Black-box file-access exclusions (the fixed default rule set, including the
@@ -76,6 +76,58 @@ class E2eExcludedFilesTest : E2eAgentTest() {
     }
 
     @Test
+    fun `e2e a saved aiignore governs and the rule read bypasses the client proxy`() = runBlocking {
+        // A rule file is a policy input, not a tool target: the saved file on
+        // local disk decides even when the client offers an fs proxy (which may
+        // see unsaved buffers), and the policy's own read costs no round trip.
+        withE2eAgent("excluded-aiignore", { projectDir ->
+            projectDir.resolve(".aiignore").writeText("secret.txt\n")
+            projectDir.resolve("secret.txt").writeText("SECRET_KEY=super-secret-value")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall(
+                    "read_file",
+                    buildJsonObject {
+                        put("path", projectDir.resolve("secret.txt").absolutePath)
+                        put("limit", 2000)
+                    },
+                ),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(
+                    testClientInfo(
+                        capabilities = ClientCapabilities(
+                            fs = FileSystemCapability(readTextFile = true, writeTextFile = true),
+                        ),
+                    ),
+                )
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Read the secret")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                val toolCall = updates.filterIsInstance<SessionUpdate.ToolCall>().single()
+                val result = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                    .last { it.toolCallId == toolCall.toolCallId }
+                assertEquals(ToolCallStatus.FAILED, result.status)
+                val output = result.rawOutput.toString()
+                assertTrue(output.contains("exclusion rule 'secret.txt' from '.aiignore'"), output)
+                assertFalse(output.contains("super-secret-value"), output)
+                assertTrue(
+                    ops.fsReadCalls.isEmpty(),
+                    "the rule read must bypass the client fs proxy: ${ops.fsReadCalls}"
+                )
+                println("[ok] the saved .aiignore governed without a proxy round trip")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
     fun `e2e list_dir hides excluded entries`() = runBlocking {
         withE2eAgent("excluded-list", { projectDir ->
             projectDir.resolve(".env.local").writeText("SECRET_KEY=super-secret-value")
@@ -115,7 +167,9 @@ class E2eExcludedFilesTest : E2eAgentTest() {
     }
 
     @Test
-    fun `e2e list_dir hides the run configuration file`() = runBlocking {
+    fun `e2e list_dir shows the run configuration file`() = runBlocking {
+        // Flip of the "hidden" case: the policy files are readable, so only
+        // writing them is refused - a refusal or a broken line stays quotable.
         withE2eAgent("excluded-run-json", { projectDir ->
             val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
             aiDir.resolve("run.json").writeText("""{"test":{"command":"echo hello"}}""")
@@ -144,8 +198,8 @@ class E2eExcludedFilesTest : E2eAgentTest() {
                 assertEquals(ToolCallStatus.COMPLETED, resultUpdates.last().status)
                 val output = resultUpdates.last().rawOutput.toString()
                 assertTrue(output.contains("notes.txt"), output)
-                assertFalse(output.contains("run.json"), "the listing must hide the excluded run config: $output")
-                println("[ok] list_dir hid the .ai/run.json entry")
+                assertTrue(output.contains("run.json"), "the listing must show the readable policy file: $output")
+                println("[ok] list_dir showed the .ai/run.json entry")
             } finally {
                 connection.close()
             }

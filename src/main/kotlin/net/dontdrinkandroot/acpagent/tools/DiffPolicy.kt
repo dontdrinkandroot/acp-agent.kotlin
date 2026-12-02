@@ -115,25 +115,50 @@ internal fun mutationResult(base: String, path: String, outcome: DiffOutcome): T
     DiffOutcome.Suppressed -> ToolResult(base)
 }
 
+/** The tree gate's refusal: the first write-excluded entry and its deciding rule. */
+internal class TreeGateRefusal(val path: String, val verdict: ExclusionVerdict.Excluded)
+
 /**
- * The per-file change evidence of a tree mutation (issue #56), collected
- * within one bounded budget: at most [MAX_DIFF_FILES] files and
- * [MAX_DIFF_TOTAL_LENGTH] chars of wire payload per tool call, in sorted path
- * order (the reported prefix is deterministic). A file whose content is
- * unreadable, binary (NUL byte) or over [MAX_DIFF_CONTENT_LENGTH] is skipped -
- * warned and counted, never silently (issue #57); the caps themselves surface
- * through [partialNote]. Files matching the file-access exclusion policy are
- * skipped without emitting content: the tree mutation may remove them, but
- * excluded content must never flow into tool results - their bytes stay out of
- * every diff block and the result text.
+ * The refusal of a tree mutation whose content the write axis excludes. It
+ * names the requested path and the offending entry, plus the deciding rule, so
+ * the model learns what to delete file by file (or which rule to ask the user
+ * to lift) instead of retrying the whole tree.
+ */
+internal fun treeGateRefusal(action: String, requested: String, refusal: TreeGateRefusal): String =
+    "Refusing to $action '$requested': ${exclusionError(refusal.path, refusal.verdict)}"
+
+/**
+ * The per-file change evidence and tree gate of one tree mutation (issue #56),
+ * collected in one pass within one bounded budget: at most [MAX_DIFF_FILES]
+ * files and [MAX_DIFF_TOTAL_LENGTH] chars of wire payload per tool call, in
+ * sorted path order (the reported prefix is deterministic).
+ *
+ * The gate runs on the *write* axis over every entry, a directory entry
+ * included, and records the first write-excluded one instead of silently
+ * omitting it: a tree mutation must not delete or relocate content the model
+ * may not write - not even an empty excluded directory, and not a policy file
+ * that is never writable - and the caller checks [writeExcluded] before it
+ * mutates anything. Its own diff follows the read axis, so a write-only
+ * protection keeps its content; that branch is defence in depth only, because
+ * the gate refuses the call first.
+ *
+ * A file whose content is unreadable, binary (NUL byte) or over
+ * [MAX_DIFF_CONTENT_LENGTH] is skipped - warned and counted, never silently
+ * (issue #57); the caps themselves surface through [partialNote]. Files
+ * matching the read axis of the exclusion policy are skipped without emitting
+ * content: excluded content must never flow into tool results - their bytes
+ * stay out of every diff block and the result text.
  */
 internal class TreeDiffCollector(
     private val fileStore: FileStore,
     private val fileExclusions: FileAccessExclusions,
-    private val cwd: String,
 ) {
     private val collected = mutableListOf<ToolResultDiff>()
     private var remainingBudget = MAX_DIFF_TOTAL_LENGTH
+
+    /** The first write-excluded entry in sorted path order - the tree gate's refusal. */
+    var writeExcluded: TreeGateRefusal? = null
+        private set
 
     /** Files seen in the tree - the `M of N` note denominator. */
     var totalFiles = 0
@@ -146,15 +171,24 @@ internal class TreeDiffCollector(
     val diffs: List<ToolResultDiff> get() = collected
 
     /**
-     * Evidences one file change: a removal diff at [path] and, when the file
-     * moves instead of disappearing, an addition diff at [movedTo] (the v1
+     * Evidences one entry: a removal diff at its path and, when the file moves
+     * instead of disappearing, an addition diff at [movedTo] (the v1
      * delete+add encoding of a rename). Reads the pre-change content through
      * the store - the user's view - like the single-file diff pre-reads.
      */
-    suspend fun collect(path: String, movedTo: String? = null) {
+    suspend fun collect(entry: WalkEntry, movedTo: String? = null) {
+        val path = entry.path
+        val gateVerdict = fileExclusions.verdict(path, entry.kind, AccessAxis.WRITE)
+        if (gateVerdict is ExclusionVerdict.Excluded) {
+            writeExcluded = TreeGateRefusal(path, gateVerdict)
+            return
+        }
+        // Only regular files are change evidence; a directory entry is scanned
+        // for the gate above and otherwise contributes nothing.
+        if (entry.kind == GlobEntryKind.DIRECTORY) return
         totalFiles++
         if (reportedFiles >= MAX_DIFF_FILES || remainingBudget <= 0) return
-        if (fileExclusions.matchingRuleForTarget(cwd, path) != null) {
+        if (fileExclusions.verdict(path, entry.kind, AccessAxis.READ) is ExclusionVerdict.Excluded) {
             logOmittedDiff(path, "matches a file-access exclusion rule")
             return
         }

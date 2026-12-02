@@ -1,13 +1,13 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Pins the shared path-tool target resolution seam: the argument decoding,
@@ -97,7 +97,10 @@ class ToolTargetTest {
     @Test
     fun `the raw path variant resolves and refuses like the argument variant`() {
         assertEquals("$cwd/file.txt", resolved(resolveToolTarget(testContext(cwd), "file.txt")))
-        val error = rejected(resolveToolTarget(testContext(cwd), ".ai/run.json"))
+        // The seam takes the access axis: the policy file is readable now, so
+        // the refusal is the write axis' business.
+        val error = rejected(resolveToolTarget(testContext(cwd), ".ai/run.json", AccessAxis.WRITE))
         assertTrue(error.text.contains("exclusion rule '.ai/run.json'"), error.text)
+        assertEquals("$cwd/.ai/run.json", resolved(resolveToolTarget(testContext(cwd), ".ai/run.json")))
     }
 }

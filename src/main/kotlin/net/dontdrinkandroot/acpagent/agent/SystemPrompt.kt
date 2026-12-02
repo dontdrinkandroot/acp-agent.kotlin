@@ -2,7 +2,6 @@ package net.dontdrinkandroot.acpagent.agent
 
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.UnlistedPaths
-import net.dontdrinkandroot.acpagent.tools.FileAccessExclusions
 import net.dontdrinkandroot.acpagent.tools.RunConfig
 
 /**
@@ -24,13 +23,6 @@ internal class SystemPromptBuilder(
      * it may operate prompt-free. Static for the process lifetime.
      */
     private val permissionPolicy: PermissionPolicy = PermissionPolicy(),
-    /**
-     * Glob rules of the file-access exclusion policy (see
-     * [net.dontdrinkandroot.acpagent.tools.FileAccessExclusions]): rendered
-     * into a static prompt section so the model knows which files the file
-     * tools refuse or hide. Static for the process lifetime.
-     */
-    private val excludedFileGlobs: List<String> = FileAccessExclusions.DEFAULT.globs(),
 ) {
 
     /**
@@ -45,7 +37,7 @@ internal class SystemPromptBuilder(
         append(modesSection())
         append(operatingRulesSection())
         append(trustedPathsSection(permissionPolicy))
-        append(excludedFilesSection(excludedFileGlobs))
+        append(excludedFilesSection())
         append(runConfigsSection(runConfigsProvider()))
         append(instructionsSection(instructions))
     }
@@ -223,27 +215,39 @@ internal class SystemPromptBuilder(
     }
 
     /**
-     * Static section stating the file-access exclusion policy: the direct
-     * targets matching a rule are refused and listings/searches hide matches,
-     * so the model does not have to discover the refusal per call. The rules
-     * cover two kinds of files - secrets (`.env*.local`) and privilege
-     * boundaries with a dedicated management tool (`.ai/run.json`, issue #70) -
-     * hence the pointer to the dedicated tools.
+     * Static section stating the exclusion *mechanism* and one escape hatch per
+     * policy file - never a rule, not even a code default, and never a chain
+     * file's location. The section is a cached prompt prefix, so it must render
+     * unconditionally and stay byte-identical across `.aiignore` edits; the
+     * deciding rule is named by the tool call's refusal, which is the single
+     * place the model learns it.
      */
-    private fun excludedFilesSection(globs: List<String>): String {
-        if (globs.isEmpty()) return ""
-        return buildString {
-            appendLine()
-            appendLine("## Excluded files")
-            appendLine()
-            appendLine(
-                "File tools refuse or hide files matching the exclusion rules " +
-                        "(${globs.joinToString(", ")}); they are deliberately out of your reach. Use the dedicated " +
-                        "tools where one exists (run configurations: list_run_configs / create_run_config / " +
-                        "update_run_config / delete_run_config); for any other excluded file, ask the user to make " +
-                        "the change."
-            )
-        }
+    private fun excludedFilesSection(): String = buildString {
+        appendLine()
+        appendLine("## Excluded files")
+        appendLine()
+        appendLine(
+            "Some files are outside the file tools' reach: a direct target is refused, listings and searches " +
+                    "omit it, and deleting or moving a tree that holds an excluded entry is refused. The refusal " +
+                    "names the deciding rule and, for a project rule, the file carrying it - they are deliberately " +
+                    "out of your reach."
+        )
+        appendLine()
+        appendLine(
+            "Project rules live in `.aiignore` files. A rule file governs its own directory's contents, never " +
+                    "the directory itself. The rules for a path come from every `.aiignore` between the outermost " +
+                    "trusted directory that contains it and its parent directory, read in that order, so the " +
+                    "nearest deciding rule wins and within one file the last matching line does. A line starting " +
+                    "with `!` re-admits a match, but no rule below an excluded directory can lift that exclusion, " +
+                    "so an excluded directory keeps its whole content out of reach. A path outside every trusted " +
+                    "directory has no project rules at all, and a rule file edit applies from the next turn."
+        )
+        appendLine()
+        appendLine(
+            "Escape hatches: `.aiignore` is never writable - ask the user to edit it; `.ai/run.json` is managed " +
+                    "by the run-configuration tools (list_run_configs / create_run_config / update_run_config / " +
+                    "delete_run_config); `.ai/ddr-acp-agent.json` is edited by hand."
+        )
     }
 
     private fun runConfigsSection(configs: List<RunConfig>): String {

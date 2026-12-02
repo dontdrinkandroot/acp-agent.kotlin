@@ -14,8 +14,10 @@ class SystemPromptDumpTest {
         assertTrue(prompt.contains("## Trusted paths"), prompt)
         assertTrue(prompt.contains("* /srv/data"), prompt)
         assertTrue(prompt.contains("* /srv/scratch"), prompt)
+        // The excluded-files section needs no example value: it states the
+        // mechanism and names no rule.
         assertTrue(prompt.contains("## Excluded files"), prompt)
-        assertTrue(prompt.contains("secrets/**"), prompt)
+        assertTrue(!prompt.contains("secrets/**"), prompt)
         assertTrue(prompt.contains("## Available run configurations"), prompt)
         // The project instructions are never part of the dump.
         assertTrue(!prompt.contains("Project Instructions"), prompt)

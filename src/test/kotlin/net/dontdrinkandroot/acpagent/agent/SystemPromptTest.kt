@@ -1,10 +1,11 @@
 package net.dontdrinkandroot.acpagent.agent
 
-import kotlin.test.Test
-import kotlin.test.assertTrue
 import net.dontdrinkandroot.acpagent.config.UnlistedPaths
 import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.RunConfig
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @Pins("system-prompt", "Excluded files are announced with their escape hatch")
 @Pins("system-prompt", "Project instructions are injected as a dedicated section")
@@ -160,21 +161,42 @@ class SystemPromptTest {
     }
 
     @Test
-    fun `excluded files section names both default rules and the dedicated run-config tools`() {
+    fun `excluded files section states the mechanism without naming a rule`() {
         val prompt = builder.build(null)
         assertTrue(prompt.contains("## Excluded files"), prompt)
-        assertTrue(prompt.contains(".env*.local"), prompt)
-        assertTrue(prompt.contains(".ai/run.json"), prompt)
-        assertTrue(prompt.contains("create_run_config"), prompt)
-        // Excluded files are a hard boundary, not something to route around.
-        assertTrue(prompt.contains("out of your reach"), prompt)
-        assertTrue(prompt.contains("ask the user to make the change"), prompt)
+        // The mechanism: own directory, chain order, nearest rule wins,
+        // negation, ancestor rule.
+        assertTrue(prompt.contains("governs its own directory's contents, never"), prompt)
+        assertTrue(prompt.contains("outermost trusted directory that contains it and its parent directory"), prompt)
+        assertTrue(prompt.contains("nearest deciding rule wins"), prompt)
+        assertTrue(prompt.contains("last matching line does"), prompt)
+        assertTrue(prompt.contains("starting with `!` re-admits"), prompt)
+        assertTrue(prompt.contains("no rule below an excluded directory can lift that exclusion"), prompt)
+        assertTrue(prompt.contains("has no project rules at all"), prompt)
+        assertTrue(prompt.contains("applies from the next turn"), prompt)
+        // Not one rule, not even a code default, and no chain file's location.
+        assertTrue(!prompt.contains(".env*.local"), prompt)
+        assertTrue(!prompt.contains("secrets/**"), prompt)
     }
 
     @Test
-    fun `excluded files section is omitted without rules`() {
-        val builder = SystemPromptBuilder("/project", { "2026-09-03" }, excludedFileGlobs = emptyList())
-        assertTrue(!builder.build(null).contains("## Excluded files"), builder.build(null))
+    fun `excluded files section gives one escape hatch per policy file`() {
+        val prompt = builder.build(null)
+        assertTrue(prompt.contains("`.aiignore` is never writable"), prompt)
+        assertTrue(prompt.contains("ask the user to edit it"), prompt)
+        assertTrue(prompt.contains("`.ai/run.json` is managed"), prompt)
+        assertTrue(prompt.contains("delete_run_config"), prompt)
+        assertTrue(prompt.contains("`.ai/ddr-acp-agent.json` is edited by hand"), prompt)
+    }
+
+    @Test
+    fun `excluded files section renders without any rule file and survives a rule edit`() {
+        val cwd = java.nio.file.Files.createTempDirectory("prompt-exclusions").toString()
+        val builder = SystemPromptBuilder(cwd, { "2026-09-03" })
+        val withoutRules = builder.build(null)
+        assertTrue(withoutRules.contains("## Excluded files"), withoutRules)
+        java.io.File(cwd, ".aiignore").writeText("build/\n")
+        assertEquals(withoutRules, builder.build(null), "a rule edit must not change a byte of the prompt prefix")
     }
 
     @Test

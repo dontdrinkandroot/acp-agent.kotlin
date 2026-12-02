@@ -39,6 +39,21 @@ package net.dontdrinkandroot.acpagent.tools
 internal enum class GlobEntryKind { FILE, DIRECTORY }
 
 /**
+ * What one rule line decides for a path - the exclusion counterpart of
+ * [GlobPattern.selects], which only answers "is a file selected".
+ */
+internal enum class RuleVerdict {
+    /** A positive branch matches and no negative branch does: the rule names the path. */
+    NAMED,
+
+    /** A rule of only negations matches: it re-admits the path. */
+    RE_ADMITTED,
+
+    /** The rule does not decide the path. */
+    NONE,
+}
+
+/**
  * A file-selection pattern that could not be parsed. Names the pattern and the
  * problem so a tool result can explain the failure instead of reporting an
  * empty result that looks like a genuine miss.
@@ -56,7 +71,7 @@ internal class GlobPattern private constructor(branches: List<GlobBranch>) {
     private val positive = branches.filterNot { it.negated }
     private val negative = branches.filter { it.negated }
 
-    /** True when any branch negates; an exclusion rule must not (it is a deny list). */
+    /** True when any branch negates; a rule of only negations re-admits a matching path. */
     val negates: Boolean = negative.isNotEmpty()
 
     /**
@@ -78,6 +93,27 @@ internal class GlobPattern private constructor(branches: List<GlobBranch>) {
      */
     fun prunesDirectory(candidates: List<String>, basename: String): Boolean =
         negative.any { it.matches(candidates, basename, GlobEntryKind.DIRECTORY) }
+
+    /**
+     * The exclusion verdict of this rule line for a path of [kind]: [RuleVerdict.NAMED]
+     * when a positive branch matches and no negative branch does,
+     * [RuleVerdict.RE_ADMITTED] for a rule of only negations that matches, and
+     * [RuleVerdict.NONE] otherwise. A mixed line keeps the grammar's meaning,
+     * so its negative branches cancel its own positive ones - a cancelled match
+     * neither names nor re-admits.
+     */
+    fun verdict(candidates: List<String>, basename: String, kind: GlobEntryKind): RuleVerdict = when {
+        positive.isEmpty() ->
+            if (negative.any { it.matches(candidates, basename, kind) }) RuleVerdict.RE_ADMITTED else RuleVerdict.NONE
+
+        positive.none { it.matches(candidates, basename, kind) } -> RuleVerdict.NONE
+        negative.any { it.matches(candidates, basename, kind) } -> RuleVerdict.NONE
+        else -> RuleVerdict.NAMED
+    }
+
+    /** [verdict] for a path relative to the rule file's directory. */
+    fun verdict(relativePath: String, kind: GlobEntryKind): RuleVerdict =
+        verdict(listOf(relativePath), relativePath.substringAfterLast('/'), kind)
 
     companion object {
 
@@ -330,5 +366,5 @@ internal const val FILE_SELECTION_GRAMMAR =
  */
 internal const val SEARCH_NOTE_HINT =
     "An empty result always ends with a '...(...)' note naming what the walk did; a result with matches " +
-        "carries it only when the tool withheld something (binary, unreadable or excluded files, a " +
-        "reached match cap)."
+            "carries it only when the tool withheld something (binary or unreadable files, excluded " +
+            "directories or files, a reached match cap)."

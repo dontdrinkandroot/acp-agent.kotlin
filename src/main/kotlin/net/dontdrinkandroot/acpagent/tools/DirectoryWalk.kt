@@ -23,8 +23,9 @@ internal const val MAX_LISTING_ENTRIES = 500
  * Renders [results] as the capped listing convention shared by the
  * listing/search tools: sorted, at most [MAX_LISTING_ENTRIES] entries, a
  * `...(N more entries omitted)` suffix when entries were dropped, "No matches"
- * when empty. `list_dir` uses it without any walk note: an exclusion is a
- * stated policy, not a per-result diagnostic.
+ * when empty. `list_dir` appends its own withheld note when it omitted
+ * excluded entries - a listing whose whole content is excluded must not read
+ * like an empty directory.
  */
 internal fun formatCappedListing(results: Collection<String>): String {
     val sorted = results.sorted()
@@ -77,17 +78,63 @@ internal fun searchRootError(root: String): String? {
     return if (!Files.isReadable(NioPath.of(root))) "Not readable: $root" else null
 }
 
+/** The entry kind of one path a walk or listing judges. */
+internal class WalkEntry(val path: String, val kind: GlobEntryKind)
+
+/**
+ * The exclusion test of one named search root: the root is resolved once per
+ * call, and when its real location differs from the named path every entry is
+ * judged in the named spelling *and* at the path it occupies at the resolved
+ * location - the same bytes must not be refused by `read_file` and searched by
+ * `grep`. Only the root can be linked (a link discovered inside the walk is
+ * never followed), so the mapping covers the whole tree. Reported paths keep
+ * the named spelling.
+ */
+internal class RootedExclusions(
+    private val exclusions: FileAccessExclusions,
+    private val cwd: String,
+    root: String,
+) {
+    private val named = NioPath.of(root).toAbsolutePath().normalize()
+    private val real: NioPath? = resolveAgainstSessionCwd(cwd, root)?.normalize()?.takeIf { it != named }
+
+    /** True when either spelling of [path] is excluded as [kind]. */
+    fun refuses(path: String, kind: GlobEntryKind): Boolean = refusal(path, kind) != null
+
+    /** The refusal of the first excluded spelling of [path], or null. */
+    fun refusal(path: String, kind: GlobEntryKind): String? {
+        for (spelling in spellings(path)) {
+            when (val verdict = exclusions.verdict(spelling, kind, AccessAxis.READ)) {
+                is ExclusionVerdict.Excluded -> return exclusionError(spelling, verdict)
+                ExclusionVerdict.Allowed -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun spellings(path: String): List<String> {
+        val absolute = NioPath.of(path).toAbsolutePath().normalize()
+        val resolved = real?.takeIf { absolute.startsWith(named) }
+            ?.resolve(named.relativize(absolute))
+            ?.toString()
+        return if (resolved == null || resolved == path) listOf(path) else listOf(path, resolved)
+    }
+}
+
 /**
  * Walks [dir] recursively, visiting files. Symlinks are deliberately skipped
  * (both files and directories): kotlinx-io follows links by default, so a link
  * inside the search root could otherwise smuggle reads or listings outside the
  * project the permission flow approved. `.git` directories are skipped at any
  * depth (packed object files would flood a content search with binary noise).
- * These two are the only skips by name - no ignore file is consulted as a rule
- * and a hidden file is visited like any other.
+ * These two are the only skips by name - `.aiignore` is the only ignore file
+ * consulted as a rule and a hidden file is visited like any other.
  *
- * [prunesDirectory] is the caller's pattern-based prune: a directory it selects
- * is not entered, so a negative pattern costs nothing on a large tree.
+ * [exclusions] is the policy's prune, evaluated after the two name-based skips
+ * and before [prunesDirectory]: an excluded directory is not entered, so the
+ * rule costs nothing on a large tree, and a directory both an exclusion and a
+ * negative pattern would prune is counted once, as excluded. [prunesDirectory]
+ * is the caller's pattern-based prune.
  *
  * Every skip is counted by its own reason in [counters], so an empty result can
  * say why it is empty.
@@ -96,6 +143,7 @@ internal fun walk(
     dir: Path,
     depth: Int,
     counters: SearchCounters,
+    exclusions: RootedExclusions,
     prunesDirectory: (Path) -> Boolean,
     visit: (Path) -> Unit,
 ) {
@@ -118,12 +166,21 @@ internal fun walk(
             continue
         }
         if (SystemFileSystem.metadataOrNull(entry)?.isDirectory == true) {
+            if (exclusions.refuses(entry.toString(), GlobEntryKind.DIRECTORY)) {
+                counters.directoriesExcluded++
+                continue
+            }
             if (prunesDirectory(entry)) {
                 counters.directoriesPrunedByPattern++
                 continue
             }
-            walk(entry, depth + 1, counters, prunesDirectory, visit)
+            walk(entry, depth + 1, counters, exclusions, prunesDirectory, visit)
         } else {
+            counters.filesConsidered++
+            if (exclusions.refuses(entry.toString(), GlobEntryKind.FILE)) {
+                counters.excludedFiles++
+                continue
+            }
             visit(entry)
         }
     }
@@ -133,18 +190,21 @@ internal const val MAX_WALK_DEPTH = 64
 internal const val GIT_DIR = ".git"
 
 /**
- * The regular files under [root] for tree diffs, in deterministic sorted path
- * order (so the capped reported prefix is stable across runs and platforms).
- * Symlinks are skipped and never followed, like the search walker.
+ * The entries under [root] for a tree mutation, in deterministic sorted path
+ * order (so the reported prefix and the gate's "first" entry are stable across
+ * runs and platforms). Every entry keeps its kind - a directory entry is an
+ * entry in its own right, so an excluded empty `cache/` blocks the mutation of
+ * its parent just as `cache/x` does. Symlinks are skipped and never followed,
+ * like the search walker.
  *
- * `.git` entries are skipped too (issue #79), with the same name-based policy
- * as [walk]: VCS metadata is not change evidence a client can roll back, and
+ * `.git` entries are skipped (issue #79), with the same name-based policy as
+ * [walk]: VCS metadata is not change evidence a client can roll back, and
  * because it sorts before most source paths it would otherwise consume the
- * bounded diff budget the real files need. This is an *evidence* skip
+ * bounded diff budget the real files need. This is an *evidence and gate* skip
  * only - the callers still scan and delete/move the whole tree, so a symlink
  * inside `.git` is still caught by the deletion's symlink guard.
  */
-internal fun treeFilesSorted(fs: FileSystem, root: Path, depth: Int = 0): List<String> {
+internal fun treeEntriesSorted(fs: FileSystem, root: Path, depth: Int = 0): List<WalkEntry> {
     if (depth > MAX_WALK_DEPTH) return emptyList()
     return fs.list(root)
         .flatMap { entry ->
@@ -155,10 +215,15 @@ internal fun treeFilesSorted(fs: FileSystem, root: Path, depth: Int = 0): List<S
                 }
 
                 isSymbolicLink(entry.toString()) -> emptyList()
-                fs.metadataOrNull(entry)?.isDirectory == true -> treeFilesSorted(fs, entry, depth + 1)
-                fs.metadataOrNull(entry)?.isRegularFile == true -> listOf(entry.toString())
+                fs.metadataOrNull(entry)?.isDirectory == true ->
+                    listOf(WalkEntry(entry.toString(), GlobEntryKind.DIRECTORY)) +
+                            treeEntriesSorted(fs, entry, depth + 1)
+
+                fs.metadataOrNull(entry)?.isRegularFile == true ->
+                    listOf(WalkEntry(entry.toString(), GlobEntryKind.FILE))
+
                 else -> emptyList()
             }
         }
-        .sorted()
+        .sortedBy { it.path }
 }

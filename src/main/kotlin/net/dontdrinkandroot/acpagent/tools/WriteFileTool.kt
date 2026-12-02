@@ -37,11 +37,14 @@ public class WriteFileTool : AgentTool {
     }
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val path = when (val target = resolveToolTarget(context, arguments)) {
+        // Arguments are decoded and validated before the path is judged: a
+        // malformed call is fixed first, whatever the path's policy says.
+        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
+        val content = arguments.stringArg("content") ?: return ToolResult(arguments.argError("content"), true)
+        val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
             is ToolTarget.Rejected -> return target.error
             is ToolTarget.Resolved -> target.path
         }
-        val content = arguments.stringArg("content") ?: return ToolResult(arguments.argError("content"), true)
         return executeSafely("Write failed") {
             val outcome = writeDiffOutcome(path, content, context)
             context.fileStore.writeFile(path, content)

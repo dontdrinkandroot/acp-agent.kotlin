@@ -19,6 +19,10 @@ edits your project, runs commands, and talks to LLMs via
   never ask, in any mode. A repository can add its own directories in
   `.ai/ddr-acp-agent.json` without widening the global configuration (see
   [Project permission overlay](#project-permission-overlay)).
+- **Project exclusions** — gitignore-shaped `.aiignore` files keep trees like `build/` or
+  `vendor/` out of the file tools (`!pattern` re-admits; an excluded directory cannot be
+  lifted from below). The policy files themselves are readable but never writable for the
+  model (see [Excluding files](#excluding-files-aiignore)).
 - **Persistence** — every session survives restarts: list, resume, or fully reload (with replay) past conversations, per
   project directory.
 - **Client fs proxy** — when the IDE supports it, file reads and writes go through
@@ -301,6 +305,55 @@ Paths outside the cwd and outside every list follow `unlistedPaths`: `prompt`
 (ask) or `deny` (hard refusal, fix the config lists instead).
 `bash`, `run` and MCP tools keep their own permission rules.
 
+### Excluding files (`.aiignore`)
+
+A project can keep trees away from the file tools - build output, vendored code, generated
+sources - by dropping gitignore-shaped `.aiignore` files next to them:
+
+```gitignore
+# One pattern per line; `{a,b}` alternates, a leading `!` re-admits.
+build/
+vendor/*
+!vendor/keep/
+```
+
+* **The chain root is the outermost trusted directory containing the path** - the session cwd
+  or a configured `permissions.readableDirectories`/`writableDirectories` entry (the agent's
+  scratch directory counts as readable). Rules come from every `.aiignore` between that root
+  and the judged path's parent, so **a configured tier above the project pulls its own
+  `.aiignore` into the chain and can exclude the project itself**. A path outside every trusted
+  directory has no project rules; only the code defaults apply.
+* **A rule file anchors at its own directory**: `build/` in `<project>/.aiignore` excludes
+  `<project>/build` and everything below it, never a `build` tree elsewhere; a leading `/` pins
+  a rule to that directory (`/generated/`), a branch without `/` matches the name at any depth.
+  Rules are applied root-down and line by line, so the nearest deciding rule wins and within one
+  file the last matching line does; `!pattern` re-admits. As in git, **a rule below an excluded
+  directory cannot lift that exclusion** - re-admit the directory itself or use a content
+  spelling (`build/*` plus `!build/lib/`).
+* **An excluded directory keeps its whole content out of reach**: `list_dir`/`glob`/`grep`
+  refuse it as a root and omit it from their results (`list_dir` states how many entries it
+  withheld, an empty search's note counts the excluded directories), and
+  `delete_directory`/`move_directory` refuse a tree that holds an excluded entry instead of
+  destroying content the model may not write. Empty the parent file by file, or lift the rule.
+* **Strict line format, no fallback:** a leading BOM, surrounding whitespace and a trailing `\r`
+  are stripped; `#` at the start is a comment; there are no inline comments and no escapes; a
+  `[abc]` class, a backslash escape or a `..` segment fails the tool call naming file, line and
+  pattern. A broken rule file blocks exactly the calls that must read it - never silently
+  un-ignores anything. Rules are read once per turn: an edit applies from the next turn.
+* **Warning:** a pre-existing `.aiignore` that used to be inert now takes effect. `.gitignore`,
+  `.ignore` and `.rgignore` are still not read.
+
+### Policy files
+
+`.aiignore` (at any depth) and the session project's own `.ai/run.json` and
+`.ai/ddr-acp-agent.json` are **readable but never writable** for the model:
+`write_file`/`edit_file`/`delete_file` and both move directions refuse them (as does a tree
+mutation around them), because whoever can write the rule file can lift an exclusion and read the
+file afterwards, and whoever can write a run configuration bypasses the dedicated tools'
+permission prompt. `.aiignore` is edited by you; `.ai/run.json` is managed by the run-configuration
+tools; `.ai/ddr-acp-agent.json` is edited by hand. A project rule may hide the two `.ai/` files on
+the read axis, but no rule can make a policy file writable.
+
 **Docker sandbox:** the two lists *are* the mount list — a readable directory is
 mounted read-only, a writable one read-write, at the identical in-container path, so
 the agent trusts exactly what is mounted. The supervisor reads the same files
@@ -341,9 +394,12 @@ directory the agent is launched in (the same directory `.ai/run.json` lives in).
   prompt's trusted-paths section and — under the docker sandbox — the mount list
   all come from the same merged lists. `/info` names the project file when one was
   applied.
-* **The file is off-limits to the file tools** (`read_file`, `edit_file`,
-  `write_file`, `delete_file` refuse it, `list_dir`/`glob`/`grep` hide it) exactly
-  like `.ai/run.json`: a grant file the agent could rewrite is not a boundary.
+* **The file is readable but never writable for the model**, exactly like
+  `.ai/run.json`: `write_file`, `edit_file`, `delete_file` and both move
+  directions refuse it (and so does a tree mutation around it), because a grant
+  file the agent could rewrite is not a boundary. Reading and searching it is
+  allowed - a refusal or a permission entry you need to discuss with the model
+  stays quotable.
 * **Read once at startup from the launch directory.** A session opened on a
   different directory than the agent was launched in runs under the launch
   directory's overlay; that project's own overlay is not consulted.

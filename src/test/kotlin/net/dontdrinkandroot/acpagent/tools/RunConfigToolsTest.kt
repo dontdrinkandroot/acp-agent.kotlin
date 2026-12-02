@@ -3,13 +3,13 @@ package net.dontdrinkandroot.acpagent.tools
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionModeId
-import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import java.nio.file.Files
 import kotlin.test.*
 
 @Pins("run-configurations", "Run configurations live in a project file")
@@ -44,6 +44,7 @@ class RunConfigToolsTest {
         client = null,
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
+        fileExclusions = testExclusions(cwd),
     )
 
     @Test
@@ -283,6 +284,23 @@ class RunConfigToolsTest {
         val delete = DeleteRunConfigTool(dir).execute(buildJsonObject { put("name", "executable") }, context(dir))
         assertFalse(delete.isError, delete.text)
         assertTrue(configs(dir).isEmpty(), delete.text)
+    }
+
+    @Test
+    fun `the dedicated tools keep working while a project rule hides the file`() = runBlocking {
+        // The dedicated tools touch the file directly, never through the
+        // policy: hiding the file from the generic tools does not take the
+        // supported management path away.
+        val dir = tempDir()
+        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+        val create = CreateRunConfigTool(dir).execute(
+            buildJsonObject { put("name", "test"); put("command", "npm test") },
+            context(dir),
+        )
+        assertFalse(create.isError, create.text)
+        val listed = ListRunConfigsTool(dir).execute(buildJsonObject {}, context(dir))
+        assertFalse(listed.isError, listed.text)
+        assertTrue(listed.text.contains("npm test"), listed.text)
     }
 
     @Test

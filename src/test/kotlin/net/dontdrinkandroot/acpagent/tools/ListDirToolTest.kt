@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -11,6 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "An unusable search root fails loudly")
 @Pins("file-tools", "Listing and searching bound their results and hide excluded files")
@@ -51,6 +51,20 @@ class ListDirToolTest {
         assertFalse(list.isError, list.text)
         assertEquals(501, list.text.split("\n").size, "500 entries plus the omission marker")
         assertTrue(list.text.endsWith("...(100 more entries omitted)"), list.text)
+    }
+
+    @Test
+    fun `the withheld count is taken before the listing cap`() = runBlocking {
+        val dir = tmpDir()
+        repeat(600) { i -> java.io.File(dir, "f$i.txt").writeText("x") }
+        java.io.File(dir, ".env.local").writeText("A=1")
+
+        val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
+        assertFalse(list.isError, list.text)
+        // The exclusion test precedes the cap: the withheld note names the one
+        // hidden entry while the omission suffix counts only the cap's overflow.
+        assertTrue(list.text.contains("...(100 more entries omitted)"), list.text)
+        assertTrue(list.text.endsWith("...(1 entry excluded)"), list.text)
     }
 
     @Test
@@ -95,7 +109,9 @@ class ListDirToolTest {
     }
 
     @Test
-    fun `list_dir hides the run configuration file`() = runBlocking {
+    fun `list_dir shows the run configuration file`() = runBlocking {
+        // The policy files are readable: refusing to write them is the
+        // boundary, hiding them would only hide a refusal the model can quote.
         val dir = tmpDir()
         java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
         java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"echo hello"}}""")
@@ -103,7 +119,20 @@ class ListDirToolTest {
 
         val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ai") }, testContext(dir))
         assertFalse(list.isError, list.text)
+        assertTrue(list.text.contains("run.json"), list.text)
+    }
+
+    @Test
+    fun `a project rule may hide the run configuration file`() = runBlocking {
+        val dir = tmpDir()
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
+        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"echo hello"}}""")
+        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+
+        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ai") }, testContext(dir))
+        assertFalse(list.isError, list.text)
         assertFalse(list.text.contains("run.json"), list.text)
+        assertTrue(list.text.contains("entry excluded"), list.text)
     }
 
     @Test
@@ -118,24 +147,61 @@ class ListDirToolTest {
     }
 
     @Test
-    fun `custom exclusion rules inject through the tool context`() = runBlocking {
+    fun `a project rule excludes a listed entry`() = runBlocking {
         val dir = tmpDir()
         java.io.File(dir, "secrets.env").writeText("A=1")
         java.io.File(dir, "plain.txt").writeText("x")
-        val ctx = testContext(dir, fileExclusions = FileAccessExclusions.of(listOf("secrets.env")))
+        java.io.File(dir, ".aiignore").writeText("secrets.env\n")
 
-        val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, ctx)
+        val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
         assertFalse(list.text.contains("secrets.env"), list.text)
         assertTrue(list.text.contains("plain.txt"), list.text)
     }
 
     @Test
-    fun `list_dir keeps the shared listing renderer without a walk note`() = runBlocking {
-        // Negative pin: the note is a search diagnostic, and list_dir has no walk.
+    fun `list_dir states what it withheld`() = runBlocking {
         val dir = tmpDir()
+        java.io.File(dir, ".env.local").writeText("A=1")
+        java.io.File(dir, "readme.md").writeText("x")
+
         val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
         assertFalse(list.isError, list.text)
-        assertEquals("No matches", list.text)
+        assertTrue(list.text.contains("readme.md"), list.text)
+        assertTrue(list.text.endsWith("...(1 entry excluded)"), list.text)
+    }
+
+    @Test
+    fun `a listing whose whole content is withheld says so`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".env.local").writeText("A=1")
+
+        val list = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
+        assertFalse(list.isError, list.text)
+        assertEquals("No matches\n...(1 entry excluded)", list.text)
+    }
+
+    @Test
+    fun `an excluded directory named as root is refused`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, "build"))
+
+        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/build") }, testContext(dir))
+        assertTrue(list.isError, list.text)
+        assertTrue(list.text.contains("excluded from tool access"), list.text)
+        assertTrue(list.text.contains("exclusion rule 'build/' from '.aiignore'"), list.text)
+    }
+
+    @Test
+    fun `a clean or empty listing stays note-free`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, "readme.md").writeText("x")
+
+        val empty = tmpDir()
+        val clean = ListDirTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
+        assertFalse(clean.text.contains("..."), clean.text)
+        val emptyList = ListDirTool().execute(buildJsonObject { put("path", empty) }, testContext(empty))
+        assertEquals("No matches", emptyList.text)
     }
 
     @Test

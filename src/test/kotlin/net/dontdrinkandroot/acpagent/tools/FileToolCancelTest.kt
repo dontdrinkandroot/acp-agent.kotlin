@@ -2,17 +2,17 @@ package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
-import kotlin.random.Random
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlinx.coroutines.*
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
-import kotlinx.coroutines.*
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * A [FileStore] double whose suspending calls park until the coroutine is
@@ -82,6 +82,7 @@ class FileToolCancelTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
         fileStore = store,
+        fileExclusions = testExclusions(cwd),
     )
 
     private fun runCancelled(store: SuspendingStore, block: suspend () -> Unit) = runBlocking {

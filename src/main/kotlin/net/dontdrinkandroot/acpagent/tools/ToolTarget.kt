@@ -20,14 +20,28 @@ internal sealed interface ToolTarget {
 /**
  * Resolves a raw tool-supplied path: absolutized against the session working
  * directory ([absoluteToolPath]) and checked against the file-access exclusion
- * policy ([FileAccessExclusions.matchingRuleForTarget] + [exclusionError]), in
- * exactly the order every path tool used before this seam existed. This is
- * the one place where a direct tool target may be refused as excluded.
+ * policy on [axis] for the entry [kind] the tool addresses, in exactly the
+ * order every path tool used before this seam existed. This is the one place
+ * where a direct tool target may be refused as excluded.
+ *
+ * The path is judged in its own spelling and - when it resolves elsewhere,
+ * e.g. through an alias link - in the resolved one too, because the tool's I/O
+ * follows the link and the directory rule above its target is invisible to a
+ * basename test. A spelling that resolves nowhere (a symlink loop) contributes
+ * no resolved verdict; its I/O fails anyway, and this is a block, not a gate.
  */
-internal fun resolveToolTarget(context: ToolContext, rawPath: String): ToolTarget {
+internal fun resolveToolTarget(
+    context: ToolContext,
+    rawPath: String,
+    axis: AccessAxis = AccessAxis.READ,
+    kind: GlobEntryKind = GlobEntryKind.FILE,
+): ToolTarget {
     val path = absoluteToolPath(context.cwd, rawPath)
-    val excludedRule = context.fileExclusions.matchingRuleForTarget(context.cwd, path)
-    if (excludedRule != null) return ToolTarget.Rejected(ToolResult(exclusionError(path, excludedRule), true))
+    exclusionRefusal(context, path, kind, axis)?.let { return ToolTarget.Rejected(it) }
+    val resolved = resolveAgainstSessionCwd(context.cwd, path)
+    if (resolved != null && resolved.normalize().toString() != path) {
+        exclusionRefusal(context, resolved.toString(), kind, axis)?.let { return ToolTarget.Rejected(it) }
+    }
     return ToolTarget.Resolved(path)
 }
 
@@ -41,8 +55,25 @@ internal fun resolveToolTarget(
     context: ToolContext,
     arguments: JsonObject,
     argName: String = "path",
+    axis: AccessAxis = AccessAxis.READ,
+    kind: GlobEntryKind = GlobEntryKind.FILE,
 ): ToolTarget {
     val rawPath = arguments.stringArg(argName)
         ?: return ToolTarget.Rejected(ToolResult(arguments.argError(argName), true))
-    return resolveToolTarget(context, rawPath)
+    return resolveToolTarget(context, rawPath, axis, kind)
+}
+
+/**
+ * The exclusion error for one spelling of [path], or null when the policy
+ * allows it. Shared by the direct-target seam and the search-root validation,
+ * so both refuse with the same text.
+ */
+internal fun exclusionRefusal(
+    context: ToolContext,
+    path: String,
+    kind: GlobEntryKind,
+    axis: AccessAxis = AccessAxis.READ,
+): ToolResult? = when (val verdict = context.fileExclusions.verdict(path, kind, axis)) {
+    is ExclusionVerdict.Excluded -> ToolResult(exclusionError(path, verdict), true)
+    ExclusionVerdict.Allowed -> null
 }

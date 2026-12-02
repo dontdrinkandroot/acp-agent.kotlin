@@ -21,15 +21,18 @@ public class EditFileTool : AgentTool {
         arguments.stringArg("path")
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val path = when (val target = resolveToolTarget(context, arguments)) {
-            is ToolTarget.Rejected -> return target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        // Arguments are decoded and validated before the path is judged: a
+        // malformed call is fixed first, whatever the path's policy says.
+        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
         val oldString =
             arguments.stringArg("old_string") ?: return ToolResult(arguments.argError("old_string"), true)
         if (oldString.isEmpty()) return ToolResult("old_string must not be empty", true)
         val newString =
             arguments.stringArg("new_string") ?: return ToolResult(arguments.argError("new_string"), true)
+        val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
+            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Resolved -> target.path
+        }
 
         return executeSafely("Edit failed") {
             val content = context.fileStore.readRaw(path)

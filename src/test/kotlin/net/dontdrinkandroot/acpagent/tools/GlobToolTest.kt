@@ -1,10 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -12,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.*
 
 @Pins("file-tools", "An unusable search root fails loudly")
 @Pins("file-tools", "grep accepts a single file as its path, glob does not")
@@ -289,9 +285,53 @@ class GlobToolTest {
     }
 
     @Test
+    fun `an excluded directory named as root is refused before the pattern is parsed`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File(dir, "build").mkdirs()
+
+        val glob = GlobTool().execute(
+            buildJsonObject { put("path", "$dir/build"); put("pattern", "[unclosed") },
+            testContext(dir),
+        )
+        assertTrue(glob.isError, glob.text)
+        assertTrue(glob.text.contains("excluded from tool access"), glob.text)
+        assertTrue(glob.text.contains("exclusion rule 'build/'"), glob.text)
+    }
+
+    @Test
+    fun `an excluded directory is pruned and counted apart from rejected files`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File(dir, "build").mkdirs()
+        java.io.File("$dir/build/generated.txt").writeText("x")
+        java.io.File(dir, "kept.txt").writeText("x")
+
+        val glob = GlobTool().execute(buildJsonObject { put("path", dir); put("pattern", "*.txt") }, testContext(dir))
+        assertFalse(glob.isError, glob.text)
+        // A non-empty glob listing carries no note: the pruned directory is
+        // not part of the answer, like a rejected file.
+        assertEquals("kept.txt", glob.text)
+    }
+
+    @Test
+    fun `an empty glob result counts the excluded directory`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File(dir, ".aiignore").writeText("build/\n")
+        java.io.File(dir, "build").mkdirs()
+        java.io.File("$dir/build/generated.txt").writeText("x")
+
+        val glob = GlobTool().execute(buildJsonObject { put("path", dir); put("pattern", "*.txt") }, testContext(dir))
+        assertFalse(glob.isError, glob.text)
+        // The `.aiignore` is itself a considered file and the pattern rejects
+        // it; the pruned directory gets its own counter.
+        assertEquals("No matches\n...(1 file considered; 1 rejected by the pattern; 1 directory excluded)", glob.text)
+    }
+
+    @Test
     fun `schema pins the shared grammar in the pattern description`() {
         assertEquals(
-            """{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern for file selection. Shared glob grammar (also glob's pattern): '?' matches one character, '*' within a path segment, '**/' crosses directories, a trailing '/**' selects everything below, '{a,b}' alternates, a leading '/' pins to the search root, a leading '!' excludes (it always negates), a trailing '/' means the directory's content. Case-sensitive; '*' also matches a leading dot; character classes and backslash escapes are refused. An empty result always ends with a '...(...)' note naming what the walk did; a result with matches carries it only when the tool withheld something (binary, unreadable or excluded files, a reached match cap)."},"path":{"type":"string","description":"Directory to search, absolute or relative to the working directory; defaults to the working directory."}},"required":["pattern"]}""",
+            """{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern for file selection. Shared glob grammar (also glob's pattern): '?' matches one character, '*' within a path segment, '**/' crosses directories, a trailing '/**' selects everything below, '{a,b}' alternates, a leading '/' pins to the search root, a leading '!' excludes (it always negates), a trailing '/' means the directory's content. Case-sensitive; '*' also matches a leading dot; character classes and backslash escapes are refused. An empty result always ends with a '...(...)' note naming what the walk did; a result with matches carries it only when the tool withheld something (binary or unreadable files, excluded directories or files, a reached match cap)."},"path":{"type":"string","description":"Directory to search, absolute or relative to the working directory; defaults to the working directory."}},"required":["pattern"]}""",
             llmWireJson.encodeToString(GlobTool().parameters),
         )
     }

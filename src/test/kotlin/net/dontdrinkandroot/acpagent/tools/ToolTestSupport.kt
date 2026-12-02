@@ -20,10 +20,21 @@ internal fun tmpDir(): String {
 
 internal fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
+/**
+ * The exclusion policy of a fixture directory: the code floor plus whatever
+ * `.aiignore` files that directory (and the tiers passed) carry. No test builds
+ * a policy the production code cannot build.
+ */
+internal fun testExclusions(
+    cwd: String,
+    readableDirectories: List<String> = emptyList(),
+    writableDirectories: List<String> = emptyList(),
+): FileAccessExclusions = FileAccessExclusions.create(cwd, readableDirectories, writableDirectories)
+
 internal fun testContext(
     cwd: String,
     fileStore: FileStore = LocalFileStore(),
-    fileExclusions: FileAccessExclusions = FileAccessExclusions.DEFAULT,
+    fileExclusions: FileAccessExclusions = testExclusions(cwd),
 ) = ToolContext(
     cwd = cwd,
     client = null,

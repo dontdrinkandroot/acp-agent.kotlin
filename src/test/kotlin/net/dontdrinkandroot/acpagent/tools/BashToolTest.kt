@@ -2,7 +2,7 @@ package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
-import java.nio.file.Files
+import kotlinx.coroutines.*
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -12,8 +12,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import java.nio.file.Files
 import kotlin.test.*
-import kotlinx.coroutines.*
 
 @Pins("agent-turn", "Cancellation ends the turn as cancelled and reaches the running tool")
 @Pins("command-execution", "A command is killed with its whole process tree after the timeout")
@@ -28,6 +28,7 @@ class BashToolTest {
         client = null,
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
+        fileExclusions = testExclusions("/tmp"),
     )
 
     @Test
@@ -108,6 +109,7 @@ class BashToolTest {
             client = null,
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
+            fileExclusions = testExclusions("/tmp"),
             bashTimeoutSeconds = 2,
         )
         val start = System.currentTimeMillis()
@@ -125,6 +127,7 @@ class BashToolTest {
             client = null,
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
+            fileExclusions = testExclusions("/tmp"),
             bashTimeoutSeconds = 2,
         )
         // The shell exits immediately but the backgrounded child keeps the
@@ -192,6 +195,7 @@ class BashToolTest {
             client = null,
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
+            fileExclusions = testExclusions(dir),
         )
         // Regression (issue #1): the tool used to swallow the CancellationException
         // into a bogus "Command failed" ToolResult; it must propagate instead.

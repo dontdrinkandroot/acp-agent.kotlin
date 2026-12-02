@@ -13,7 +13,7 @@ public class GrepTool : AgentTool {
         "Search file contents for a regex pattern. The search path may be a directory (searched recursively) " +
                 "or a single file (only that file is searched; the glob filter is ignored). " +
                 "Binary files, symlinks, .git directories and files matching an exclusion rule are skipped; " +
-                "no ignore file is consulted as a rule."
+                "`.aiignore` is the only ignore file consulted as a rule."
     override val kind = ToolKind.SEARCH
     override val mutating = false
     override val parameters: JsonObject = jsonSchema(
@@ -43,17 +43,28 @@ public class GrepTool : AgentTool {
         val glob = arguments.stringArg("glob")
         if (arguments.isNullArg("glob")) return ToolResult(arguments.argError("glob"), true)
         return executeSafely("Grep failed") {
+            // The shared validation order (arguments, the root's exclusion, its
+            // usability, grep's own regex and the filter) so a call with
+            // several mistakes is told about the one it must fix first. The
+            // root's kind is unknown before the probe, so it is judged as a
+            // directory first and as a file second: refusing the narrower
+            // reading is the cheap direction, and probing the kind first would
+            // reintroduce the order this puts behind the policy.
+            val exclusions = RootedExclusions(context.fileExclusions, context.cwd, path)
+            (exclusions.refusal(path, GlobEntryKind.DIRECTORY) ?: exclusions.refusal(path, GlobEntryKind.FILE))
+                ?.let { return@executeSafely ToolResult(it, true) }
             val meta = SystemFileSystem.metadataOrNull(Path(path))
                 ?: return@executeSafely ToolResult("Path not found: $path", true)
-            if (meta.isDirectory) searchRootError(path)?.let { return@executeSafely ToolResult(it, true) }
-            // Validation is ordered (root, then regex, then pattern) so a call
-            // with several mistakes is told about the one it must fix first. On
-            // a single-file path the filter is ignored without being parsed.
+            if (meta.isDirectory) {
+                searchRootError(path)?.let { return@executeSafely ToolResult(it, true) }
+            } else if (isSymbolicLink(path)) {
+                return@executeSafely ToolResult("Refusing to search a symlink: $path", true)
+            }
             val regex = Regex(pattern)
             if (meta.isDirectory) {
-                searchDirectory(path, regex, glob?.takeIf { it.isNotEmpty() }, context)
+                searchDirectory(path, regex, glob?.takeIf { it.isNotEmpty() }, context, exclusions)
             } else {
-                searchSingleFile(path, rawPath, regex, context)
+                searchSingleFile(path, rawPath, regex)
             }
         }
     }
@@ -63,7 +74,13 @@ public class GrepTool : AgentTool {
      * counted instead of failing (only the root is validated loudly). Each
      * visited file lands in exactly one bucket of the note.
      */
-    private fun searchDirectory(root: String, regex: Regex, glob: String?, context: ToolContext): ToolResult {
+    private fun searchDirectory(
+        root: String,
+        regex: Regex,
+        glob: String?,
+        context: ToolContext,
+        exclusions: RootedExclusions,
+    ): ToolResult {
         val filter = glob?.let { GlobPattern.parse(it) }
         val candidates = SearchCandidates(root, context.cwd)
         val counters = SearchCounters()
@@ -72,18 +89,13 @@ public class GrepTool : AgentTool {
         // the tool's memory with the repository instead of with its output.
         val matches = BoundedMatches(MAX_MATCHES)
         walk(
-            Path(root), 0, counters,
+            Path(root), 0, counters, exclusions,
             prunesDirectory = { entry ->
                 filter != null && filter.prunesDirectory(candidates.forPath(entry.toString()), entry.name)
             },
         ) { file ->
-            counters.filesConsidered++
             val pathCandidates = candidates.forPath(file.toString())
             val label = pathCandidates.first()
-            if (context.fileExclusions.matchingRuleForPath(context.cwd, file.toString()) != null) {
-                counters.excluded++
-                return@walk
-            }
             if (filter != null && !filter.selects(pathCandidates, file.name)) {
                 counters.rejectedByPattern++
                 return@walk
@@ -122,22 +134,12 @@ public class GrepTool : AgentTool {
 
     /**
      * Searches a single explicitly named file (ripgrep model): the glob filter
-     * does not apply to an explicit file path; exclusion rules and symlinks
-     * are refused; an unreadable or binary file is reported through
-     * the shared note instead of a bare "No matches". Match lines echo
-     * the path argument as given.
+     * does not apply to an explicit file path; the root's exclusion and the
+     * symlink refusal already happened before the regex was parsed; an
+     * unreadable or binary file is reported through the shared note instead of
+     * a bare "No matches". Match lines echo the path argument as given.
      */
-    private fun searchSingleFile(
-        path: String,
-        rawPath: String,
-        regex: Regex,
-        context: ToolContext,
-    ): ToolResult {
-        if (isSymbolicLink(path)) return ToolResult("Refusing to search a symlink: $path", true)
-        // The exclusion gate only: the search root itself is deliberately not
-        // checked in execute() (directory roots follow the walk-side rules).
-        val target = resolveToolTarget(context, path)
-        if (target is ToolTarget.Rejected) return target.error
+    private fun searchSingleFile(path: String, rawPath: String, regex: Regex): ToolResult {
         val counters = SearchCounters().apply { filesConsidered = 1 }
         val scan =
             if (Files.isReadable(NioPath.of(path))) scanStagedMatches(Path(path), rawPath, regex) else null
