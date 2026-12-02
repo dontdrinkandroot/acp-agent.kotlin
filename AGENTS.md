@@ -99,6 +99,9 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 * **Backward compatibility is not a constraint**: This project is evolving rapidly; backward compatibility (including
   for sessions) is not a primary consideration during ongoing development—the only requirement is to keep
   users appropriately informed.
+* **Mental load**: Consider the user's mental load. Avoid walls of text; use compact, concise, clear phrasing and
+  include brief examples when they help with understanding.
+* **Fact checking**: Verify facts and assumptions instead of guessing or relying on possibly outdated (training) data.
 
 ## Building / running
 
