@@ -1,7 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ToolKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.json.JsonObject
@@ -82,12 +81,10 @@ internal data class MoveEvidence(
  * the move takes the file away.
  */
 private suspend fun moveFileEvidence(source: String, destination: String, context: ToolContext): MoveEvidence {
-    val content = try {
-        context.fileStore.readRaw(source)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        return MoveEvidence(emptyList(), "content unchanged; diff omitted: cannot read original: ${e.message ?: e}")
+    val content = when (val original = originalContent(context.fileStore, source)) {
+        is OriginalContent.Content -> original.text
+        is OriginalContent.Unavailable ->
+            return MoveEvidence(emptyList(), "content unchanged; diff omitted: ${original.reason}")
     }
     return when (val removal = toolResultDiff(source, "", content)) {
         is DiffOutcome.Emit -> MoveEvidence(
@@ -129,14 +126,9 @@ internal suspend fun executeMove(
     // neither the source (moving it away removes it like a delete) nor the
     // destination (which would create or replace it).
     val entryKind = if (kind.expectsDirectory) GlobEntryKind.DIRECTORY else GlobEntryKind.FILE
-    val source = when (val target = resolveToolTarget(context, rawSource, AccessAxis.WRITE, entryKind)) {
-        is ToolTarget.Rejected -> return@toolCall target.error
-        is ToolTarget.Resolved -> target.path
-    }
-    val destination = when (val target = resolveToolTarget(context, rawDestination, AccessAxis.WRITE, entryKind)) {
-        is ToolTarget.Rejected -> return@toolCall target.error
-        is ToolTarget.Resolved -> target.path
-    }
+    val source = resolveToolTarget(context, rawSource, AccessAxis.WRITE, entryKind).pathOrReject { return@toolCall it }
+    val destination = resolveToolTarget(context, rawDestination, AccessAxis.WRITE, entryKind)
+        .pathOrReject { return@toolCall it }
     executeSafely("Move failed") {
         val fs = SystemFileSystem
         val sourcePath = Path(source)

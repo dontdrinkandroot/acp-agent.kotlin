@@ -1,7 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ToolKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -37,10 +36,7 @@ public class WriteFileTool : AgentTool {
         // malformed call is fixed first, whatever the path's policy says.
         val rawPath = arguments.requiredString("path")
         val content = arguments.requiredString("content")
-        val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return@toolCall target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        val path = resolveToolTarget(context, rawPath, AccessAxis.WRITE).pathOrReject { return@toolCall it }
         executeSafely("Write failed") {
             val outcome = writeDiffOutcome(path, content, context)
             context.fileStore.writeFile(path, content)
@@ -62,20 +58,12 @@ public class WriteFileTool : AgentTool {
  */
 private suspend fun writeDiffOutcome(path: String, newText: String, context: ToolContext): DiffOutcome {
     if (!emitsToolDiff(context.fileStore.rendersChange)) return DiffOutcome.Suppressed
-    val oldText = try {
-        context.fileStore.readRaw(path)
-    } catch (e: CancellationException) {
-        // A cancelled turn must abort; the pre-read is best-effort but the
-        // cancellation is not: swallowing it here would defeat the tool's
-        // own rethrow.
-        throw e
-    } catch (e: FileAbsentException) {
-        // A missing file is a new-file write: the diff shows oldText = null.
-        null
-    } catch (e: Exception) {
-        // Exists but is unreadable (or oversized): no baseline, so no diff -
-        // never a false "new file". The drop is reported (issue #57).
-        return DiffOutcome.Omit("cannot read original: ${e.message ?: e}")
+    return when (val original = originalContent(context.fileStore, path)) {
+        is OriginalContent.Content -> toolResultDiff(path, newText, original.text)
+        // A missing file is a new-file write: the diff shows oldText = null. An
+        // existing but unreadable file is not that - it drops the diff instead
+        // (issue #57).
+        is OriginalContent.Unavailable ->
+            if (original.absent) toolResultDiff(path, newText, null) else DiffOutcome.Omit(original.reason)
     }
-    return toolResultDiff(path, newText, oldText)
 }

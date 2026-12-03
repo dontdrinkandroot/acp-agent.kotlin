@@ -355,10 +355,12 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   argument) - override only to deviate. Decode with `requiredString`/`optionalString`/`rejectNull`
   (they raise `InvalidToolArguments`, which `executeSafely`/`toolCall` turn back into the plain
   error text); keep a path/exclusion prologue in `toolCall { }` so a broken `.aiignore` still
-  throws. For MCP
-  pinning, copy a mock: `MockMcpServer` (HTTP), `StdioMcpMockServer` (stdio, separate JVM) or
-  `MockMcpSseServer` (SSE) - all three share `LocalHttpServer`, `MockMcpBehavior` and
-  `mcpJsonRpcResponse`.
+  throws, and resolve a path tool's target with
+  `resolveToolTarget(...).pathOrReject { return@toolCall it }` (`ToolTarget.kt`) rather than an
+  open-coded `when`. A file mutation reports its diff through `originalContent`/`toolResultDiff`
+  (`DiffPolicy.kt`) - never its own pre-read `try`/`catch`. For MCP pinning, copy a mock:
+  `MockMcpServer` (HTTP), `StdioMcpMockServer` (stdio, separate JVM) or `MockMcpSseServer` (SSE)
+  - all three share `LocalHttpServer`, `MockMcpBehavior` and `mcpJsonRpcResponse`.
 
 ## References
 

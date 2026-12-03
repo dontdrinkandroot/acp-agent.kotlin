@@ -23,10 +23,7 @@ public class EditFileTool : AgentTool {
         val oldString = arguments.requiredString("old_string")
         if (oldString.isEmpty()) throw InvalidToolArguments("old_string must not be empty")
         val newString = arguments.requiredString("new_string")
-        val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return@toolCall target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        val path = resolveToolTarget(context, rawPath, AccessAxis.WRITE).pathOrReject { return@toolCall it }
         executeSafely("Edit failed") {
             val content = context.fileStore.readRaw(path)
             // Count non-overlapping occurrences so the number matches exactly

@@ -22,6 +22,19 @@ internal sealed interface ToolTarget {
 }
 
 /**
+ * The resolved path, or the refusal the caller must return instead: the concise
+ * form of
+ * `when (val target = resolveToolTarget(...)) { Rejected -> return@toolCall target.error; Resolved -> target.path }`
+ * for a tool body that reports through [toolCall]. [onRejected] returns
+ * `Nothing` (a non-local return), so the refusal leaves the tool body exactly
+ * where the explicit `when` did.
+ */
+internal inline fun ToolTarget.pathOrReject(onRejected: (ToolResult) -> Nothing): String = when (this) {
+    is ToolTarget.Rejected -> onRejected(error)
+    is ToolTarget.Resolved -> path
+}
+
+/**
  * Resolves a raw tool-supplied path: absolutized against the session working
  * directory ([absoluteToolPath]) and checked against the file-access exclusion
  * policy on [axis] for the entry [kind] the tool addresses, in exactly the

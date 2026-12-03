@@ -8,7 +8,6 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -67,14 +66,6 @@ private class SuspendingStore(val entered: CompletableDeferred<Unit>) : FileStor
  */
 @Pins("agent-turn", "Cancellation ends the turn as cancelled and reaches the running tool")
 class FileToolCancelTest {
-
-    private fun tmpDir(): String {
-        val dir = "/tmp/acp-agent-cancel-test-${Random.nextBytes(6).toHex()}"
-        SystemFileSystem.createDirectories(Path(dir))
-        return dir
-    }
-
-    private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
     private fun context(cwd: String, store: FileStore) = ToolContext(
         cwd = cwd,

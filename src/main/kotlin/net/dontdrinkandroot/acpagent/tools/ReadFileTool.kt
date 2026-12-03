@@ -35,10 +35,7 @@ public class ReadFileTool : AgentTool {
         if (limit < 1 || limit > MAX_WINDOW_LINES) {
             throw InvalidToolArguments("'limit' must be between 1 and $MAX_WINDOW_LINES")
         }
-        val path = when (val target = resolveToolTarget(context, rawPath)) {
-            is ToolTarget.Rejected -> return@toolCall target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        val path = resolveToolTarget(context, rawPath).pathOrReject { return@toolCall it }
         executeSafely("Read failed") {
             val start = line?.toInt() ?: 1
             val read = context.fileStore.readFile(path, line?.toInt(), limit.toInt())

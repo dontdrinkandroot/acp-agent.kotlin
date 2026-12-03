@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.AvailableCommand
 import com.agentclientprotocol.model.ContentBlock
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.tools.cappedAt
 import net.dontdrinkandroot.acpagent.tools.formatBytes
 
 /** The advertised command name; the spec carries names without the leading slash. */
@@ -155,11 +156,5 @@ private fun projectFile(path: String?): String = if (path == null) "(none)" else
 private fun modeSuffix(description: String): String = if (description.isBlank()) "" else " (${oneLine(description)})"
 
 /** One line, capped, so the note can neither break the block nor grow without bound. */
-private fun noteText(discardedText: String): String {
-    val flattened = discardedText.replace(WHITESPACE, " ").trim()
-    return if (flattened.length > MAX_DISCARDED_TEXT_LENGTH) {
-        flattened.take(MAX_DISCARDED_TEXT_LENGTH) + "…"
-    } else {
-        flattened
-    }
-}
+private fun noteText(discardedText: String): String =
+    discardedText.replace(WHITESPACE, " ").trim().cappedAt(MAX_DISCARDED_TEXT_LENGTH, "…")

@@ -6,8 +6,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.config.AgentsMdBudget
 
+/** Total budget of a title's argument part, the `...` marker included. */
 private const val MAX_TITLE_ARGUMENTS_LENGTH = 100
-private const val MAX_TITLE_ARGUMENTS_KEEP = 97
+
+/** The kept prefix: the budget minus the three characters of the `...` marker. */
+private const val MAX_TITLE_ARGUMENTS_KEEP = MAX_TITLE_ARGUMENTS_LENGTH - 3
 
 /**
  * Formats a tool-call title for the `run` tool: `run(config)` or
@@ -38,8 +41,7 @@ public fun formatRunConfigToolTitle(toolName: String, name: String, command: Str
         append(')')
     }
 
-private fun String.truncateForTitle(): String =
-    if (length > MAX_TITLE_ARGUMENTS_LENGTH) take(MAX_TITLE_ARGUMENTS_KEEP) + "..." else this
+private fun String.truncateForTitle(): String = cappedAt(MAX_TITLE_ARGUMENTS_KEEP)
 
 /**
  * Formats a human-readable tool-call title as `name(key: value, ...)` for

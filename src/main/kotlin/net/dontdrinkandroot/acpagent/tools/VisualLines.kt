@@ -8,8 +8,15 @@ package net.dontdrinkandroot.acpagent.tools
 internal const val MAX_LINE_CHARS = 2000
 internal const val TRUNCATED_LINE_SUFFIX = "... [truncated]"
 
-internal fun truncateLine(line: String): String =
-    if (line.length > MAX_LINE_CHARS) line.take(MAX_LINE_CHARS) + TRUNCATED_LINE_SUFFIX else line
+/**
+ * [this] capped at [max] characters plus [marker] when it had to be cut - the
+ * one shortening rule of the rendered tool text (line cap, match lines, tool
+ * titles), so every cap keeps the same kept-prefix-plus-marker shape.
+ */
+internal fun String.cappedAt(max: Int, marker: String = "..."): String =
+    if (length > max) take(max) + marker else this
+
+internal fun truncateLine(line: String): String = line.cappedAt(MAX_LINE_CHARS, TRUNCATED_LINE_SUFFIX)
 
 /**
  * Splits [content] into visual lines by the [StreamingLineReader] convention:

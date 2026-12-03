@@ -36,12 +36,8 @@ public class DeleteDirectoryTool : AgentTool {
         // The policy prologue (decode plus the exclusion verdict, which reads
         // the `.aiignore` chain) stays outside the failure conversion: a broken
         // rule file is the executor's error to report, not a failed deletion.
-        val target = when (
-            val resolved = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE, kind = GlobEntryKind.DIRECTORY)
-        ) {
-            is ToolTarget.Rejected -> return@toolCall resolved.error
-            is ToolTarget.Resolved -> resolved.path
-        }
+        val target = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE, kind = GlobEntryKind.DIRECTORY)
+            .pathOrReject { return@toolCall it }
         executeSafely("Delete failed") {
             val fs = SystemFileSystem
             val root = Path(target)

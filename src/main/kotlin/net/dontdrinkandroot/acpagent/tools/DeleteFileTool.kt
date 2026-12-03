@@ -1,7 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ToolKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.json.JsonObject
@@ -29,10 +28,7 @@ public class DeleteFileTool : AgentTool {
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
         // The policy prologue stays outside the failure conversion: a broken
         // `.aiignore` is the executor's error to report, not a failed deletion.
-        val path = when (val target = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return@toolCall target.error
-            is ToolTarget.Resolved -> target.path
-        }
+        val path = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE).pathOrReject { return@toolCall it }
         executeSafely("Delete failed") {
             val fs = SystemFileSystem
             val target = Path(path)
@@ -60,16 +56,8 @@ public class DeleteFileTool : AgentTool {
  * its reason named - and the delete still proceeds, so an unreadable file
  * stays deletable.
  */
-private suspend fun deleteDiffOutcome(path: String, context: ToolContext): DiffOutcome {
-    val oldText = try {
-        context.fileStore.readRaw(path)
-    } catch (e: CancellationException) {
-        // A cancelled turn must abort; the pre-read is best-effort but the
-        // cancellation is not: swallowing it here would defeat the tool's
-        // own rethrow.
-        throw e
-    } catch (e: Exception) {
-        return DiffOutcome.Omit("cannot read original: ${e.message ?: e}")
+private suspend fun deleteDiffOutcome(path: String, context: ToolContext): DiffOutcome =
+    when (val original = originalContent(context.fileStore, path)) {
+        is OriginalContent.Content -> toolResultDiff(path, "", original.text)
+        is OriginalContent.Unavailable -> DiffOutcome.Omit(original.reason)
     }
-    return toolResultDiff(path, "", oldText)
-}

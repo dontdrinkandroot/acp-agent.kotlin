@@ -89,6 +89,41 @@ internal fun toolResultDiff(path: String, newText: String, oldText: String?): Di
 }
 
 /**
+ * The pre-change content a diff is built from, or why no usable baseline
+ * exists (issues #55/#57). An absent file is kept apart from one that exists
+ * but cannot be read: ACP's `oldText = null` claims "this file is new" and must
+ * never stand in for a file whose content is merely out of reach.
+ */
+internal sealed interface OriginalContent {
+
+    /** A usable baseline. */
+    data class Content(val text: String) : OriginalContent
+
+    /**
+     * No baseline: [reason] is the text the visible `(diff omitted: …)` note
+     * carries, and [absent] marks the one case the baseline is missing because
+     * the file does not exist (a write's honest `oldText = null`).
+     */
+    data class Unavailable(val absent: Boolean, val reason: String) : OriginalContent
+}
+
+/**
+ * Reads [path] through the store - the user's view, like every diff pre-read -
+ * as the change baseline every file mutation reports. A cancelled turn
+ * rethrows: the pre-read is best-effort, the cancellation is not, so swallowing
+ * it here would defeat the tool's own rethrow.
+ */
+internal suspend fun originalContent(fileStore: FileStore, path: String): OriginalContent = try {
+    OriginalContent.Content(fileStore.readRaw(path))
+} catch (e: CancellationException) {
+    throw e
+} catch (e: FileAbsentException) {
+    OriginalContent.Unavailable(absent = true, reason = "cannot read original: ${e.message ?: e}")
+} catch (e: Exception) {
+    OriginalContent.Unavailable(absent = false, reason = "cannot read original: ${e.message ?: e}")
+}
+
+/**
  * The visible note for an omitted diff (issue #57) plus the stderr warning
  * that keeps every drop visible when debugging - path and reason always, never
  * a silent skip. Returns the note for the result text.
@@ -192,13 +227,12 @@ internal class TreeDiffCollector(
             logOmittedDiff(path, "matches a file-access exclusion rule")
             return
         }
-        val content = try {
-            fileStore.readRaw(path)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logOmittedDiff(path, "cannot read original: ${e.message ?: e}")
-            return
+        val content = when (val original = originalContent(fileStore, path)) {
+            is OriginalContent.Content -> original.text
+            is OriginalContent.Unavailable -> {
+                logOmittedDiff(path, original.reason)
+                return
+            }
         }
         if (content.contains('\u0000')) {
             logOmittedDiff(path, "binary content")

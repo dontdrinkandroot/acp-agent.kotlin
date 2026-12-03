@@ -4,6 +4,7 @@ import kotlinx.io.files.Path
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
+import java.io.InputStream
 
 /**
  * A source line as read by [StreamingLineReader]: the line text without its
@@ -141,29 +142,48 @@ private fun ByteArray.indexOf(b: Byte, from: Int, to: Int): Int {
 }
 
 /**
- * Counts the visual lines of the file at [path] by a raw byte scan (issue
- * #24): `\n` count plus one when the file is non-empty and does not end in a
- * newline - the exact [visualLines] convention (trailing newline = terminator,
- * blank lines real, empty file = 0). No line is decoded or materialized, so
- * `readFile` can report the exact footer total for a truncated window without
- * walking the whole file's lines.
+ * A stream's byte-level shape, counted in one pass ([scanBytes]): the byte
+ * count, the number of `\n` bytes and whether the last byte is one.
  */
-internal fun countVisualLines(path: Path): Int {
-    val input = BufferedInputStream(FileInputStream(path.toString()), 8192)
-    val buffer = ByteArray(8192)
-    var newlines = 0
-    var sawAny = false
-    var endsWithNewline = false
-    input.use {
-        while (true) {
-            val read = it.read(buffer)
-            if (read == -1) break
-            for (i in 0 until read) if (buffer[i] == NEWLINE_BYTE) newlines++
-            sawAny = true
-            endsWithNewline = buffer[read - 1] == NEWLINE_BYTE
-        }
-    }
-    return newlines + if (sawAny && !endsWithNewline) 1 else 0
+internal class ByteScan(val bytes: Long, val newlines: Long, val endsWithNewline: Boolean) {
+
+    /**
+     * The visual line count of the [visualLines] convention: a trailing newline
+     * is a terminator rather than an extra empty line, blank lines are real and
+     * an empty file has none.
+     */
+    val visualLines: Long get() = newlines + if (bytes > 0 && !endsWithNewline) 1 else 0
 }
 
+/**
+ * Scans [input] to its end without decoding or materializing a line: the one
+ * byte-level line counter, shared by `read_file`'s footer total and the
+ * AGENTS.md budget, so both state the number the numbered renderers show.
+ */
+internal fun scanBytes(input: InputStream): ByteScan {
+    val buffer = ByteArray(SCAN_BUFFER_BYTES)
+    var bytes = 0L
+    var newlines = 0L
+    var lastByte = -1
+    while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        bytes += read
+        for (index in 0 until read) if (buffer[index] == NEWLINE_BYTE) newlines++
+        lastByte = buffer[read - 1].toInt()
+    }
+    return ByteScan(bytes = bytes, newlines = newlines, endsWithNewline = lastByte == NEWLINE_BYTE.toInt())
+}
+
+/**
+ * Counts the visual lines of the file at [path] (see [ByteScan.visualLines]),
+ * so `readFile` can report the exact footer total for a truncated window
+ * without walking the whole file's lines.
+ */
+internal fun countVisualLines(path: Path): Int =
+    BufferedInputStream(FileInputStream(path.toString()), SCAN_BUFFER_BYTES).use { input ->
+        scanBytes(input).visualLines.toInt()
+    }
+
+private const val SCAN_BUFFER_BYTES = 8192
 private val NEWLINE_BYTE = '\n'.code.toByte()

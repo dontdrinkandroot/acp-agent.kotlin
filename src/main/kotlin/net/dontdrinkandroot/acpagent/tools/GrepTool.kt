@@ -122,8 +122,7 @@ public class GrepTool : AgentTool {
             scan.matches.toSortedList().forEach { matches.add(it) }
         }
         counters.matchCapReached = counters.matchCapReached || matches.capReached
-        val rendered = matches.toSortedList().map { "${it.path}:${it.line}:${it.text}" }
-        return ToolResult(renderMatchOutput(rendered, counters))
+        return ToolResult(renderMatchOutput(matches.renderLines(), counters))
     }
 
     /**
@@ -149,8 +148,7 @@ public class GrepTool : AgentTool {
         }
         counters.searched++
         counters.matchCapReached = scan.matches.capReached
-        val rendered = scan.matches.toSortedList().map { "${it.path}:${it.line}:${it.text}" }
-        return ToolResult(renderMatchOutput(rendered, counters))
+        return ToolResult(renderMatchOutput(scan.matches.renderLines(), counters))
     }
 }
 
@@ -238,8 +236,11 @@ internal class BoundedMatches(private val limit: Int) {
 private const val MAX_MATCHES = 500
 private const val MAX_MATCH_LINE_CHARS = 500
 
-private fun truncateMatchLine(line: String): String =
-    if (line.length > MAX_MATCH_LINE_CHARS) line.take(MAX_MATCH_LINE_CHARS) + "..." else line
+private fun truncateMatchLine(line: String): String = line.cappedAt(MAX_MATCH_LINE_CHARS)
+
+/** The `path:line:text` wire form of the kept matches - the one hit-line rendering. */
+private fun BoundedMatches.renderLines(): List<String> =
+    toSortedList().map { "${it.path}:${it.line}:${it.text}" }
 
 /**
  * Renders the result: the match lines, or `No matches` plus the full note (an
