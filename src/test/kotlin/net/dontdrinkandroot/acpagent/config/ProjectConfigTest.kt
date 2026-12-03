@@ -8,12 +8,14 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 /**
- * The project permission overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` carries only a
- * `permissions` group and is strict at every level - unlike the global file, an unknown key
- * fails loudly, because this file's only job is to widen (or narrow) one trust domain and a
- * silently ignored key would look like a grant that is not there.
+ * The project overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` may carry a `permissions`
+ * group and the `tools.agentsMdBudget` group, and is strict at every level - unlike the global
+ * file, an unknown key fails loudly, because this file's only job is to widen (or narrow) trust
+ * and to pin the one budget a checkout sets for itself, and a silently ignored key would look
+ * like a grant that is not there.
  */
-@Pins("configuration", "The project overlay may only extend permissions")
+@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
+@Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
 @Pins("configuration", "The sandbox group is not agent configuration")
 class ProjectConfigTest {
 
@@ -42,11 +44,11 @@ class ProjectConfigTest {
 
     @Test
     fun `an empty overlay is legal and changes nothing`() {
-        assertEquals(ConfigFile.Permissions(), parseProjectPermissions("{}"))
-        assertEquals(ConfigFile.Permissions(), parseProjectPermissions("""{"permissions": {}}"""))
+        assertEquals(ConfigFile.Permissions(), parseProjectConfig("{}").permissions)
+        assertEquals(ConfigFile.Permissions(), parseProjectConfig("""{"permissions": {}}""").permissions)
         assertEquals(
             ConfigFile.Permissions(),
-            parseProjectPermissions("""{"permissions": null}"""),
+            parseProjectConfig("""{"permissions": null}""").permissions,
             "an explicit null group is 'not configured', like the global parser",
         )
     }
@@ -54,32 +56,74 @@ class ProjectConfigTest {
     @Test
     fun `an unknown top-level key is refused`() {
         assertEquals(
-            "unknown key 'permission': a project file may only carry a permissions group",
+            "unknown key 'permission': a project file may only carry a permissions group and a " +
+                    "tools.agentsMdBudget group",
             refusal("""{"permission": {}}"""),
         )
     }
 
     @Test
     fun `a known global group is refused with a pointer to config json`() {
-        val message = refusal("""{"tools": {"maxTurnRequests": 3}}""")
-        assertTrue(message.contains("'tools' cannot be set in a project file"), message)
+        val message = refusal("""{"openRouter": {"defaultModel": "m/n"}}""")
+        assertTrue(message.contains("'openRouter' cannot be set in a project file"), message)
         assertTrue(
-            message.contains("only permissions.* is project-overridable"),
+            message.contains("only permissions.* and tools.agentsMdBudget are project-overridable"),
             "the message must state what this file may carry: $message",
         )
         assertTrue(message.contains("config.json"), "the message must name the place the key belongs: $message")
     }
 
     @Test
+    fun `a tool setting outside the budget group is refused with its home`() {
+        assertEquals(
+            "'tools.maxTurnRequests' cannot be set in a project file: only tools.agentsMdBudget is " +
+                    "project-overridable (configure 'tools' in config.json)",
+            refusal("""{"tools": {"maxTurnRequests": 3}}"""),
+        )
+    }
+
+    @Test
     fun `every global-only root key is refused`() {
-        // Including `permissions`' siblings the agent reads honestly: the scope is the three
-        // permission keys, not "whatever the global file carries".
-        listOf("openRouter", "tools", "mcp", "scratchDir", "sandbox").forEach { key ->
+        // `tools` is no longer among them: it is accepted for the one budget group, and its
+        // other keys are refused inside it (see the tool-setting case above).
+        listOf("openRouter", "mcp", "scratchDir", "sandbox").forEach { key ->
             assertTrue(
                 refusal("""{"$key": {}}""").contains("'$key' cannot be set in a project file"),
                 "expected '$key' to be refused with the config.json pointer",
             )
         }
+    }
+
+    @Test
+    fun `the overlay carries the agents md budget group`() {
+        val config = parseProjectConfig(
+            """{"permissions": {"unlistedPaths": "deny"}, "tools": {"agentsMdBudget": {"lines": 300}}}"""
+        )
+        assertEquals(UnlistedPaths.DENY, config.permissions.unlistedPaths)
+        assertEquals(ConfigFile.Tools.AgentsMdBudget(lines = 300), config.agentsMdBudget)
+    }
+
+    @Test
+    fun `an empty tools group changes nothing`() {
+        val config = parseProjectConfig("""{"tools": {}}""")
+        assertNull(config.agentsMdBudget, "an empty group inherits the whole budget")
+        assertEquals(ConfigFile.Permissions(), config.permissions)
+    }
+
+    @Test
+    fun `an unknown budget field is refused naming the fields the group defines`() {
+        assertEquals(
+            "unknown key 'tools.agentsMdBudget.bytes': only lines, kib can be set in a project file",
+            refusal("""{"tools": {"agentsMdBudget": {"bytes": 49152}}}"""),
+        )
+    }
+
+    @Test
+    fun `an unusable budget value is refused like in config json`() {
+        assertEquals(
+            "tools.agentsMdBudget.kib must be at least 1, got 0",
+            refusal("""{"tools": {"agentsMdBudget": {"kib": 0}}}"""),
+        )
     }
 
     @Test
@@ -144,9 +188,9 @@ class ProjectConfigTest {
     @Test
     fun `duplicates and trailing slashes collapse`() {
         val directory = Files.createTempDirectory("acp-project-tier").toString()
-        val permissions = parseProjectPermissions(
+        val permissions = parseProjectConfig(
             """{"permissions": {"readableDirectories": ["$directory/", "$directory", "$directory//"]}}"""
-        )
+        ).permissions
         assertEquals(listOf(directory), permissions.readableDirectories)
     }
 
@@ -154,7 +198,7 @@ class ProjectConfigTest {
     fun `unlisted paths parse case-insensitively`() {
         assertEquals(
             UnlistedPaths.DENY,
-            parseProjectPermissions("""{"permissions": {"unlistedPaths": "DENY"}}""").unlistedPaths,
+            parseProjectConfig("""{"permissions": {"unlistedPaths": "DENY"}}""").permissions.unlistedPaths,
         )
     }
 
@@ -163,6 +207,6 @@ class ProjectConfigTest {
         val file = write("""{"permissions": {"unlistedPaths": "deny"}}""")
         val source = readProjectConfig(cwd)
         assertEquals(file, source?.file)
-        assertEquals(UnlistedPaths.DENY, source?.permissions?.unlistedPaths)
+        assertEquals(UnlistedPaths.DENY, source?.config?.permissions?.unlistedPaths)
     }
 }

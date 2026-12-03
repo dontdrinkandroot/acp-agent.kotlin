@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.AvailableCommand
 import com.agentclientprotocol.model.ContentBlock
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.tools.formatBytes
 
 /** The advertised command name; the spec carries names without the leading slash. */
 internal const val INFO_COMMAND_NAME = "info"
@@ -113,6 +114,10 @@ internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     appendLine("- Bash timeout: ${config.bashTimeoutSeconds}s")
     appendLine("- Max turn requests: ${config.maxTurnRequests}")
     appendLine("- Web fetch private: ${onOff(config.webFetchAllowPrivate)}")
+    appendLine(
+        "- AGENTS.md budget: ${config.agentsMdBudget.lines} lines / " +
+                formatBytes(config.agentsMdBudget.bytes, exact = true)
+    )
     appendLine()
     appendLine("## Paths")
     appendLine("- API key: ${keyFile(config.openRouterApiKeyFile)}")

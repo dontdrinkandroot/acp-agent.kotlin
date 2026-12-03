@@ -20,6 +20,10 @@ internal data class AgentsInstructions(
  * Reads AGENTS.md directly from the session working directory (never via the
  * client fs proxy). Returns null when the file does not exist; other read
  * errors are logged and never fail the turn.
+ *
+ * The `check_agents_md_budget` tool measures this very file (same cwd join,
+ * same raw read) from `tools/CheckAgentsMdBudgetTool.kt` - keep the two paths
+ * in step so the reported numbers describe what the prompt carries.
  */
 internal fun loadAgentsInstructions(cwd: String): AgentsInstructions? {
     val path = "$cwd/AGENTS.md"

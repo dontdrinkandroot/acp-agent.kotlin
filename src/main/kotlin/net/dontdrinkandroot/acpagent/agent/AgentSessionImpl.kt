@@ -352,6 +352,7 @@ internal class AgentSessionImpl(
             fileExclusions = fileExclusions,
             bashTimeoutSeconds = config.bashTimeoutSeconds,
             webFetchAllowPrivate = config.webFetchAllowPrivate,
+            agentsMdBudget = config.agentsMdBudget,
             modeStatusText = { state.modeStatusTextForCurrent() },
         )
 

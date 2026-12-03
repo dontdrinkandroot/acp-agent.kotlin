@@ -18,7 +18,7 @@ edits your project, runs commands, and talks to LLMs via
   the agent's scratch directory (`/tmp/ddr-acp-agent`, the `scratchDir` config key)
   never ask, in any mode. A repository can add its own directories in
   `.ai/ddr-acp-agent.json` without widening the global configuration (see
-  [Project permission overlay](#project-permission-overlay)).
+  [Project overlay](#project-overlay)).
 - **Project exclusions** — gitignore-shaped `.aiignore` files keep trees like `build/` or
   `vendor/` out of the file tools (`!pattern` re-admits; an excluded directory cannot be
   lifted from below). The policy files themselves are readable but never writable for the
@@ -226,6 +226,10 @@ the default profile.
     },
     "webFetch": {
       "allowPrivate": false
+    },
+    "agentsMdBudget": {
+      "lines": 500,
+      "kib": 48
     }
   },
   "mcp": {
@@ -257,6 +261,7 @@ Every key above is documented in the example — the most important ones:
 | `tools.fsProxy`                       | `true`                         | `false` forces local file access even when the client offers the fs proxy.                                              |
 | `tools.bash.timeoutSeconds`           | `600`                          | Shell command timeout, 1-3600 seconds (whole process tree is killed).                                                   |
 | `tools.webFetch.allowPrivate`         | `false`                        | `true` lets `web_fetch` reach private/loopback/CGNAT/ULA hosts (non-public addresses are blocked by default to prevent SSRF). |
+| `tools.agentsMdBudget`                | `{"lines": 500, "kib": 48}`    | Budget the `check_agents_md_budget` tool reports against (both fields at least 1; override field by field in `.ai/ddr-acp-agent.json`). No off switch - set a value the file never reaches. |
 | `mcp.trustAnnotations`                | `true`                         | `false` treats all MCP tools as untrusted: always ask, even when the server claims read-only.                           |
 | `permissions.readableDirectories`     | *(none)*                       | Absolute paths (never `/`): the read-only path tools run there without a prompt. Under the docker sandbox this list **is** the read-only mount list. A project can add entries via `.ai/ddr-acp-agent.json`. |
 | `permissions.writableDirectories`     | *(none)*                       | Absolute paths (never `/`): the mutating path tools run there without a prompt (implies readable). Under the docker sandbox this list **is** the read-write mount list. A project can add entries via `.ai/ddr-acp-agent.json`. |
@@ -361,7 +366,7 @@ the agent trusts exactly what is mounted. The supervisor reads the same files
 `permissions.*`; a configured directory that does not exist aborts the sandbox
 (docker cannot mount it).
 
-### Project permission overlay
+### Project overlay
 
 A repository can add its own permission directories without touching the global
 lists: `<project>/.ai/ddr-acp-agent.json` next to the checkout, read from the
@@ -377,15 +382,19 @@ directory the agent is launched in (the same directory `.ai/run.json` lives in).
 }
 ```
 
-* **Only `permissions.*` may be set here** — `readableDirectories`,
-  `writableDirectories`, `unlistedPaths`. Every other key (tool settings, `mcp.*`,
-  `openRouter.*`, `scratchDir`, `sandbox`) belongs in `config.json` and is refused
-  with a message saying so. The file is parsed **strictly at every level**: unlike
-  `config.json`, an unknown key aborts startup instead of being ignored — a grant
-  file that silently grants nothing is worse than a failing one.
+* **Only `permissions.*` and `tools.agentsMdBudget` may be set here** —
+  `readableDirectories`, `writableDirectories`, `unlistedPaths`, plus the
+  `agentsMdBudget` group with its `lines` and `kib` fields. Every other key (tool
+  settings, `mcp.*`, `openRouter.*`, `scratchDir`, `sandbox`) belongs in `config.json`
+  and is refused with a message saying so. The file is parsed **strictly at every
+  level**: unlike `config.json`, an unknown key aborts startup instead of being
+  ignored — a grant file that silently grants nothing is worse than a failing one.
 * **Add-only merge:** the directory lists are unioned with the global lists (a
   project can add entries, never remove one); `unlistedPaths` replaces the global
-  value in either direction.
+  value in either direction. The budget group merges **field by field**: a present
+  `lines` or `kib` replaces that field, an absent one keeps the global value, and an
+  empty group changes nothing — so a project can lower its line limit without
+  touching the inherited size limit.
 * **Absolute paths only, never `/`**, and every named directory must exist — a
   missing directory fails startup naming the path. (The global lists only warn
   about a missing directory, because they may name mounts of another machine; this

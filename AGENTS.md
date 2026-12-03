@@ -66,7 +66,7 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 
 ## Conventions
 
-* We always adhere to Clean Code principles:
+* **We always adhere to Clean Code principles**:
   * **Meaningful Names:** Choose names that reveal intent. A variable or function name should explain why it exists and
     what it does without needing a comment.
   * **Functions Should Do One Thing:** Functions should be small and perform a single task. If you can extract a subset
@@ -78,13 +78,13 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
     code again the intent is clear either through the code or comments.
   * **The Boy Scout Rule:** Leave the code slightly better than you found it, but keep changes related to the requested
     task.
-* We always adhere to SOLID principles:
+* **We always adhere to SOLID principles**:
   * **Single Responsibility (SRP):** A class should have only one reason to change.
   * **Open/Closed (OCP):** Software entities should be open for extension but closed for modification.
   * **Liskov Substitution (LSP):** Subtypes must be substitutable for their base types.
   * **Interface Segregation (ISP):** No client should be forced to depend on methods it does not use.
   * **Dependency Inversion (DIP):** Depend on abstractions, not concretions.
-* We use test-driven development by default, in small red→green→refactor cycles writing tests first.
+* **We use test-driven development by default**, in small red→green→refactor cycles writing tests first.
   Do not write multiple tests at once, always one test, then implementation, then refactor.
   The tests are documenting our specification and expectations.
   If a test would be overly complicated, ask the user first if it is worth it.
@@ -199,6 +199,8 @@ requirement. A scenario no test can pin says why instead (upstream SDK, missing 
 human judgement). `SpecPinsTest` gates both modes: every pin resolves to a compiled class that
 runs a test, every requirement has one, and the index lands in `build/reports/spec-coverage.md`.
 It checks that a pin *resolves*, never that it asserts; `openspec/**` is a declared `test` input.
+The gate reads `openspec/specs/` only, so a renamed or newly added requirement cannot be
+`@Pins`-anchored while its change is still open - archive first, then repoint.
 
 ## Behaviour map
 
@@ -211,7 +213,8 @@ It checks that a pin *resolves*, never that it asserts; `openspec/**` is a decla
   shape), `provider-routing` (auto policy), `plan-tracking`, `mcp-consumption` (transports,
   bridging, stdio launch contract).
 - **Tools** - `file-tools`, `command-execution` (`bash`), `run-configurations`, `web-fetch`,
-  `utility-tools` (`calc`, `get_current_mode`), `permissions`, `tool-call-presentation`.
+  `utility-tools` (`calc`, `get_current_mode`, `check_agents_md_budget`), `permissions`,
+  `tool-call-presentation`.
 
 ## Testing
 
@@ -355,7 +358,7 @@ This guidelines file is a living document and MUST be actively maintained by the
 
 * **Trigger:** Whenever significant changes are made to the project that are related to any information provided here,
   the LLM Agent MUST immediately update this file (`AGENTS.md`) to reflect the current state of the project.
-* **Budget:** Keep the file below 500 lines / 24 KiB. Review this budget after every change of this file.
+* **Budget:** Keep the file below 500 lines / 48 KiB. Review this budget after every change of this file.
 * **Content:**
   * Add any information that could have helped the agent to solve the task more efficiently or in fewer steps.
   * Remove outdated, obsolete, or incorrect information.

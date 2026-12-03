@@ -34,10 +34,18 @@ public data class ConfigFile(
         val fsProxy: Boolean? = null,
         val bash: Bash? = null,
         val webFetch: WebFetch? = null,
+        val agentsMdBudget: AgentsMdBudget? = null,
     ) {
         public data class Bash(val timeoutSeconds: Int? = null)
 
         public data class WebFetch(val allowPrivate: Boolean? = null)
+
+        /**
+         * `tools.agentsMdBudget`, the same shape in `config.json` and the project overlay
+         * ([ProjectConfigSource]). Nullable fields, so [AgentsMdBudget.overriddenBy] can
+         * inherit field by field.
+         */
+        public data class AgentsMdBudget(val lines: Int? = null, val kib: Int? = null)
     }
 
     public data class Mcp(val trustAnnotations: Boolean? = null)
@@ -74,6 +82,9 @@ public data class ConfigFile(
         /** Range for `tools.maxTurnRequests`. */
         internal val MAX_TURN_REQUESTS_RANGE = 1..Int.MAX_VALUE
 
+        /** Range for both `tools.agentsMdBudget` fields: at least 1, no off switch. */
+        internal val AGENTS_MD_BUDGET_RANGE = 1..Int.MAX_VALUE
+
         public fun parse(text: String): ConfigFile {
             val root = try {
                 Json.parseToJsonElement(text)
@@ -102,6 +113,12 @@ public data class ConfigFile(
                         },
                         webFetch = it.group("webFetch")?.let { webFetch ->
                             Tools.WebFetch(allowPrivate = webFetch.booleanValue("tools.webFetch", "allowPrivate"))
+                        },
+                        agentsMdBudget = it.group("agentsMdBudget")?.let { budget ->
+                            Tools.AgentsMdBudget(
+                                lines = budget.intValue("tools.agentsMdBudget", "lines", AGENTS_MD_BUDGET_RANGE),
+                                kib = budget.intValue("tools.agentsMdBudget", "kib", AGENTS_MD_BUDGET_RANGE),
+                            )
                         },
                     )
                 },

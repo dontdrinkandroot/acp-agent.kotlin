@@ -109,7 +109,7 @@ fun loadSandboxSpec(
     } catch (e: IllegalArgumentException) {
         throw SandboxException(e.message ?: "config file cannot be read", e)
     }
-    val tiers = mergePermissionTiers(sources.base.permissions, sources.project?.permissions)
+    val tiers = mergePermissionTiers(sources.base.permissions, sources.project?.config?.permissions)
     return SandboxSpec(
         hostFacts = resolveHostFacts(env, home, cwd),
         settings = sandboxSettings(sources.base.sandbox),

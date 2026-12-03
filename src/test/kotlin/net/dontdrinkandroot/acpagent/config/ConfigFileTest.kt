@@ -35,6 +35,10 @@ class ConfigFileTest {
                 },
                 "webFetch": {
                   "allowPrivate": false
+                },
+                "agentsMdBudget": {
+                  "lines": 500,
+                  "kib": 48
                 }
               },
               "mcp": {
@@ -62,6 +66,7 @@ class ConfigFileTest {
                     fsProxy = true,
                     bash = ConfigFile.Tools.Bash(timeoutSeconds = 600),
                     webFetch = ConfigFile.Tools.WebFetch(allowPrivate = false),
+                    agentsMdBudget = ConfigFile.Tools.AgentsMdBudget(lines = 500, kib = 48),
                 ),
                 mcp = ConfigFile.Mcp(trustAnnotations = true),
                 permissions = ConfigFile.Permissions(
@@ -213,6 +218,50 @@ class ConfigFileTest {
         assertEquals(
             UnlistedPaths.DENY,
             ConfigFile.parse("""{"permissions": {"unlistedPaths": "DENY"}}""").permissions?.unlistedPaths,
+        )
+    }
+
+    @Test
+    fun `the agents md budget group parses field by field`() {
+        assertEquals(
+            ConfigFile.Tools.AgentsMdBudget(lines = 300, kib = 32),
+            ConfigFile.parse("""{"tools": {"agentsMdBudget": {"lines": 300, "kib": 32}}}""")
+                .tools?.agentsMdBudget,
+        )
+        assertEquals(
+            ConfigFile.Tools.AgentsMdBudget(lines = 300),
+            ConfigFile.parse("""{"tools": {"agentsMdBudget": {"lines": 300}}}""")
+                .tools?.agentsMdBudget,
+            "an omitted field stays unset so the inherited value applies",
+        )
+        assertEquals(null, ConfigFile.parse("{}").tools?.agentsMdBudget, "an absent group is not configured")
+    }
+
+    @Test
+    fun `an unusable agents md budget is refused naming the path and the minimum`() {
+        assertEquals(
+            "tools.agentsMdBudget.lines must be at least 1, got 0",
+            assertFailsWith<IllegalArgumentException> {
+                ConfigFile.parse("""{"tools": {"agentsMdBudget": {"lines": 0}}}""")
+            }.message,
+        )
+        assertEquals(
+            "tools.agentsMdBudget.kib must be at least 1, got -1",
+            assertFailsWith<IllegalArgumentException> {
+                ConfigFile.parse("""{"tools": {"agentsMdBudget": {"kib": -1}}}""")
+            }.message,
+        )
+        assertEquals(
+            "tools.agentsMdBudget.lines must be a number",
+            assertFailsWith<IllegalArgumentException> {
+                ConfigFile.parse("""{"tools": {"agentsMdBudget": {"lines": "500"}}}""")
+            }.message,
+        )
+        assertEquals(
+            "agentsMdBudget must be an object",
+            assertFailsWith<IllegalArgumentException> {
+                ConfigFile.parse("""{"tools": {"agentsMdBudget": 500}}""")
+            }.message,
         )
     }
 

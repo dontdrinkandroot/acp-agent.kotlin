@@ -74,6 +74,13 @@ public data class Config(
      * sees.
      */
     val projectConfigFile: String? = null,
+    /**
+     * The effective AGENTS.md budget (`tools.agentsMdBudget`), layered defaults -> base file
+     * -> project overlay. It gates nothing: `check_agents_md_budget` reports against it.
+     * Appended after [projectConfigFile] for the same positional-order reason as
+     * [openRouterApiKeyFile]; [load] always sets it.
+     */
+    val agentsMdBudget: AgentsMdBudget = AgentsMdBudget(),
 ) {
     public companion object {
         private const val DEFAULT_MODEL = "openrouter/auto"
@@ -129,7 +136,7 @@ public data class Config(
             // even when no key is configured, or the user would fix the key first and hit
             // the same wall again.
             val sources = readConfigSources(env, home, profile?.let { profileFileName(it) }, cwd)
-            val tiers = mergePermissionTiers(sources.base.permissions, sources.project?.permissions)
+            val tiers = mergePermissionTiers(sources.base.permissions, sources.project?.config?.permissions)
             val apiKey = resolveApiKey(sources.base.openRouter?.apiKeyFile, sources.configDir)
 
             return Config(
@@ -146,6 +153,9 @@ public data class Config(
                 writableDirectories = tiers.writableDirectories,
                 unlistedPaths = tiers.unlistedPaths,
                 scratchDir = sources.base.scratchDir ?: DEFAULT_SCRATCH_DIR,
+                agentsMdBudget = AgentsMdBudget()
+                    .overriddenBy(sources.base.tools?.agentsMdBudget)
+                    .overriddenBy(sources.project?.config?.agentsMdBudget),
                 openRouterApiKeyFile = apiKey.path.toString(),
                 projectConfigFile = sources.project?.file?.toString(),
             ).also { config -> config.directoryWarnings().forEach(warnings) }

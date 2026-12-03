@@ -4,6 +4,7 @@ import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.model.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
+import net.dontdrinkandroot.acpagent.config.AgentsMdBudget
 
 private const val MAX_TITLE_ARGUMENTS_LENGTH = 100
 private const val MAX_TITLE_ARGUMENTS_KEEP = 97
@@ -197,6 +198,12 @@ public class ToolContext internal constructor(
      * blocks them so a prompt cannot probe internal networks.
      */
     internal val webFetchAllowPrivate: Boolean = false,
+    /**
+     * The AGENTS.md budget the `check_agents_md_budget` tool compares against
+     * (config `tools.agentsMdBudget`, layered defaults -> base file -> project
+     * overlay). It gates nothing - the tool only reports.
+     */
+    internal val agentsMdBudget: AgentsMdBudget = AgentsMdBudget(),
     /**
      * The mode status text of the turn-captured governing mode ("Mode: plan.
      * Read-only: ... Available tools: ...") - the same text the modal status

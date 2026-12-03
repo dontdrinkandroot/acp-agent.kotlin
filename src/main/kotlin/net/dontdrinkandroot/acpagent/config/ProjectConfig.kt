@@ -10,43 +10,52 @@ import java.nio.file.Path
 /** The project-local config directory, shared with `.ai/run.json` (issue #85). */
 internal const val PROJECT_CONFIG_DIR: String = ".ai"
 
-/** The project-local permission overlay. */
+/** The project-local configuration overlay. */
 internal const val PROJECT_CONFIG_FILE: String = "ddr-acp-agent.json"
 
 /** The overlay's cwd-relative path, for messages and the exclusion rule. */
 internal const val PROJECT_CONFIG_RELATIVE_PATH: String = "$PROJECT_CONFIG_DIR/$PROJECT_CONFIG_FILE"
 
 /**
- * The project-local permission overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` adds
- * project-specific directories on top of the selected base configuration, so a repository
- * that legitimately needs one extra directory next to its checkout does not have to widen
- * the global lists for every project.
+ * The project-local overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` adds project-specific
+ * directories on top of the selected base configuration, so a repository that legitimately
+ * needs one extra directory next to its checkout does not have to widen the global lists for
+ * every project - and it pins the one project datum the AGENTS.md budget tool needs.
  *
- * The file carries **only** a `permissions` group and is therefore parsed strictly at every
- * level: unlike [ConfigFile.parse], an unknown key fails loudly instead of being ignored.
- * The reasoning is the inverse of the global file's leniency - a newer *global* file must
- * not kill an older agent that simply does not use the new setting yet, while this file's
- * only job is to widen (or narrow) one trust domain, and an ignored key would silently fail
- * to do exactly that. A key this parser does not know is a mistake, never a stray extra.
+ * The file carries a `permissions` group and the `tools.agentsMdBudget` group, in the identical
+ * shape as `config.json`, and is therefore parsed strictly at every level: unlike
+ * [ConfigFile.parse], an unknown key fails loudly instead of being ignored. The reasoning is
+ * the inverse of the global file's leniency - a newer *global* file must not kill an older
+ * agent that simply does not use the new setting yet, while this file's job is to widen (or
+ * narrow) trust and to set one budget, and an ignored key would silently fail to do exactly
+ * that. A key this parser does not know is a mistake, never a stray extra.
  *
- * Values reuse the global parser's rules ([pathListValue], [parseUnlistedPaths]), so a
- * permission path means the same thing in both files; the filesystem root is refused in
- * both.
+ * Values reuse the global parser's rules ([pathListValue], [parseUnlistedPaths], [intValue]),
+ * so a permission path or a budget field means the same thing in both files; the filesystem
+ * root is refused in both.
  */
+internal data class ProjectConfig(
+    val permissions: ConfigFile.Permissions = ConfigFile.Permissions(),
+    /** Null when the file carries no budget group; fields stay nullable so they inherit. */
+    val agentsMdBudget: ConfigFile.Tools.AgentsMdBudget? = null,
+)
+
+/** The overlay as read: the file it came from plus its parsed content. */
 internal data class ProjectConfigSource(
     /** The file the overlay was read from - the only place that names it. */
     val file: Path,
-    val permissions: ConfigFile.Permissions,
+    val config: ProjectConfig,
 )
 
 /**
  * Parses the overlay's text. Errors carry the JSON path only, like [ConfigFile.parse];
  * [readProjectConfig] prefixes the file so the user sees both.
  *
- * The result keeps [ConfigFile.Permissions]' nullability: an absent key means "keep the
- * base value", which is what the merge in [mergePermissionTiers] needs.
+ * The result keeps [ConfigFile.Permissions]' and the budget group's nullability: an absent key
+ * means "keep the base value", which is what [mergePermissionTiers] and
+ * [AgentsMdBudget.overriddenBy] need.
  */
-internal fun parseProjectPermissions(text: String): ConfigFile.Permissions {
+internal fun parseProjectConfig(text: String): ProjectConfig {
     val root = try {
         Json.parseToJsonElement(text)
     } catch (e: SerializationException) {
@@ -55,19 +64,29 @@ internal fun parseProjectPermissions(text: String): ConfigFile.Permissions {
     val rootObject = root as? JsonObject
         ?: throw IllegalArgumentException("top level must be a JSON object")
     rootObject.keys.forEach { key ->
-        if (key == "permissions") return@forEach
-        // A key of the global file that this overlay deliberately does not carry: name the
-        // place it belongs instead of calling it unknown, so a copied-over config block leads
-        // the user to the right file.
+        if (key == "permissions" || key == "tools") return@forEach
+        // A key of the global file this overlay deliberately does not carry: name the place it
+        // belongs instead of calling it unknown, so a copied-over config block leads the user to
+        // the right file.
         if (key in GLOBAL_ONLY_ROOT_KEYS) {
             throw IllegalArgumentException(
-                "'$key' cannot be set in a project file: only permissions.* is project-overridable " +
-                        "(configure '$key' in ${Config.CONFIG_FILE_NAME})"
+                "'$key' cannot be set in a project file: only permissions.* and tools.agentsMdBudget " +
+                        "are project-overridable (configure '$key' in ${Config.CONFIG_FILE_NAME})"
             )
         }
-        throw IllegalArgumentException("unknown key '$key': a project file may only carry a permissions group")
+        throw IllegalArgumentException(
+            "unknown key '$key': a project file may only carry a permissions group and a " +
+                    "tools.agentsMdBudget group"
+        )
     }
-    val permissions = rootObject.group("permissions") ?: return ConfigFile.Permissions()
+    return ProjectConfig(
+        permissions = rootObject.parseProjectPermissions(),
+        agentsMdBudget = rootObject.parseProjectAgentsMdBudget(),
+    )
+}
+
+private fun JsonObject.parseProjectPermissions(): ConfigFile.Permissions {
+    val permissions = group("permissions") ?: return ConfigFile.Permissions()
     permissions.keys.forEach { key ->
         if (key !in PROJECT_PERMISSION_KEYS) {
             throw IllegalArgumentException(
@@ -84,13 +103,41 @@ internal fun parseProjectPermissions(text: String): ConfigFile.Permissions {
     )
 }
 
-/** The keys of the global file's root that a project file may not shadow. */
+private fun JsonObject.parseProjectAgentsMdBudget(): ConfigFile.Tools.AgentsMdBudget? {
+    val tools = group("tools") ?: return null
+    tools.keys.forEach { key ->
+        if (key != "agentsMdBudget") {
+            throw IllegalArgumentException(
+                "'tools.$key' cannot be set in a project file: only tools.agentsMdBudget is " +
+                        "project-overridable (configure 'tools' in ${Config.CONFIG_FILE_NAME})"
+            )
+        }
+    }
+    val budget = tools.group("agentsMdBudget") ?: return null
+    budget.keys.forEach { key ->
+        if (key !in PROJECT_AGENTS_MD_BUDGET_KEYS) {
+            throw IllegalArgumentException(
+                "unknown key 'tools.agentsMdBudget.$key': only " +
+                        "${PROJECT_AGENTS_MD_BUDGET_KEYS.joinToString(", ")} can be set in a project file"
+            )
+        }
+    }
+    return ConfigFile.Tools.AgentsMdBudget(
+        lines = budget.intValue("tools.agentsMdBudget", "lines", ConfigFile.AGENTS_MD_BUDGET_RANGE),
+        kib = budget.intValue("tools.agentsMdBudget", "kib", ConfigFile.AGENTS_MD_BUDGET_RANGE),
+    )
+}
+
+/** The keys of the global file's root that a project file may not shadow (`tools` is partial). */
 private val GLOBAL_ONLY_ROOT_KEYS: Set<String> =
-    setOf("openRouter", "tools", "mcp", "scratchDir", "sandbox")
+    setOf("openRouter", "mcp", "scratchDir", "sandbox")
 
 /** The keys the overlay may carry inside its `permissions` group. */
 private val PROJECT_PERMISSION_KEYS: Set<String> =
     setOf("readableDirectories", "writableDirectories", "unlistedPaths")
+
+/** The keys the overlay may carry inside its `tools.agentsMdBudget` group. */
+private val PROJECT_AGENTS_MD_BUDGET_KEYS: Set<String> = setOf("lines", "kib")
 
 /**
  * Reads the overlay from the project directory. A missing file means "no change"
@@ -111,12 +158,12 @@ internal fun readProjectConfig(cwd: Path): ProjectConfigSource? {
         .getOrElse { failure ->
             throw IllegalArgumentException("project file '$file' cannot be read: ${failure.message}", failure)
         }
-    val permissions = try {
-        parseProjectPermissions(text).also(::requireExistingDirectories)
+    val config = try {
+        parseProjectConfig(text).also { requireExistingDirectories(it.permissions) }
     } catch (e: IllegalArgumentException) {
         throw IllegalArgumentException("project file '$file': ${e.message}", e)
     }
-    return ProjectConfigSource(file = file, permissions = permissions)
+    return ProjectConfigSource(file = file, config = config)
 }
 
 /** A named directory must exist: this file is part of the checkout, not the user's laptop. */

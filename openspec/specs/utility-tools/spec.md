@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Defines the two small utility tools: `calc` for safe arithmetic and `get_current_mode` for
-asking which mode governs the session.
+Defines the small utility tools: `calc` for safe arithmetic, `get_current_mode` for asking
+which mode governs the session, and `check_agents_md_budget` for measuring the project's
+`AGENTS.md` against its configured budget.
 
 ## Requirements
 
@@ -101,13 +102,15 @@ their decimal value.
 - **Pinned by** `CalcToolTest` (unit)
 
 ### Requirement: Utility tools are available everywhere and never ask
-`calc` and `get_current_mode` SHALL be offered in plan, build and bash mode, SHALL be
-non-mutating and SHALL never ask for permission. `get_current_mode` SHALL take no parameters.
+
+`calc`, `get_current_mode` and `check_agents_md_budget` SHALL be offered in plan, build and
+bash mode, SHALL be non-mutating and SHALL never ask for permission. `get_current_mode` and
+`check_agents_md_budget` SHALL take no parameters.
 
 #### Scenario: Prompt-free in plan mode
-- **WHEN** either tool is called in plan mode
+
+- **WHEN** any of the utility tools is called in plan mode
 - **THEN** it executes without a permission request
-- **Pinned by** `E2eModeRestrictionTest` (e2e), `ToolRegistryTest` (unit)
 
 ### Requirement: get_current_mode answers with the governing mode's status text
 `get_current_mode` SHALL return the same text the conversation's mode status messages carry:
@@ -123,3 +126,45 @@ turn started.
 - **WHEN** the client requested another mode while the turn runs
 - **THEN** the answer still states the mode that governs the turn
 - **Pinned by** `GetCurrentModeToolTest` (unit)
+
+### Requirement: check_agents_md_budget measures AGENTS.md against the configured budget
+
+`check_agents_md_budget` SHALL read the session working directory's `AGENTS.md` on every
+call - the same file the system prompt loads - and report its line count and its size on disk
+in bytes, each against the configured budget. The call SHALL succeed whether or not a budget
+is exceeded, SHALL give no advice, and SHALL not be subject to the exclusion policy.
+
+#### Scenario: Both metrics are reported
+
+- **WHEN** the tool is called and the file is within both budgets
+- **THEN** the result names the line count and the byte size together with both budgets
+
+#### Scenario: An exceeded budget is reported as an excess
+
+- **WHEN** the file is over a budget
+- **THEN** the result names that metric's excess and is not an error result
+
+#### Scenario: An edit is measured immediately
+
+- **WHEN** the file is edited and the tool is called again in the same turn
+- **THEN** the second call reports the new size, not the one loaded when the turn started
+
+#### Scenario: A missing file is a normal answer
+
+- **WHEN** the session working directory has no AGENTS.md
+- **THEN** the call succeeds and states that there is none
+
+#### Scenario: An unreadable file is an error
+
+- **WHEN** the file exists but cannot be read
+- **THEN** the call fails with an error result naming the reason
+
+#### Scenario: Bytes are the size on disk
+
+- **WHEN** the file uses CRLF line endings or starts with a BOM
+- **THEN** the byte figure is the file's size on disk, which counts those bytes
+
+#### Scenario: The exclusion policy does not apply
+
+- **WHEN** a project rule excludes AGENTS.md
+- **THEN** the tool still measures it, because the system prompt already carries its content

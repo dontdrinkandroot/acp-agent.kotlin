@@ -378,8 +378,10 @@ class SandboxSupervisorTest {
                 run.stderr.contains("project file '${fixture.projectConfigFile}'"),
                 "expected the refusal to name the overlay, stderr: ${run.stderr}",
             )
+            // `tools` is legal at the overlay's root now (for the AGENTS.md budget), so the
+            // refusal must point inside it - the supervisor reads the same widened contract.
             assertTrue(
-                run.stderr.contains("'tools' cannot be set in a project file"),
+                run.stderr.contains("'tools.maxTurnRequests' cannot be set in a project file"),
                 "expected the refusal to name the key, stderr: ${run.stderr}",
             )
             assertTrue(!Files.exists(fixture.log), "a refused startup must never compose a docker run")

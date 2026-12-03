@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  * the process level by `SandboxSupervisorTest`; here the agent's decision is the subject.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
-@Pins("configuration", "The project overlay may only extend permissions")
+@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
 class E2eProjectConfigTest : E2eAgentTest() {
 
     private fun overlay(readable: File): String =

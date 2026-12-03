@@ -98,21 +98,33 @@ tried. A key file readable by group or others SHALL be refused, naming its path.
 - **Pinned by** `ConfigTest` (unit)
 
 ### Requirement: The behaviour switches have validated defaults
+
 The agent SHALL apply these defaults and reject invalid values: `openRouter.defaultModel`
 (`openrouter/auto`), `openRouter.baseUrl`, `openRouter.autoThroughputSorting` (enabled),
 `tools.maxTurnRequests` (100, at least 1), `tools.fsProxy` (enabled),
-`tools.bash.timeoutSeconds` (600, 1 to 3600), `tools.webFetch.allowPrivate` (disabled) and
-`mcp.trustAnnotations` (enabled).
+`tools.bash.timeoutSeconds` (600, 1 to 3600), `tools.webFetch.allowPrivate` (disabled),
+`tools.agentsMdBudget.lines` (500, at least 1), `tools.agentsMdBudget.kib` (48, at least 1)
+and `mcp.trustAnnotations` (enabled).
 
 #### Scenario: The defaults apply
+
 - **WHEN** no configuration file exists
 - **THEN** the agent runs with the documented defaults
-- **Pinned by** `ConfigTest` (unit)
 
 #### Scenario: A zero iteration budget is refused
+
 - **WHEN** `tools.maxTurnRequests` is 0
 - **THEN** startup fails naming the minimum
-- **Pinned by** `ConfigFileTest` (unit)
+
+#### Scenario: An unusable size budget is refused
+
+- **WHEN** `tools.agentsMdBudget.lines` or `tools.agentsMdBudget.kib` is 0
+- **THEN** startup fails naming that path and the minimum
+
+#### Scenario: No budget field means the default budget
+
+- **WHEN** the configuration sets one budget field and omits the other
+- **THEN** the omitted field keeps its default, so 500 lines and 48 KiB apply unless overridden
 
 ### Requirement: The permission tiers are configuration
 `permissions.readableDirectories` and `permissions.writableDirectories` SHALL hold absolute
@@ -135,13 +147,13 @@ as a warning in a direct run. `permissions.unlistedPaths` SHALL accept `prompt` 
 - **THEN** a warning is logged and the agent starts
 - **Pinned by** `ConfigTest` (unit)
 
-### Requirement: The project overlay may only extend permissions
+### Requirement: The project overlay may extend permissions and the AGENTS.md budget
 
 `<launch cwd>/.ai/ddr-acp-agent.json` SHALL be read at startup and MAY contain only
-`permissions.*`. Any other key SHALL fail startup with a message saying where it belongs, and an
-unknown key SHALL fail as well. The directory lists SHALL be unioned with the global lists;
-`unlistedPaths` SHALL replace the global value. Every named directory SHALL be absolute, shall
-not be `/`, and SHALL exist, or startup fails.
+`permissions.*` and `tools.agentsMdBudget`. Any other key SHALL fail startup with a message
+saying where it belongs, and an unknown key SHALL fail as well. The directory lists SHALL be
+unioned with the global lists; `unlistedPaths` SHALL replace the global value. Every named
+directory SHALL be absolute, shall not be `/`, and SHALL exist, or startup fails.
 
 #### Scenario: The overlay adds a directory
 
@@ -150,7 +162,7 @@ not be `/`, and SHALL exist, or startup fails.
 
 #### Scenario: A non-permission key is refused
 
-- **WHEN** the project file sets a tool or model setting
+- **WHEN** the project file sets a tool or model setting outside its `tools.agentsMdBudget` group
 - **THEN** startup fails naming the key and its home
 
 #### Scenario: An unknown key is refused
@@ -199,3 +211,25 @@ Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/`, fall
 #### Scenario: The state home is honoured
 - **WHEN** `XDG_STATE_HOME` points at a directory
 - **THEN** records are written below it
+
+### Requirement: The project overlay overrides the AGENTS.md budget field by field
+
+A `tools.agentsMdBudget` group in the project overlay SHALL override the inherited budget one
+field at a time: a present `lines` or `kib` replaces that field, an absent one keeps the
+inherited value, and an empty group changes nothing. The value rules SHALL be the global
+file's, so a value below 1 SHALL fail startup. The result SHALL be the effective budget.
+
+#### Scenario: A partial override keeps the inherited field
+
+- **WHEN** the global file sets 500 lines and 48 KiB and the project file sets only `lines` to 300
+- **THEN** the effective budget is 300 lines and 48 KiB
+
+#### Scenario: An empty group inherits everything
+
+- **WHEN** the project file carries `"agentsMdBudget": {}`
+- **THEN** the effective budget is the inherited one, unchanged
+
+#### Scenario: An unknown budget field is refused
+
+- **WHEN** the project file sets `tools.agentsMdBudget.bytes`
+- **THEN** startup fails naming that key and naming the fields the group defines

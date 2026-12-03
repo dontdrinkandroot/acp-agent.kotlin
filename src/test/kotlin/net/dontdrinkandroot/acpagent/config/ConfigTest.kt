@@ -17,6 +17,7 @@ import kotlin.test.*
 @Pins("configuration", "The configuration file lives in the XDG config home")
 @Pins("configuration", "The parser is strict about values and lenient about unknown keys")
 @Pins("configuration", "The permission tiers are configuration")
+@Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
 @Pins("configuration", "The sandbox group is not agent configuration")
 class ConfigTest {
 
@@ -168,6 +169,7 @@ class ConfigTest {
         assertEquals(emptyList(), config.writableDirectories)
         assertEquals(UnlistedPaths.PROMPT, config.unlistedPaths)
         assertEquals("/tmp/ddr-acp-agent", config.scratchDir)
+        assertEquals(AgentsMdBudget(), config.agentsMdBudget)
     }
 
     @Test
@@ -184,7 +186,8 @@ class ConfigTest {
                     "maxTurnRequests": 7,
                     "fsProxy": false,
                     "bash": {"timeoutSeconds": 42},
-                    "webFetch": {"allowPrivate": true}
+                    "webFetch": {"allowPrivate": true},
+                    "agentsMdBudget": {"lines": 300, "kib": 32}
                   },
                   "mcp": {"trustAnnotations": false},
                   "permissions": {"unlistedPaths": "deny"},
@@ -202,6 +205,7 @@ class ConfigTest {
         assertTrue(config.webFetchAllowPrivate)
         assertEquals(UnlistedPaths.DENY, config.unlistedPaths)
         assertEquals("/var/scratch", config.scratchDir)
+        assertEquals(AgentsMdBudget(lines = 300, kib = 32), config.agentsMdBudget)
     }
 
     @Test
@@ -409,13 +413,35 @@ class ConfigTest {
     fun `a broken project overlay is reported before the missing key`() {
         // Both start-up failures are pending (no key is configured). The overlay wins: its
         // error is about a checked-in file, which the user can only fix knowing about it.
-        writeProjectConfig("""{"tools": {"maxTurnRequests": 3}}""")
+        writeProjectConfig("""{"mcp": {"trustAnnotations": false}}""")
         val file = cwd.resolve(PROJECT_CONFIG_DIR).resolve(PROJECT_CONFIG_FILE)
         val message = assertFailsWith<IllegalArgumentException> {
             Config.load(env = emptyMap(), home = home, cwd = cwd)
         }.message
         assertTrue(message!!.startsWith("project file '$file'"), "expected the overlay to be named, was: $message")
-        assertTrue(message.contains("'tools' cannot be set in a project file"), message)
+        assertTrue(message.contains("'mcp' cannot be set in a project file"), message)
+    }
+
+    @Test
+    fun `the project overlay overrides the agents md budget field by field`() {
+        val config = load(
+            configJson = """{"tools": {"agentsMdBudget": {"lines": 500, "kib": 48}}}""",
+            projectJson = """{"tools": {"agentsMdBudget": {"lines": 300}}}""",
+        )
+        assertEquals(
+            AgentsMdBudget(lines = 300, kib = 48),
+            config.agentsMdBudget,
+            "the project sets lines only, so the global kib survives",
+        )
+    }
+
+    @Test
+    fun `an empty project budget group inherits everything`() {
+        val config = load(
+            configJson = """{"tools": {"agentsMdBudget": {"lines": 500, "kib": 48}}}""",
+            projectJson = """{"tools": {"agentsMdBudget": {}}}""",
+        )
+        assertEquals(AgentsMdBudget(lines = 500, kib = 48), config.agentsMdBudget)
     }
 
     @Test

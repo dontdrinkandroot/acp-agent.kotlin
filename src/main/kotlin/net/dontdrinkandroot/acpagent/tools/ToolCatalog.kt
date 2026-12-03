@@ -22,6 +22,7 @@ internal fun localTools(): List<AgentTool> = listOf(
     UpdatePlanTool(),
     GetCurrentModeTool(),
     CalcTool(),
+    CheckAgentsMdBudgetTool(),
 )
 
 /**

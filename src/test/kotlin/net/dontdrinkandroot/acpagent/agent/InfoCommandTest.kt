@@ -114,6 +114,7 @@ class InfoCommandTest {
             "- Bash timeout: 600s",
             "- Max turn requests: 100",
             "- Web fetch private: off",
+            "- AGENTS.md budget: 500 lines / 48 KiB",
             "- API key: `/home/me/.config/ddr-acp-agent/openrouter.key` (owner-only)",
             "- Readable: `/opt/shared`",
             "- Writable: (none)",

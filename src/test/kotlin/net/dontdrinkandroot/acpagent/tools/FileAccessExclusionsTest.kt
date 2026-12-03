@@ -11,7 +11,7 @@ import kotlin.test.*
  * `.aiignore` chain and its strict line format, the ancestor rule, the
  * read/write split of the policy files and the per-turn cache.
  */
-@Pins("configuration", "The project overlay may only extend permissions")
+@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
 @Pins("file-tools", "Glob groups alternate between branches")
 @Pins("file-tools", "The .aiignore chain supplies the project's exclusion rules")

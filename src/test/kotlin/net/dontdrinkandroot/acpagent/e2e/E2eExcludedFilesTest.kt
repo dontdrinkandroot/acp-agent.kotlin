@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * surfacing their existence.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
-@Pins("configuration", "The project overlay may only extend permissions")
+@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
 @Pins("file-tools", "Listing and searching bound their results and hide excluded files")
 @Pins("system-prompt", "Excluded files are announced with their escape hatch")
