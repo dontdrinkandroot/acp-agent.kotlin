@@ -119,38 +119,22 @@ internal class SessionConfigOptions(
         providerOption()?.let { add(it) }
     }
 
-    private fun modeOption(): SessionConfigOption = SessionConfigOption.select(
+    private fun modeOption(): SessionConfigOption = selectOption(
         id = "mode",
         name = "Session Mode",
         currentValue = state.mode.currentMode.value,
-        options = SessionConfigSelectOptions.Flat(
-            availableModes.map { mode ->
-                SessionConfigSelectOption(
-                    value = SessionConfigValueId(mode.id.value),
-                    name = mode.name,
-                    description = mode.description,
-                )
-            }
-        ),
+        choices = availableModes.map { mode -> choice(mode.id.value, mode.name, mode.description) },
         description = "Build modifies files; Plan is read-only; Bash is build plus a permission-gated shell",
         category = SessionConfigOptionCategory.MODE,
     )
 
     private fun modelOption(): SessionConfigOption? {
         if (models.isEmpty()) return null
-        return SessionConfigOption.select(
+        return selectOption(
             id = "model",
             name = "Model",
             currentValue = state.currentModel,
-            options = SessionConfigSelectOptions.Flat(
-                models.map { model ->
-                    SessionConfigSelectOption(
-                        value = SessionConfigValueId(model.id),
-                        name = model.name ?: model.id,
-                        description = model.description,
-                    )
-                }
-            ),
+            choices = models.map { model -> choice(model.id, model.name ?: model.id, model.description) },
             description = "OpenRouter model used for this session",
             category = SessionConfigOptionCategory.MODEL,
         )
@@ -158,19 +142,11 @@ internal class SessionConfigOptions(
 
     private fun reasoningOption(): SessionConfigOption? {
         val selector = reasoningSelector() ?: return null
-        return SessionConfigOption.select(
+        return selectOption(
             id = "reasoning",
             name = "Reasoning",
             currentValue = selector.current,
-            options = SessionConfigSelectOptions.Flat(
-                selector.options.map { option ->
-                    SessionConfigSelectOption(
-                        value = SessionConfigValueId(option.value),
-                        name = option.name,
-                        description = option.description,
-                    )
-                }
-            ),
+            choices = selector.options.map { option -> choice(option.value, option.name, option.description) },
             description = "Reasoning effort applied to the selected model",
             category = SessionConfigOptionCategory.THOUGHT_LEVEL,
         )
@@ -178,33 +154,44 @@ internal class SessionConfigOptions(
 
     private fun providerOption(): SessionConfigOption? {
         val providers = providerOptions ?: return null
-        return SessionConfigOption.select(
+        return selectOption(
             id = "provider",
             name = "Provider",
             currentValue = providerStatus(),
-            options = SessionConfigSelectOptions.Flat(
-                buildList {
-                    add(
-                        SessionConfigSelectOption(
-                            value = SessionConfigValueId(PROVIDER_AUTO),
-                            name = "Auto",
-                            description = "OpenRouter routes the request (throughput-sorted, median price cap)",
-                        )
-                    )
-                    providers.filter { it.selectableTag() }.forEach { provider ->
-                        add(
-                            SessionConfigSelectOption(
-                                value = SessionConfigValueId(provider.tag),
-                                name = provider.name.ifBlank { provider.tag },
-                            )
-                        )
-                    }
-                }
-            ),
+            choices = listOf(
+                choice(
+                    PROVIDER_AUTO,
+                    "Auto",
+                    "OpenRouter routes the request (throughput-sorted, median price cap)",
+                ),
+            ) + providers.filter { it.selectableTag() }.map { provider ->
+                choice(provider.tag, provider.name.ifBlank { provider.tag })
+            },
             description = "Provider used for the selected model (auto = OpenRouter routing)",
             category = SessionConfigOptionCategory("provider"),
         )
     }
+
+    /** One select option of the wire shape [`selectOption`] builds. */
+    private fun choice(value: String, name: String, description: String? = null): SessionConfigSelectOption =
+        SessionConfigSelectOption(SessionConfigValueId(value), name, description)
+
+    /** The one construction of a flat select option list - every picker renders the same way. */
+    private fun selectOption(
+        id: String,
+        name: String,
+        currentValue: String,
+        choices: List<SessionConfigSelectOption>,
+        description: String,
+        category: SessionConfigOptionCategory,
+    ): SessionConfigOption = SessionConfigOption.select(
+        id = id,
+        name = name,
+        currentValue = currentValue,
+        options = SessionConfigSelectOptions.Flat(choices),
+        description = description,
+        category = category,
+    )
 
     /**
      * Applies a config option value, failing with invalid-params on unknown

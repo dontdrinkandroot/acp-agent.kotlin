@@ -129,9 +129,7 @@ internal class AgentSupportImpl(
         replay: Boolean
     ): AgentSessionImpl {
         val id = sessionId.value
-        if (!isValidSessionId(id)) {
-            jsonRpcInvalidParams("invalid sessionId \"$id\"")
-        }
+        requireMintableSessionId(id)
         val record = runCatching { sessionStore.load(id) }
             .getOrElse { acpFail("load session \"$id\": ${it.message}") }
             ?: jsonRpcInvalidParams("unknown session \"$id\"")
@@ -144,6 +142,15 @@ internal class AgentSupportImpl(
             jsonRpcInvalidParams("session \"$id\" is already active")
         }
         return sessionFactory.restore(record, parameters, replay)
+    }
+
+    /**
+     * Refuses a client-supplied id this agent could not have minted (it is
+     * interpolated into a file path, so an arbitrary string must never reach
+     * the filesystem).
+     */
+    private fun requireMintableSessionId(id: String) {
+        if (!isValidSessionId(id)) jsonRpcInvalidParams("invalid sessionId \"$id\"")
     }
 
     /**
@@ -198,9 +205,7 @@ internal class AgentSupportImpl(
 
     override suspend fun deleteSession(sessionId: SessionId, _meta: JsonElement?): DeleteSessionResponse {
         val id = sessionId.value
-        if (!isValidSessionId(id)) {
-            jsonRpcInvalidParams("invalid sessionId \"$id\"")
-        }
+        requireMintableSessionId(id)
         sessions.remove(sessionId)?.delete()
             ?: sessionStore.delete(id)
         return DeleteSessionResponse()
