@@ -23,26 +23,23 @@ public class ReadFileTool : AgentTool {
         optional("line", PropType.INTEGER, "First line to return (1-based). Defaults to the start of the file."),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
         // Arguments are decoded and validated before the path is judged: a
         // malformed call is fixed first, whatever the path's policy says.
-        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        if (arguments.isNullArg("line")) return ToolResult(arguments.argError("line", "an integer"), true)
+        val rawPath = arguments.requiredString("path")
+        arguments.rejectNull("line", INTEGER_ARG)
         val line = arguments.longArg("line")
         val limit = arguments.longArg("limit")
-        lineWindowStartError("line", line)?.let { return ToolResult(it, true) }
-        if (limit == null) return ToolResult(arguments.argError("limit", "an integer"), true)
+        lineWindowStartError("line", line)?.let { throw InvalidToolArguments(it) }
+        if (limit == null) throw InvalidToolArguments(arguments.argError("limit", INTEGER_ARG))
         if (limit < 1 || limit > MAX_WINDOW_LINES) {
-            return ToolResult("'limit' must be between 1 and $MAX_WINDOW_LINES", true)
+            throw InvalidToolArguments("'limit' must be between 1 and $MAX_WINDOW_LINES")
         }
         val path = when (val target = resolveToolTarget(context, rawPath)) {
-            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Rejected -> return@toolCall target.error
             is ToolTarget.Resolved -> target.path
         }
-        return executeSafely("Read failed") {
+        executeSafely("Read failed") {
             val start = line?.toInt() ?: 1
             val read = context.fileStore.readFile(path, line?.toInt(), limit.toInt())
             // The window is rendered by the shared numbered-window convention

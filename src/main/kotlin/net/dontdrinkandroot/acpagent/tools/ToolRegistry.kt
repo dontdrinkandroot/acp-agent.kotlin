@@ -18,8 +18,11 @@ public class ToolRegistry {
     public fun all(): List<AgentTool> = tools.values.toList()
 
     public fun availableForMode(mode: SessionModeId): List<AgentTool> =
-        tools.values.filter { it.modes.isEmpty() || mode in it.modes }
+        tools.values.filter { it.isAvailableIn(mode) }
 
     public fun disabledInMode(name: String, mode: SessionModeId): AgentTool? =
-        tools[name]?.takeIf { it.modes.isNotEmpty() && mode !in it.modes }
+        tools[name]?.takeIf { !it.isAvailableIn(mode) }
+
+    /** The mode gate both queries share: a tool without a mode list is available everywhere. */
+    private fun AgentTool.isAvailableIn(mode: SessionModeId): Boolean = modes.isEmpty() || mode in modes
 }

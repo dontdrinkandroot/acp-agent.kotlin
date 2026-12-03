@@ -26,24 +26,23 @@ public class DeleteDirectoryTool : AgentTool {
     override val description = "Delete a directory and all its contents (refuses trees containing symlinks)."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("path", PropType.STRING, "Directory to delete, absolute or relative to the working directory."),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        val target =
-            when (val resolved = resolveToolTarget(context, rawPath, AccessAxis.WRITE, GlobEntryKind.DIRECTORY)) {
-                is ToolTarget.Rejected -> return resolved.error
-                is ToolTarget.Resolved -> resolved.path
-            }
-        return executeSafely("Delete failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
+        // The policy prologue (decode plus the exclusion verdict, which reads
+        // the `.aiignore` chain) stays outside the failure conversion: a broken
+        // rule file is the executor's error to report, not a failed deletion.
+        val target = when (
+            val resolved = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE, kind = GlobEntryKind.DIRECTORY)
+        ) {
+            is ToolTarget.Rejected -> return@toolCall resolved.error
+            is ToolTarget.Resolved -> resolved.path
+        }
+        executeSafely("Delete failed") {
             val fs = SystemFileSystem
             val root = Path(target)
             val meta = fs.metadataOrNull(root)

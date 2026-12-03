@@ -1,6 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import com.agentclientprotocol.model.SessionModeId
 import com.agentclientprotocol.model.ToolKind
 import kotlinx.serialization.json.JsonObject
 
@@ -22,7 +21,6 @@ public class RunTool internal constructor(private val cwd: String) : AgentTool {
 
     override val kind = ToolKind.EXECUTE
     override val mutating = false
-    override val modes = emptyList<SessionModeId>()
     override fun title(arguments: JsonObject): String? =
         formatRunToolTitle(arguments.stringArg("config"), arguments.stringListArg("args"))
 
@@ -37,30 +35,30 @@ public class RunTool internal constructor(private val cwd: String) : AgentTool {
         ),
     )
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val configName = arguments.stringArg("config") ?: return ToolResult(arguments.argError("config"), true)
-        if (arguments.isNullArg("args")) return ToolResult(arguments.argError("args", "an array of strings"), true)
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
+        val configName = arguments.requiredString("config")
+        arguments.rejectNull("args", "an array of strings")
         val args = if (arguments["args"] == null) {
             emptyList()
         } else {
             arguments.stringListArg("args")
-                ?: return ToolResult(arguments.argError("args", "an array of strings"), true)
+                ?: throw InvalidToolArguments(arguments.argError("args", "an array of strings"))
         }
         val configs = loadRunConfigs(cwd)
         val config = configs.firstOrNull { it.name == configName }
-            ?: return ToolResult(
+            ?: return@toolCall ToolResult(
                 "Unknown run configuration \"$configName\". Available configurations: " +
                         configs.joinToString(", ") { it.name },
                 true,
             )
         if (args.isNotEmpty() && !config.command.contains(ARGS_PLACEHOLDER)) {
-            return ToolResult("Run configuration \"$configName\" does not accept arguments", true)
+            return@toolCall ToolResult("Run configuration \"$configName\" does not accept arguments", true)
         }
         // Every occurrence is substituted so multi-slot commands do not leak a
         // literal "[args]" into the shell; the slot becomes a quoted "$@" so the
         // shell expands it to the positional parameters without word-splitting
         // them (unquoted "$@" would split elements containing whitespace).
         val resolvedCommand = config.command.replace(ARGS_PLACEHOLDER, "\"\$@\"")
-        return runShellCommand(resolvedCommand, context, "Run configuration failed", args)
+        runShellCommand(resolvedCommand, context, "Run configuration failed", args)
     }
 }

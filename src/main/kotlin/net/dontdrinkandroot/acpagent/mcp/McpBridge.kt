@@ -1,5 +1,6 @@
 package net.dontdrinkandroot.acpagent.mcp
 
+import com.agentclientprotocol.model.SessionModeId
 import com.agentclientprotocol.model.ToolKind
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
@@ -59,6 +60,21 @@ public class McpTool(
     override val description = tool.description ?: "MCP tool '${tool.name}' from server '${server.name}'"
     override val kind: ToolKind = annotationsKind(tool, trustAnnotations)
     override val mutating: Boolean = !(trustAnnotations && tool.annotations?.readOnlyHint == true)
+
+    /**
+     * Deliberately independent of [mutating]: a server tool is gated by the
+     * permission decision alone, exactly like `bash`'s own semantics, not by
+     * the local file tools' mode gate.
+     */
+    override val modes: List<SessionModeId> = emptyList()
+
+    /**
+     * Never path-scoped: a server schema is arbitrary, so a `path` member says
+     * nothing about what the tool touches. Treating one as the agent's target
+     * would let an MCP call slip past the permission prompt by naming a path
+     * inside the project.
+     */
+    override fun targetPath(arguments: JsonObject): String? = null
 
     /**
      * The server's input schema, serialized verbatim via the SDK's own

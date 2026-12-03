@@ -15,8 +15,7 @@ public class BashTool : AgentTool {
         required("command", PropType.STRING, "Shell command to run (via /bin/sh) in the project working directory.")
     )
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val command = arguments.stringArg("command") ?: return ToolResult(arguments.argError("command"), true)
-        return runShellCommand(command, context, "Command failed")
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
+        runShellCommand(arguments.requiredString("command"), context, "Command failed")
     }
 }

@@ -10,31 +10,24 @@ public class EditFileTool : AgentTool {
             "Files matching an exclusion rule are refused."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("path", PropType.STRING, "File path, absolute or relative to the working directory."),
         required("old_string", PropType.STRING, "Exact substring to replace; must match exactly once in the file."),
         required("new_string", PropType.STRING, "Replacement text; empty removes the old_string."),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
         // Arguments are decoded and validated before the path is judged: a
         // malformed call is fixed first, whatever the path's policy says.
-        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        val oldString =
-            arguments.stringArg("old_string") ?: return ToolResult(arguments.argError("old_string"), true)
-        if (oldString.isEmpty()) return ToolResult("old_string must not be empty", true)
-        val newString =
-            arguments.stringArg("new_string") ?: return ToolResult(arguments.argError("new_string"), true)
+        val rawPath = arguments.requiredString("path")
+        val oldString = arguments.requiredString("old_string")
+        if (oldString.isEmpty()) throw InvalidToolArguments("old_string must not be empty")
+        val newString = arguments.requiredString("new_string")
         val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Rejected -> return@toolCall target.error
             is ToolTarget.Resolved -> target.path
         }
-
-        return executeSafely("Edit failed") {
+        executeSafely("Edit failed") {
             val content = context.fileStore.readRaw(path)
             // Count non-overlapping occurrences so the number matches exactly
             // what String.replace replaces: overlapping occurrences (e.g.

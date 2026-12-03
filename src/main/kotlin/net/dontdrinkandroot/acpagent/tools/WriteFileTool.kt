@@ -12,14 +12,10 @@ public class WriteFileTool : AgentTool {
             "Files matching an exclusion rule are refused."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("path", PropType.STRING, "File path, absolute or relative to the working directory."),
         required("content", PropType.STRING, "Full file content; replaces existing content."),
     )
-
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
 
     /**
      * A human-readable title so the model (and the permission prompt) shows what
@@ -36,16 +32,16 @@ public class WriteFileTool : AgentTool {
         })
     }
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
         // Arguments are decoded and validated before the path is judged: a
         // malformed call is fixed first, whatever the path's policy says.
-        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        val content = arguments.stringArg("content") ?: return ToolResult(arguments.argError("content"), true)
+        val rawPath = arguments.requiredString("path")
+        val content = arguments.requiredString("content")
         val path = when (val target = resolveToolTarget(context, rawPath, AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Rejected -> return@toolCall target.error
             is ToolTarget.Resolved -> target.path
         }
-        return executeSafely("Write failed") {
+        executeSafely("Write failed") {
             val outcome = writeDiffOutcome(path, content, context)
             context.fileStore.writeFile(path, content)
             mutationResult("Written $path", path, outcome)

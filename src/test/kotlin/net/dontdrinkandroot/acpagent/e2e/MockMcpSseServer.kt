@@ -1,18 +1,13 @@
 package net.dontdrinkandroot.acpagent.e2e
 
 import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
-import kotlinx.serialization.json.*
 import java.io.IOException
 import java.io.OutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,7 +36,7 @@ internal class MockMcpSseServer(
     private val requiredHeader: Pair<String, String>? = null,
 ) {
 
-    private var server: HttpServer? = null
+    private val http = LocalHttpServer()
     private val sessions = ConcurrentHashMap<String, LinkedBlockingQueue<String>>()
 
     @Volatile
@@ -54,23 +49,25 @@ internal class MockMcpSseServer(
         java.util.Collections.synchronizedList(mutableListOf())
 
     val port: Int
-        get() = server!!.address.port
+        get() = http.port
 
     val url: String
         get() = "http://127.0.0.1:$port/sse"
 
-    fun start() {
-        val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-        http.executor = Executors.newCachedThreadPool()
-        http.createContext("/sse") { exchange -> handleStream(exchange) }
-        http.createContext("/messages") { exchange -> handleMessage(exchange) }
-        http.start()
-        server = http
+    private val behavior = MockMcpBehavior(
+        initialize = { MockMcpTools.initializeResult() },
+        tools = MockMcpTools.toolsJson(),
+        appendMarker = ::appendMarker,
+    )
+
+    fun start() = http.start {
+        createContext("/sse") { exchange -> handleStream(exchange) }
+        createContext("/messages") { exchange -> handleMessage(exchange) }
     }
 
     fun stop() {
         stopped = true
-        server?.stop(0)
+        http.stop()
     }
 
     /** Case-insensitive header lookup over every stream request the mock saw. */
@@ -127,38 +124,13 @@ internal class MockMcpSseServer(
                 ?.substringAfter("sessionId=")
             val queue = sessionId?.let { sessions[it] }
             val body = exchange.requestBody.readBytes().decodeToString()
-            val response = handleRequest(body)
-            if (response != null) {
+            mcpJsonRpcResponse(body, behavior)?.let { response ->
                 queue?.put(response)
             }
             exchange.sendResponseHeaders(202, -1)
         } finally {
             runCatching { exchange.close() }
         }
-    }
-
-    /** The JSON-RPC response for [request], or null for a notification. */
-    private fun handleRequest(request: String): String? {
-        val json = Json.parseToJsonElement(request) as JsonObject
-        val id = json["id"] ?: return null
-        val method = (json["method"] as? JsonPrimitive)?.content ?: return null
-        val params = json["params"] as? JsonObject ?: buildJsonObject { }
-        val result = when (method) {
-            "initialize" -> MockMcpTools.initializeResult()
-            "tools/list" -> buildJsonObject { put("tools", MockMcpTools.toolsJson()) }
-            "tools/call" -> MockMcpTools.callTool(
-                name = (params["name"] as? JsonPrimitive)?.content ?: "",
-                arguments = params["arguments"] as? JsonObject ?: buildJsonObject { },
-                appendMarker = ::appendMarker,
-            )
-
-            else -> buildJsonObject { }
-        }
-        return buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", id)
-            put("result", result)
-        }.toString()
     }
 
     private fun writeEvent(out: OutputStream, event: String, data: String) {

@@ -1,12 +1,14 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -43,25 +45,24 @@ class ToolTargetTest {
         assertEquals("$cwd/file.txt", resolved(target))
     }
 
+    /** The decode failure the tool boundary turns into the plain error result. */
+    private fun decodeFailure(arguments: JsonObject, argName: String = "path"): String =
+        assertFailsWith<InvalidToolArguments> { resolveToolTarget(testContext(cwd), arguments, argName) }.message
+
     @Test
     fun `missing argument is rejected with the shared arg error`() {
-        val error = rejected(resolveToolTarget(testContext(cwd), buildJsonObject { }))
-        assertEquals("Missing 'path'", error.text)
-        assertTrue(error.isError)
+        assertEquals("Missing 'path'", decodeFailure(buildJsonObject { }))
     }
 
     @Test
     fun `explicit null argument is rejected`() {
-        val arguments = buildJsonObject { put("path", JsonNull) }
-        val error = rejected(resolveToolTarget(testContext(cwd), arguments))
-        assertEquals("'path' must not be null", error.text)
+        assertEquals("'path' must not be null", decodeFailure(buildJsonObject { put("path", JsonNull) }))
     }
 
     @Test
     fun `non-primitive argument is rejected`() {
         val arguments = buildJsonObject { put("path", buildJsonArray { add(JsonPrimitive(1)) }) }
-        val error = rejected(resolveToolTarget(testContext(cwd), arguments))
-        assertEquals("'path' must be a string", error.text)
+        assertEquals("'path' must be a string", decodeFailure(arguments))
     }
 
     @Test
@@ -75,14 +76,12 @@ class ToolTargetTest {
 
     @Test
     fun `named arguments use their own name in the error texts`() {
-        val missing = rejected(resolveToolTarget(testContext(cwd), buildJsonObject { }, "source"))
-        assertEquals("Missing 'source'", missing.text)
+        assertEquals("Missing 'source'", decodeFailure(buildJsonObject { }, "source"))
         val arguments = buildJsonObject {
             put("source", JsonPrimitive("src.txt"))
             put("destination", JsonNull)
         }
-        val nullError = rejected(resolveToolTarget(testContext(cwd), arguments, "destination"))
-        assertEquals("'destination' must not be null", nullError.text)
+        assertEquals("'destination' must not be null", decodeFailure(arguments, "destination"))
     }
 
     @Test

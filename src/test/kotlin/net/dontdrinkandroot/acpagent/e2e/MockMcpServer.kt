@@ -1,13 +1,8 @@
 package net.dontdrinkandroot.acpagent.e2e
 
-import com.sun.net.httpserver.HttpServer
-import kotlinx.serialization.json.*
-import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -26,23 +21,27 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal class MockMcpServer(private val markerFile: Path) {
 
-    private var server: HttpServer? = null
+    private val http = LocalHttpServer()
     val callCount = AtomicInteger(0)
 
     val port: Int
-        get() = server!!.address.port
+        get() = http.port
 
     val url: String
         get() = "http://127.0.0.1:$port/mcp"
 
-    fun start() {
-        val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-        http.executor = Executors.newCachedThreadPool()
-        http.createContext("/mcp") { exchange ->
+    private val behavior = MockMcpBehavior(
+        initialize = { MockMcpTools.initializeResult() },
+        tools = MockMcpTools.toolsJson(),
+        appendMarker = ::appendMarker,
+    )
+
+    fun start() = http.start {
+        createContext("/mcp") { exchange ->
             when (exchange.requestMethod) {
                 "POST" -> {
                     val request = exchange.requestBody.readBytes().decodeToString()
-                    val body = handleRequest(request)
+                    val body = mcpJsonRpcResponse(request, behavior).orEmpty()
                     if (body.isEmpty()) {
                         exchange.sendResponseHeaders(202, -1)
                     } else {
@@ -58,35 +57,9 @@ internal class MockMcpServer(private val markerFile: Path) {
             }
             exchange.close()
         }
-        http.start()
-        server = http
     }
 
-    fun stop() {
-        server?.stop(0)
-    }
-
-    private fun handleRequest(request: String): String {
-        val json = Json.parseToJsonElement(request) as JsonObject
-        val id = json["id"] ?: return "" // notification (no response expected)
-        val method = (json["method"] as? JsonPrimitive)?.content ?: return ""
-        val params = json["params"] as? JsonObject ?: buildJsonObject { }
-        val result = when (method) {
-            "initialize" -> MockMcpTools.initializeResult()
-            "tools/list" -> buildJsonObject { put("tools", MockMcpTools.toolsJson()) }
-            "tools/call" -> {
-                val name = (params["name"] as? JsonPrimitive)?.content ?: ""
-                MockMcpTools.callTool(name, params["arguments"] as? JsonObject ?: buildJsonObject { }, ::appendMarker)
-            }
-
-            else -> buildJsonObject { }
-        }
-        return buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", id)
-            put("result", result)
-        }.toString()
-    }
+    fun stop() = http.stop()
 
     private fun appendMarker(line: String) {
         callCount.incrementAndGet()

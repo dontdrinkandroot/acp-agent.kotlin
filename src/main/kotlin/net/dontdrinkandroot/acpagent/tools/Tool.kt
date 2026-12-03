@@ -75,20 +75,48 @@ private fun String.flattenForTitle(): String =
     replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
 
 /**
+ * A tool call whose arguments do not decode, carrying the user-facing error
+ * text. [requiredString] and friends raise it so a tool body reads as
+ * straight-line decoding; the tool boundary turns it back into the failed
+ * [ToolResult] the hand-written `?: return ToolResult(argError)` preamble used
+ * to build, keeping the argument error texts and their precedence (arguments
+ * are validated before any policy check) in one place.
+ */
+internal class InvalidToolArguments(public override val message: String) : Exception(message)
+
+/**
  * Runs a tool body as a safe [ToolResult] conversion: a cancelled turn
  * (`session/cancel`) must abort the call, so [CancellationException] is
  * rethrown (a swallowed cancellation would surface as a bogus failed tool
- * result and continue the turn); every other failure becomes an error
- * [ToolResult] carrying the exception message. All tools execute through this
- * (directly or via `runShellCommand`), so the cancellation contract holds
- * structurally instead of per-tool catch clause.
+ * result and continue the turn); [InvalidToolArguments] becomes its plain
+ * error text (no failure label - the call was malformed, not the operation);
+ * every other failure becomes an error [ToolResult] carrying the exception
+ * message. All tools execute through this (directly or via
+ * `runShellCommand`), so the cancellation contract holds structurally instead
+ * of per-tool catch clause.
  */
 internal suspend inline fun executeSafely(failureLabel: String, body: suspend () -> ToolResult): ToolResult = try {
     body()
 } catch (e: CancellationException) {
     throw e
+} catch (e: InvalidToolArguments) {
+    ToolResult(e.message, true)
 } catch (e: Exception) {
     ToolResult("$failureLabel: ${e.message}", true)
+}
+
+/**
+ * The boundary of a tool whose decode and policy prologue must stay **outside**
+ * [executeSafely]: a malformed call is the plain argument error, while a policy
+ * failure (a broken `.aiignore`) still propagates as the exception the
+ * executor turns into the model-facing error - the policy read is a
+ * precondition, not the operation. Tools without such a prologue call
+ * [executeSafely] directly, which reports a decode failure the same way.
+ */
+internal suspend inline fun toolCall(body: suspend () -> ToolResult): ToolResult = try {
+    body()
+} catch (e: InvalidToolArguments) {
+    ToolResult(e.message, true)
 }
 
 /**
@@ -106,6 +134,9 @@ public fun JsonObject.stringArg(name: String): String? =
  */
 public fun JsonObject.longArg(name: String): Long? =
     (this[name] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.longOrNull
+
+/** The type name the integer-argument errors state (`'limit' must be an integer`). */
+internal const val INTEGER_ARG = "an integer"
 
 /**
  * The user-facing error for a [stringArg]/[longArg] result of null: missing
@@ -139,6 +170,36 @@ public fun JsonObject.stringListArg(name: String): List<String>? {
  * the string "null") are rejected with this check.
  */
 public fun JsonObject.isNullArg(name: String): Boolean = this[name] is JsonNull
+
+/**
+ * Reads a required string argument, raising [InvalidToolArguments] with the
+ * [argError] text for a missing key, an explicit null or a wrong type: the
+ * concise form of `stringArg(name) ?: return ToolResult(argError(name), true)`
+ * for a tool body that reports through [executeSafely]. The distinct texts for
+ * "missing" and "explicit null" survive, because [argError] inspects the raw
+ * value.
+ */
+internal fun JsonObject.requiredString(name: String): String =
+    stringArg(name) ?: throw InvalidToolArguments(argError(name))
+
+/**
+ * Rejects an optional argument that is present but an explicit JSON null, so a
+ * tool that would otherwise substitute a default (e.g. the session cwd)
+ * reports the malformed call instead of silently coercing the null.
+ */
+internal fun JsonObject.rejectNull(name: String, type: String = "a string") {
+    if (isNullArg(name)) throw InvalidToolArguments(argError(name, type))
+}
+
+/**
+ * Reads an optional string argument, rejecting an explicit JSON null instead of
+ * letting the caller substitute a default for it: the default is for an
+ * argument the model left out, not for one it set to null.
+ */
+internal fun JsonObject.optionalString(name: String): String? {
+    rejectNull(name)
+    return stringArg(name)
+}
 
 public data class ToolResult(
     val text: String,
@@ -220,15 +281,23 @@ public interface AgentTool {
     public val kind: ToolKind
     public val mutating: Boolean
 
+    /**
+     * The modes the tool is offered in; empty means every mode. A mutating tool
+     * defaults to [BUILD_AND_BASH_MODES], so "a mode that may modify the
+     * filesystem is withheld in plan mode" holds structurally instead of per
+     * tool; a mutating tool that must run in every mode (an MCP tool) says so
+     * explicitly.
+     */
     public val modes: List<SessionModeId>
-        get() = emptyList()
+        get() = if (mutating) BUILD_AND_BASH_MODES else emptyList()
 
     /**
      * The filesystem target of the tool, derived from its arguments, or null
      * when the tool is not path-scoped. Drives the in-project / out-of-project
-     * permission decision.
+     * permission decision. The default is the `path` argument every
+     * path-scoped tool takes.
      */
-    public fun targetPath(arguments: JsonObject): String? = null
+    public fun targetPath(arguments: JsonObject): String? = arguments.stringArg("path")
 
     /**
      * All filesystem targets of the tool, derived from its arguments, or empty

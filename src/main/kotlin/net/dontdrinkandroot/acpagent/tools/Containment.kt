@@ -36,12 +36,12 @@ internal fun absoluteToolPath(sessionCwd: String, path: String): String {
  * directory. Symlinks on both sides are resolved so links escaping the
  * directory are detected; the final component may not exist yet (e.g. a file
  * about to be created).
+ *
+ * The cwd is just the one-root case of [isWithinAnyRoot], so the containment
+ * rule exists once.
  */
-internal fun isWithin(sessionCwd: String, path: String): Boolean {
-    val dir = resolvedPath(Paths.get(sessionCwd).toAbsolutePath()) ?: return false
-    val target = resolveAgainstSessionCwd(sessionCwd, path) ?: return false
-    return target.normalize().startsWith(dir.normalize())
-}
+internal fun isWithin(sessionCwd: String, path: String): Boolean =
+    isWithinAnyRoot(sessionCwd, listOf(sessionCwd), path)
 
 /**
  * Reports whether the (resolved) [path] — always resolved against the session

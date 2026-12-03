@@ -51,50 +51,27 @@ internal object StdioMcpMockServer {
 
         val reader = BufferedReader(InputStreamReader(System.`in`))
         val out = PrintStream(System.out, false, "UTF-8")
+        val behavior = MockMcpBehavior(
+            initialize = { params ->
+                MockMcpTools.initializeResult(
+                    protocolVersion = requestedProtocolVersion(params),
+                    serverName = "mock-mcp-stdio",
+                )
+            },
+            tools = MockMcpTools.toolsJson(shadow),
+            appendMarker = appendMarker,
+        )
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isBlank()) continue
-            val request = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
-                ?: continue
-            val id = request["id"] ?: continue // notification (no response expected)
-            val response = if (broken) "{not json" else respond(request, id, shadow, appendMarker)
+            val response = if (broken) {
+                "{not json"
+            } else {
+                mcpJsonRpcResponse(line, behavior) ?: continue
+            }
             out.println(response)
             out.flush()
         }
-    }
-
-    private fun respond(
-        request: JsonObject,
-        id: JsonElement,
-        shadow: Boolean,
-        appendMarker: (String) -> Unit,
-    ): String {
-        val method = (request["method"] as? JsonPrimitive)?.content ?: ""
-        val params = request["params"] as? JsonObject ?: buildJsonObject { }
-        val result = when (method) {
-            "initialize" -> buildJsonObject {
-                put("protocolVersion", requestedProtocolVersion(params))
-                put("capabilities", buildJsonObject { put("tools", buildJsonObject { }) })
-                put("serverInfo", buildJsonObject {
-                    put("name", "mock-mcp-stdio")
-                    put("version", "0.0.1")
-                })
-            }
-
-            "tools/list" -> buildJsonObject { put("tools", MockMcpTools.toolsJson(shadow)) }
-            "tools/call" -> MockMcpTools.callTool(
-                name = (params["name"] as? JsonPrimitive)?.content ?: "",
-                arguments = params["arguments"] as? JsonObject ?: buildJsonObject { },
-                appendMarker = appendMarker,
-            )
-
-            else -> buildJsonObject { }
-        }
-        return buildJsonObject {
-            put("jsonrpc", "2.0")
-            put("id", id)
-            put("result", result)
-        }.toString()
     }
 
     /**

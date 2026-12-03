@@ -32,17 +32,8 @@ public class GrepTool : AgentTool {
         ),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        if (arguments.isNullArg("path")) return ToolResult(arguments.argError("path"), true)
-        val rawPath = arguments.stringArg("path") ?: context.cwd
-        val path = absoluteToolPath(context.cwd, rawPath)
-        val pattern = arguments.stringArg("pattern") ?: return ToolResult(arguments.argError("pattern"), true)
-        val glob = arguments.stringArg("glob")
-        if (arguments.isNullArg("glob")) return ToolResult(arguments.argError("glob"), true)
-        return executeSafely("Grep failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        executeSafely("Grep failed") {
             // The shared validation order (arguments, the root's exclusion, its
             // usability, grep's own regex and the filter) so a call with
             // several mistakes is told about the one it must fix first. The
@@ -50,6 +41,10 @@ public class GrepTool : AgentTool {
             // directory first and as a file second: refusing the narrower
             // reading is the cheap direction, and probing the kind first would
             // reintroduce the order this puts behind the policy.
+            val rawPath = arguments.optionalString("path") ?: context.cwd
+            val path = absoluteToolPath(context.cwd, rawPath)
+            val pattern = arguments.requiredString("pattern")
+            val glob = arguments.optionalString("glob")
             val exclusions = RootedExclusions(context.fileExclusions, context.cwd, path)
             (exclusions.refusal(path, GlobEntryKind.DIRECTORY) ?: exclusions.refusal(path, GlobEntryKind.FILE))
                 ?.let { return@executeSafely ToolResult(it, true) }
@@ -67,7 +62,6 @@ public class GrepTool : AgentTool {
                 searchSingleFile(path, rawPath, regex)
             }
         }
-    }
 
     /**
      * The recursive directory search. Unreadable subdirectories mid-walk are

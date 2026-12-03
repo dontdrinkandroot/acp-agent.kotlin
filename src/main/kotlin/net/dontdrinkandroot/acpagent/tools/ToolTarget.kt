@@ -13,7 +13,11 @@ internal sealed interface ToolTarget {
     /** The absolute path (relative arguments resolved against the session cwd). */
     data class Resolved(val path: String) : ToolTarget
 
-    /** The error result the tool must return instead of touching the path. */
+    /**
+     * The exclusion policy refused the path: the error result the tool must
+     * return instead of touching it. A decode failure is not a rejection - it
+     * raises [InvalidToolArguments], like every other required argument.
+     */
     data class Rejected(val error: ToolResult) : ToolTarget
 }
 
@@ -48,8 +52,11 @@ internal fun resolveToolTarget(
 /**
  * The required-argument form: decodes [argName] (with the shared [argError]
  * texts for missing, explicit-null and non-string values) and then resolves it
- * via [resolveToolTarget]. Tools with optional path arguments or interleaved
- * argument validation decode themselves and call the raw form.
+ * via [resolveToolTarget]. A decode failure raises [InvalidToolArguments] like
+ * every other required argument, so [ToolTarget.Rejected] means exactly one
+ * thing - the exclusion policy refused the path. Tools with optional path
+ * arguments or interleaved argument validation decode themselves and call the
+ * raw form.
  */
 internal fun resolveToolTarget(
     context: ToolContext,
@@ -57,11 +64,7 @@ internal fun resolveToolTarget(
     argName: String = "path",
     axis: AccessAxis = AccessAxis.READ,
     kind: GlobEntryKind = GlobEntryKind.FILE,
-): ToolTarget {
-    val rawPath = arguments.stringArg(argName)
-        ?: return ToolTarget.Rejected(ToolResult(arguments.argError(argName), true))
-    return resolveToolTarget(context, rawPath, axis, kind)
-}
+): ToolTarget = resolveToolTarget(context, arguments.requiredString(argName), axis, kind)
 
 /**
  * The exclusion error for one spelling of [path], or null when the policy

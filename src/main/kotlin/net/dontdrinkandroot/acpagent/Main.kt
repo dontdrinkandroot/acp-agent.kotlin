@@ -93,6 +93,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             registerAll(sessionTools(sessionCwd))
         }
         val connections = mutableListOf<McpServerConnection>()
+        suspend fun closeConnections() = connections.forEach { connection -> runCatching { connection.close() } }
         suspend fun connect(server: McpServer) {
             val connection = connectMcpServer(server, createMcpClientInfo(), sessionCwd)
             runCatching { connection.listTools() }
@@ -130,7 +131,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         } catch (e: Exception) {
             // The session never comes into existence, so the closeResources
             // closure of AgentSessionImpl can never run: close what was opened.
-            connections.forEach { connection -> runCatching { connection.close() } }
+            closeConnections()
             llm.close()
             throw e
         }
@@ -150,7 +151,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             initialProviderOptions = initialProviderOptions,
             todayProvider = ::isoDateToday,
             closeResources = {
-                connections.forEach { connection -> runCatching { connection.close() } }
+                closeConnections()
                 llm.close()
             },
             sessionStore = sessionStore,

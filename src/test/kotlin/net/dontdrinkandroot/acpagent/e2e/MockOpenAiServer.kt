@@ -1,12 +1,8 @@
 package net.dontdrinkandroot.acpagent.e2e
 
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 internal data class MockToolCall(val name: String, val arguments: JsonObject)
@@ -60,14 +56,13 @@ internal class MockOpenAiServer(
     private val firstRequestGate = kotlinx.coroutines.CompletableDeferred<Unit>()
     fun releaseFirstRequest() = firstRequestGate.complete(Unit)
 
-    private var server: HttpServer? = null
-    val port: Int
-        get() = server!!.address.port
+    private val http = LocalHttpServer()
 
-    fun start() {
-        val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-        http.executor = Executors.newCachedThreadPool()
-        http.createContext("/responses") { exchange ->
+    val port: Int
+        get() = http.port
+
+    fun start() = http.start {
+        createContext("/responses") { exchange ->
             if (exchange.requestMethod != "POST") {
                 exchange.sendResponseHeaders(405, -1)
                 exchange.close()
@@ -106,7 +101,7 @@ internal class MockOpenAiServer(
             exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
-        http.createContext("/models") { exchange ->
+        createContext("/models") { exchange ->
             if (exchange.requestMethod != "GET") {
                 exchange.sendResponseHeaders(405, -1)
                 exchange.close()
@@ -117,7 +112,7 @@ internal class MockOpenAiServer(
             exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
-        http.createContext("/models/test-model/endpoints") { exchange ->
+        createContext("/models/test-model/endpoints") { exchange ->
             if (exchange.requestMethod != "GET") {
                 exchange.sendResponseHeaders(405, -1)
                 exchange.close()
@@ -137,8 +132,6 @@ internal class MockOpenAiServer(
             exchange.sendResponseHeaders(200, body.toByteArray().size.toLong())
             exchange.responseBody.use { it.write(body.toByteArray()) }
         }
-        http.start()
-        server = http
     }
 
     private fun modelsJson(): String {
@@ -148,9 +141,7 @@ internal class MockOpenAiServer(
                 """"context_length":16384,"reasoning":{"supported_efforts":["high","medium"],"default_effort":"high"}}]}"""
     }
 
-    fun stop() {
-        server?.stop(0)
-    }
+    fun stop() = http.stop()
 
     fun parseChatBody(body: String?): JsonObject =
         llmWireJson.parseToJsonElement(body ?: error("no chat body captured")).jsonObject
@@ -246,40 +237,43 @@ internal class MockOpenAiServer(
     private fun incompleteSse(): String =
         responseDoneEvent("incomplete", testUsage(), incompleteReason = "max_output_tokens") + "data: [DONE]\n\n"
 
+    /** One SSE frame: [event] is the frame's only `data:` payload. */
+    private fun sse(event: JsonObject): String = "data: $event\n\n"
+
     private fun reasoningEvent(text: String): String =
-        "data: " + buildJsonObject {
+        sse(buildJsonObject {
             put("type", "response.reasoning.delta")
             put("output_index", 0)
             put("delta", text)
-        } + "\n\n"
+        })
 
     private fun contentEvent(text: String): String =
-        "data: " + buildJsonObject {
+        sse(buildJsonObject {
             put("type", "response.content_part.delta")
             put("output_index", 0)
             put("delta", text)
-        } + "\n\n"
+        })
 
     private fun outputItemAddedEvent(index: Int, item: JsonObject): String =
-        "data: " + buildJsonObject {
+        sse(buildJsonObject {
             put("type", "response.output_item.added")
             put("output_index", index)
             put("item", item)
-        } + "\n\n"
+        })
 
     private fun outputItemDoneEvent(index: Int, item: JsonObject): String =
-        "data: " + buildJsonObject {
+        sse(buildJsonObject {
             put("type", "response.output_item.done")
             put("output_index", index)
             put("item", item)
-        } + "\n\n"
+        })
 
     private fun responseDoneEvent(
         status: String,
         usage: JsonObject? = null,
         incompleteReason: String? = null,
     ): String =
-        "data: " + buildJsonObject {
+        sse(buildJsonObject {
             // The live endpoint emits response.completed / response.incomplete,
             // never the documented response.done (verified 2026-11-06).
             put("type", if (status == "incomplete") "response.incomplete" else "response.completed")
@@ -292,7 +286,7 @@ internal class MockOpenAiServer(
                 }
                 usage?.let { put("usage", it) }
             })
-        } + "\n\n"
+        })
 
     private fun testUsage(): JsonObject = buildJsonObject {
         put("input_tokens", 42)

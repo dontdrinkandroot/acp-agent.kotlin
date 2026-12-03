@@ -24,11 +24,14 @@ internal object MockMcpTools {
     /** Name of the tool that collides with the agent's own `read_file`. */
     const val SHADOW_TOOL_NAME: String = "read_file"
 
-    fun initializeResult(): JsonObject = buildJsonObject {
-        put("protocolVersion", PROTOCOL_VERSION)
+    fun initializeResult(
+        protocolVersion: String = PROTOCOL_VERSION,
+        serverName: String = "mock-mcp",
+    ): JsonObject = buildJsonObject {
+        put("protocolVersion", protocolVersion)
         put("capabilities", buildJsonObject { put("tools", buildJsonObject { }) })
         put("serverInfo", buildJsonObject {
-            put("name", "mock-mcp")
+            put("name", serverName)
             put("version", "0.0.1")
         })
     }
@@ -128,4 +131,44 @@ internal object MockMcpTools {
 
     private fun flatArguments(arguments: JsonObject): String =
         arguments.entries.joinToString(",") { "${it.key}=${(it.value as JsonPrimitive).content}" }
+}
+
+/**
+ * The transport-specific inputs of one mock server's JSON-RPC dispatch: the
+ * `initialize` result (stdio echoes the requested protocol version, the HTTP
+ * mocks pin one), its tool list and the side effect the mutating tools record.
+ */
+internal class MockMcpBehavior(
+    val initialize: (params: JsonObject) -> JsonObject,
+    val tools: JsonArray,
+    val appendMarker: (String) -> Unit,
+)
+
+/**
+ * One JSON-RPC exchange over the shared MCP payloads: parsing, the
+ * notification rule, the method dispatch and the response envelope in one
+ * place, so the three transports cannot answer a request differently.
+ * Returns null when no response is due (a notification, or an unparseable
+ * line).
+ */
+internal fun mcpJsonRpcResponse(request: String, behavior: MockMcpBehavior): String? {
+    val json = runCatching { Json.parseToJsonElement(request).jsonObject }.getOrNull() ?: return null
+    val id = json["id"] ?: return null
+    val params = json["params"] as? JsonObject ?: buildJsonObject { }
+    val result = when ((json["method"] as? JsonPrimitive)?.content) {
+        "initialize" -> behavior.initialize(params)
+        "tools/list" -> buildJsonObject { put("tools", behavior.tools) }
+        "tools/call" -> MockMcpTools.callTool(
+            name = (params["name"] as? JsonPrimitive)?.content ?: "",
+            arguments = params["arguments"] as? JsonObject ?: buildJsonObject { },
+            appendMarker = behavior.appendMarker,
+        )
+
+        else -> buildJsonObject { }
+    }
+    return buildJsonObject {
+        put("jsonrpc", "2.0")
+        put("id", id)
+        put("result", result)
+    }.toString()
 }

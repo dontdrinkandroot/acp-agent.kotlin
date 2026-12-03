@@ -19,7 +19,6 @@ public class MoveDirectoryTool : AgentTool {
     override val description = "Move or rename a directory to a new location (refuses when the destination exists)."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("source", PropType.STRING, "Directory to move, absolute or relative to the working directory."),
         required(

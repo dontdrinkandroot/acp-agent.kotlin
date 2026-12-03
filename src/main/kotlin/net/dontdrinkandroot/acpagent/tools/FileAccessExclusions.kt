@@ -82,7 +82,7 @@ internal class FileAccessExclusions private constructor(
      */
     fun verdict(path: String, kind: GlobEntryKind, axis: AccessAxis): ExclusionVerdict {
         val normalized = Path.of(path).toAbsolutePath().normalize()
-        floor.denyingRule(normalized, kind, axis)?.let { return ExclusionVerdict.Excluded(it, null) }
+        floorRefusal(normalized, kind, axis)?.let { return it }
         val position = chain.position(normalized)
         // A path inside no trusted directory has no chain, but the floor is
         // still judged like a project rule - its ancestor rule included.
@@ -99,9 +99,17 @@ internal class FileAccessExclusions private constructor(
         return position?.let { directVerdict(it, it.path, kind, axis) } ?: ExclusionVerdict.Allowed
     }
 
+    /**
+     * The floor's own refusal for [path], or null when it does not name it: a
+     * floor entry has no `.aiignore` to point at, so [ExclusionVerdict.Excluded.origin]
+     * stays null. The floor's verdicts are built only here.
+     */
+    private fun floorRefusal(path: Path, kind: GlobEntryKind, axis: AccessAxis): ExclusionVerdict.Excluded? =
+        floor.denyingRule(path, kind, axis)?.let { ExclusionVerdict.Excluded(it, null) }
+
     /** The floor's verdict for one ancestor directory, without any chain. */
     private fun floorAncestorRefusal(ancestor: Path, axis: AccessAxis): ExclusionVerdict.Excluded? =
-        floor.denyingRule(ancestor, GlobEntryKind.DIRECTORY, axis)?.let { ExclusionVerdict.Excluded(it, null) }
+        floorRefusal(ancestor, GlobEntryKind.DIRECTORY, axis)
 
     /**
      * The outermost excluded directory among the chain root's descendants down
@@ -139,7 +147,7 @@ internal class FileAccessExclusions private constructor(
         kind: GlobEntryKind,
         axis: AccessAxis,
     ): ExclusionVerdict.Excluded? {
-        floor.denyingRule(judged, kind, axis)?.let { return ExclusionVerdict.Excluded(it, null) }
+        floorRefusal(judged, kind, axis)?.let { return it }
         return chain.verdict(position, judged, kind)
     }
 

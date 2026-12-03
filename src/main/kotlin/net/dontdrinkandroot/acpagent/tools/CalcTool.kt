@@ -33,10 +33,9 @@ public class CalcTool : AgentTool {
 
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        if (arguments.isNullArg("expression")) return ToolResult(arguments.argError("expression"), true)
-        val expression = arguments.stringArg("expression") ?: return ToolResult(arguments.argError("expression"), true)
-        return executeSafely("Calculation failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        executeSafely("Calculation failed") {
+            val expression = arguments.requiredString("expression")
             val value = try {
                 evaluateExpression(expression)
             } catch (e: CalcException) {
@@ -44,5 +43,4 @@ public class CalcTool : AgentTool {
             }
             ToolResult(formatCalcResult(value))
         }
-    }
 }

@@ -16,13 +16,9 @@ public class ListDirTool : AgentTool {
         required("path", PropType.STRING, "Directory path, absolute or relative to the working directory."),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val rawPath = arguments.stringArg("path") ?: return ToolResult(arguments.argError("path"), true)
-        val path = absoluteToolPath(context.cwd, rawPath)
-        return executeSafely("List failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        executeSafely("List failed") {
+            val path = absoluteToolPath(context.cwd, arguments.requiredString("path"))
             val exclusions = RootedExclusions(context.fileExclusions, context.cwd, path)
             exclusions.refusal(path, GlobEntryKind.DIRECTORY)?.let { return@executeSafely ToolResult(it, true) }
             searchRootError(path)?.let { return@executeSafely ToolResult(it, true) }
@@ -37,7 +33,6 @@ public class ListDirTool : AgentTool {
                         if (withheld == 0) "" else "\n...(${counted(withheld, "entry", "entries")} excluded)"
             )
         }
-    }
 
     private fun kindOf(entry: Path): GlobEntryKind =
         if (SystemFileSystem.metadataOrNull(entry)?.isDirectory == true) {

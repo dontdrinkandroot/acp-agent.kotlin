@@ -22,7 +22,6 @@ public class MoveFileTool : AgentTool {
     override val description = "Move or rename a file to a new location (refuses when the destination exists)."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("source", PropType.STRING, "File to move, absolute or relative to the working directory."),
         required(
@@ -118,26 +117,27 @@ internal suspend fun executeMove(
     context: ToolContext,
     kind: MoveKind,
     collectEvidence: suspend (source: String, destination: String) -> MoveEvidence,
-): ToolResult {
+): ToolResult = toolCall {
     // Both arguments are decoded before either is resolved (issue #80): a
     // missing destination is reported before an excluded source, exactly the
-    // error precedence this flow had before the shared seam.
-    val rawSource = arguments.stringArg("source") ?: return ToolResult(arguments.argError("source"), true)
-    val rawDestination = arguments.stringArg("destination")
-        ?: return ToolResult(arguments.argError("destination"), true)
+    // error precedence this flow had before the shared seam. The resolution -
+    // and with it the `.aiignore` read - is the policy prologue, so a broken
+    // rule file stays the executor's error to report instead of a failed move.
+    val rawSource = arguments.requiredString("source")
+    val rawDestination = arguments.requiredString("destination")
     // Both named paths are judged on the write axis: an excluded path may be
     // neither the source (moving it away removes it like a delete) nor the
     // destination (which would create or replace it).
     val entryKind = if (kind.expectsDirectory) GlobEntryKind.DIRECTORY else GlobEntryKind.FILE
     val source = when (val target = resolveToolTarget(context, rawSource, AccessAxis.WRITE, entryKind)) {
-        is ToolTarget.Rejected -> return target.error
+        is ToolTarget.Rejected -> return@toolCall target.error
         is ToolTarget.Resolved -> target.path
     }
     val destination = when (val target = resolveToolTarget(context, rawDestination, AccessAxis.WRITE, entryKind)) {
-        is ToolTarget.Rejected -> return target.error
+        is ToolTarget.Rejected -> return@toolCall target.error
         is ToolTarget.Resolved -> target.path
     }
-    return executeSafely("Move failed") {
+    executeSafely("Move failed") {
         val fs = SystemFileSystem
         val sourcePath = Path(source)
         val meta = fs.metadataOrNull(sourcePath)

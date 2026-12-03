@@ -24,17 +24,13 @@ public class GlobTool : AgentTool {
         ),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        if (arguments.isNullArg("path")) return ToolResult(arguments.argError("path"), true)
-        val rawRoot = arguments.stringArg("path") ?: context.cwd
-        val root = absoluteToolPath(context.cwd, rawRoot)
-        val pattern = arguments.stringArg("pattern") ?: return ToolResult(arguments.argError("pattern"), true)
-        return executeSafely("Glob failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        executeSafely("Glob failed") {
             // The shared validation order: arguments, the root's exclusion,
             // then its usability, then the pattern's syntax.
+            val rawRoot = arguments.optionalString("path") ?: context.cwd
+            val root = absoluteToolPath(context.cwd, rawRoot)
+            val pattern = arguments.requiredString("pattern")
             val exclusions = RootedExclusions(context.fileExclusions, context.cwd, root)
             exclusions.refusal(root, GlobEntryKind.DIRECTORY)?.let { return@executeSafely ToolResult(it, true) }
             searchRootError(root)?.let { return@executeSafely ToolResult(it, true) }
@@ -67,5 +63,4 @@ public class GlobTool : AgentTool {
                 ToolResult(listing)
             }
         }
-    }
 }

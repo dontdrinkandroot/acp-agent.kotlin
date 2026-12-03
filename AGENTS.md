@@ -296,6 +296,13 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   exclusion rule anchors at its own file's directory (never the cwd) and is tested against the
   judged path relative to it. `SearchCounters` renders the one result note: always on an empty
   result, on a hit only what was withheld.
+- **The tool boundary has two failure classes.** `executeSafely` converts every non-cancellation
+  failure into an error result; `InvalidToolArguments` (from
+  `requiredString`/`optionalString`/`rejectNull`) keeps its bare text, everything else gets the
+  `"<label>: "` prefix; `ToolTarget.Rejected` therefore means only "the policy excluded this
+  path". A tool whose prologue *reads policy* (the `.aiignore` chain, via
+  `resolveToolTarget`/`RootedExclusions`) puts that prologue in `toolCall { }` instead, so a
+  broken rule file still throws to the executor - pinned by `MoveDirectoryToolTest`.
 - **The exclusion policy is one per turn.** `FileAccessExclusions` (`tools/FileAccessExclusions.kt`,
   `tools/AiIgnoreChain.kt`) composes the code floor with the `.aiignore` chain behind one
   `verdict(path, entryKind, axis)`. The chain root is the outermost trusted directory containing
@@ -342,10 +349,16 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
 ## Recipes
 
 - **Add a tool** - implement `AgentTool` (`tools/Tool.kt`: `name`, `description`, JSON-schema
-  `parameters`, `kind`, `mutating`, optional `modes`, `execute`), register it in `ToolCatalog.kt`
-  (`Main.kt` assembles the registry from those lists), add the schema pin and update
-  `openspec/specs/` in the same change. For MCP pinning, copy a mock: `MockMcpServer` (HTTP),
-  `StdioMcpMockServer` (stdio, separate JVM) or `MockMcpSseServer` (SSE).
+  `parameters`, `kind`, `mutating`, `execute`), register it in `ToolCatalog.kt` (`Main.kt`
+  assembles the registry from those lists), add the schema pin and update `openspec/specs/` in
+  the same change. `modes` and `targetPath` have defaults (mutating -> build/bash; the `path`
+  argument) - override only to deviate. Decode with `requiredString`/`optionalString`/`rejectNull`
+  (they raise `InvalidToolArguments`, which `executeSafely`/`toolCall` turn back into the plain
+  error text); keep a path/exclusion prologue in `toolCall { }` so a broken `.aiignore` still
+  throws. For MCP
+  pinning, copy a mock: `MockMcpServer` (HTTP), `StdioMcpMockServer` (stdio, separate JVM) or
+  `MockMcpSseServer` (SSE) - all three share `LocalHttpServer`, `MockMcpBehavior` and
+  `mcpJsonRpcResponse`.
 
 ## References
 

@@ -33,21 +33,20 @@ public class WebFetchTool : AgentTool {
 
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val url = arguments.stringArg("url") ?: return ToolResult(arguments.argError("url"), true)
-        if (arguments.isNullArg("startLine")) return ToolResult(arguments.argError("startLine", "an integer"), true)
-        if (arguments.isNullArg("maxLines")) return ToolResult(arguments.argError("maxLines", "an integer"), true)
-        val startLine = arguments.longArg("startLine")
-        val maxLines = arguments.longArg("maxLines")
-        lineWindowStartError("startLine", startLine)?.let { return ToolResult(it, true) }
-        if (maxLines != null && (maxLines < 1 || maxLines > MAX_WINDOW_LINES)) {
-            return ToolResult("'maxLines' must be between 1 and $MAX_WINDOW_LINES", true)
-        }
-        return executeSafely("Fetch failed") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        executeSafely("Fetch failed") {
+            val url = arguments.requiredString("url")
+            arguments.rejectNull("startLine", INTEGER_ARG)
+            arguments.rejectNull("maxLines", INTEGER_ARG)
+            val startLine = arguments.longArg("startLine")
+            val maxLines = arguments.longArg("maxLines")
+            lineWindowStartError("startLine", startLine)?.let { throw InvalidToolArguments(it) }
+            if (maxLines != null && (maxLines < 1 || maxLines > MAX_WINDOW_LINES)) {
+                throw InvalidToolArguments("'maxLines' must be between 1 and $MAX_WINDOW_LINES")
+            }
             val result = WebFetcher.fetch(url, allowPrivate = context.webFetchAllowPrivate)
             formatWindow(result, (startLine ?: 1L).toInt(), (maxLines ?: DEFAULT_LINES).toInt())
         }
-    }
 
     /**
      * Pages the fetched lines through the shared numbered-window convention

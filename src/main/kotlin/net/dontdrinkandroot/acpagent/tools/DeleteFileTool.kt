@@ -20,22 +20,20 @@ public class DeleteFileTool : AgentTool {
                 "Files matching an exclusion rule are refused."
     override val kind = ToolKind.EDIT
     override val mutating = true
-    override val modes = BUILD_AND_BASH_MODES
     override val parameters: JsonObject = jsonSchema(
         required("path", PropType.STRING, "File to delete, absolute or relative to the working directory."),
     )
 
-    override fun targetPath(arguments: JsonObject): String? =
-        arguments.stringArg("path")
-
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = toolCall {
+        // The policy prologue stays outside the failure conversion: a broken
+        // `.aiignore` is the executor's error to report, not a failed deletion.
         val path = when (val target = resolveToolTarget(context, arguments, axis = AccessAxis.WRITE)) {
-            is ToolTarget.Rejected -> return target.error
+            is ToolTarget.Rejected -> return@toolCall target.error
             is ToolTarget.Resolved -> target.path
         }
-        return executeSafely("Delete failed") {
+        executeSafely("Delete failed") {
             val fs = SystemFileSystem
             val target = Path(path)
             val meta = fs.metadataOrNull(target)

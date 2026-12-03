@@ -1,14 +1,7 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import com.agentclientprotocol.model.SessionModeId
 import com.agentclientprotocol.model.ToolKind
 import kotlinx.serialization.json.JsonObject
-
-/**
- * The run-config write tools share the mutating-tool mode gate: build/bash
- * only, so plan stays read-only.
- */
-private val RUN_CONFIG_WRITE_MODES = BUILD_AND_BASH_MODES
 
 private val RUN_CONFIG_NAME_PROPERTY = required("name", PropType.STRING, "Name of the run configuration")
 private val RUN_CONFIG_DESCRIPTION_PROPERTY =
@@ -32,13 +25,29 @@ private fun updateRunConfigParameters(): JsonObject = jsonSchema(
 private val NO_ARGUMENT_PARAMETERS: JsonObject = jsonSchema()
 
 /**
- * Runs a run-config mutation and converts a [RunConfigException] into an
- * error [ToolResult] (the exception message is the user-facing text), the
- * shared failure conversion of the three write tools.
+ * The title of a run-config write call: name first (never truncated), then the
+ * optional command and description - the one rendering the create and update
+ * tools share.
+ */
+private fun runConfigWriteTitle(toolName: String, arguments: JsonObject): String? =
+    formatRunConfigToolTitle(
+        toolName,
+        arguments.stringArg("name").orEmpty(),
+        arguments.stringArg("command"),
+        arguments.stringArg("description"),
+    )
+
+/**
+ * Runs a run-config mutation and converts its failure into an error
+ * [ToolResult] (the exception message is the user-facing text), the shared
+ * boundary of the three write tools: a decode failure carries its own text, a
+ * [RunConfigException] falls back to [defaultMessage].
  */
 private inline fun runConfigResult(defaultMessage: String, action: () -> ToolResult): ToolResult =
     try {
         action()
+    } catch (e: InvalidToolArguments) {
+        ToolResult(e.message, isError = true)
     } catch (e: RunConfigException) {
         ToolResult(e.message ?: defaultMessage, isError = true)
     }
@@ -52,7 +61,6 @@ internal class ListRunConfigsTool internal constructor(private val cwd: String) 
     override val description = "List the run configurations defined in .ai/run.json in the project working directory."
     override val kind = ToolKind.EXECUTE
     override val mutating = false
-    override val modes = emptyList<SessionModeId>()
     override val parameters: JsonObject = NO_ARGUMENT_PARAMETERS
 
     override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
@@ -79,27 +87,18 @@ internal class CreateRunConfigTool internal constructor(private val cwd: String)
         "Create a run configuration in .ai/run.json in the project working directory. The name must not exist yet."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
-    override val modes = RUN_CONFIG_WRITE_MODES
-    override fun title(arguments: JsonObject): String? = formatRunConfigToolTitle(
-        name,
-        arguments.stringArg("name").orEmpty(),
-        arguments.stringArg("command"),
-        arguments.stringArg("description"),
-    )
+    override fun title(arguments: JsonObject): String? = runConfigWriteTitle(name, arguments)
 
     override val parameters: JsonObject = createRunConfigParameters()
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val name = arguments.stringArg("name") ?: return ToolResult(arguments.argError("name"), true)
-        val command = arguments.stringArg("command")
-        val description = arguments.stringArg("description")?.takeIf { it.isNotBlank() }
-        if (arguments.isNullArg("command")) return ToolResult(arguments.argError("command"), true)
-        if (arguments.isNullArg("description")) return ToolResult(arguments.argError("description"), true)
-        return runConfigResult("Could not create run configuration") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        runConfigResult("Could not create run configuration") {
+            val name = arguments.requiredString("name")
+            val command = arguments.optionalString("command")
+            val description = arguments.optionalString("description")?.takeIf { it.isNotBlank() }
             val config = createRunConfig(cwd, name, command, description)
             ToolResult("Created run configuration \"${config.name}\": ${config.command}")
         }
-    }
 }
 
 /**
@@ -114,23 +113,15 @@ internal class UpdateRunConfigTool internal constructor(private val cwd: String)
                 "the command can never be cleared."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
-    override val modes = RUN_CONFIG_WRITE_MODES
-    override fun title(arguments: JsonObject): String? = formatRunConfigToolTitle(
-        name,
-        arguments.stringArg("name").orEmpty(),
-        arguments.stringArg("command"),
-        arguments.stringArg("description"),
-    )
+    override fun title(arguments: JsonObject): String? = runConfigWriteTitle(name, arguments)
 
     override val parameters: JsonObject = updateRunConfigParameters()
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val name = arguments.stringArg("name") ?: return ToolResult(arguments.argError("name"), true)
-        val command = arguments.stringArg("command")
-        val description = arguments.stringArg("description")
-        if (arguments.isNullArg("command")) return ToolResult(arguments.argError("command"), true)
-        if (arguments.isNullArg("description")) return ToolResult(arguments.argError("description"), true)
-        return runConfigResult("Could not update run configuration") {
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        runConfigResult("Could not update run configuration") {
+            val name = arguments.requiredString("name")
+            val command = arguments.optionalString("command")
+            val description = arguments.optionalString("description")
             val config = updateRunConfig(cwd, name, command, description)
             val output = buildString {
                 append("Updated run configuration \"").append(config.name).append("\": ")
@@ -139,7 +130,6 @@ internal class UpdateRunConfigTool internal constructor(private val cwd: String)
             }
             ToolResult(output)
         }
-    }
 }
 
 /**
@@ -151,7 +141,6 @@ internal class DeleteRunConfigTool internal constructor(private val cwd: String)
         "Delete a run configuration from .ai/run.json in the project working directory."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
-    override val modes = RUN_CONFIG_WRITE_MODES
     override fun title(arguments: JsonObject): String? =
         formatRunConfigToolTitle(name, arguments.stringArg("name").orEmpty(), null, null)
 
@@ -159,15 +148,13 @@ internal class DeleteRunConfigTool internal constructor(private val cwd: String)
         required("name", PropType.STRING, "Name of the run configuration to delete"),
     )
 
-    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
-        val name = arguments.stringArg("name") ?: return ToolResult(arguments.argError("name"), true)
-        return runConfigResult("Could not delete run configuration") {
-            val config = deleteRunConfig(cwd, name)
+    override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+        runConfigResult("Could not delete run configuration") {
+            val config = deleteRunConfig(cwd, arguments.requiredString("name"))
             val output = buildString {
                 append("Deleted run configuration \"").append(config.name).append("\"")
                 if (config.command.isNotBlank()) append(": ").append(config.command)
             }
             ToolResult(output)
         }
-    }
 }

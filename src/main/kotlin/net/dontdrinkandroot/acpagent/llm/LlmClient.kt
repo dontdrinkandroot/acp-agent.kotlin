@@ -129,10 +129,7 @@ public class LlmClient(
         client.preparePost(RESPONSES_PATH) {
             setBody(body)
         }.execute { response ->
-            if (!response.status.isSuccess()) {
-                val detail = response.bodyAsText().take(500)
-                throw LlmException("responses request failed: HTTP ${response.status.value}: $detail")
-            }
+            response.requireSuccess("responses request failed")
             val reader = response.bodyAsChannel()
             val current = StringBuilder()
             var completed = false
@@ -178,9 +175,7 @@ public class LlmClient(
      */
     internal suspend fun fetchModels(): List<OpenRouterModel> {
         val response = client.get(MODELS_PATH)
-        if (!response.status.isSuccess()) {
-            throw LlmException("fetch models failed: HTTP ${response.status.value}: ${response.bodyAsText().take(500)}")
-        }
+        response.requireSuccess("fetch models failed")
         val models: OpenRouterModelsResponse = json.decodeFromString(response.bodyAsText())
         return models.data
             .filter {
@@ -196,11 +191,7 @@ public class LlmClient(
      */
     internal suspend fun fetchEndpoints(modelId: String): List<OpenRouterEndpoint> {
         val response = client.get("models/$modelId/endpoints")
-        if (response.status.value != 200) {
-            throw LlmException(
-                "fetch endpoints failed: HTTP ${response.status.value}: ${response.bodyAsText().take(500)}"
-            )
-        }
+        response.requireSuccess("fetch endpoints failed")
         val payload: OpenRouterEndpointsResponse = json.decodeFromString(response.bodyAsText())
         return payload.data.endpoints
     }
@@ -238,4 +229,14 @@ public class LlmClient(
     public fun close() {
         client.close()
     }
+}
+
+/**
+ * Fails with the server-provided detail when [operation] did not answer with a
+ * success status - the one place the HTTP failure shape (status plus a bounded
+ * body excerpt) is rendered, so every call fails with the same diagnostic.
+ */
+private suspend fun HttpResponse.requireSuccess(operation: String) {
+    if (status.isSuccess()) return
+    throw LlmException("$operation: HTTP ${status.value}: ${bodyAsText().take(500)}")
 }

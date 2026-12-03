@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import net.dontdrinkandroot.acpagent.config.AgentsMdBudget
 
 /** The instructions file the system prompt loads; both readers must name the same file. */
-private const val AGENTS_MD_FILE_NAME = "AGENTS.md"
+internal const val AGENTS_MD_FILE_NAME = "AGENTS.md"
 
 /** The measurement buffer: one streaming pass, so memory stays flat whatever the file size. */
 private const val MEASURE_BUFFER_BYTES = 8192
