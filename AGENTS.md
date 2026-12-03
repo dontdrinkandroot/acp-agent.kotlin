@@ -192,15 +192,17 @@ mirrors only the current task group.
 a THEN outcome, requirement text under 500 characters, exact MODIFIED/REMOVED names,
 `skip_specs: true` for a change without spec-level effect; in `tasks.md` only a checkbox counts.
 
-Each requirement is pinned by a test: its scenarios carry `- **Pinned by**` lines until the
-requirement is converted, after which `@Pins("<capability>", "<requirement>")` on the test class
-is the only anchor. **Never author a new pin line** - convert whenever work touches the
-requirement. A scenario no test can pin says why instead (upstream SDK, missing environment,
-human judgement). `SpecPinsTest` gates both modes: every pin resolves to a compiled class that
-runs a test, every requirement has one, and the index lands in `build/reports/spec-coverage.md`.
-It checks that a pin *resolves*, never that it asserts; `openspec/**` is a declared `test` input.
-The gate reads `openspec/specs/` only, so a renamed or newly added requirement cannot be
-`@Pins`-anchored while its change is still open - archive first, then repoint.
+Each requirement is pinned by a test, so spec and suite cannot drift apart. The pin lives in the
+suite, never in the spec: a test class carries `@Pins("<capability>", "<requirement>")`, and a
+`- **Pinned by**` line in a spec is an error because nothing resolves it against the suite. A
+requirement no test can hold says why instead - every one of its scenarios carries a
+`- **Unpinned**` line behind a known reason (upstream SDK, an environment the suite lacks,
+manual validation, judgement). `SpecPinsTest` gates that every requirement is anchored or
+explains itself, that every pin resolves to a compiled class running a test, and writes the
+index to `build/reports/spec-coverage.md`. It checks that a pin *resolves*, never that it
+asserts; `openspec/**/*.md` is a declared `test` input. The gate reads `openspec/specs/` only, so a
+renamed or newly added requirement cannot be `@Pins`-anchored while its change is still open -
+archive first, then repoint.
 
 ## Behaviour map
 

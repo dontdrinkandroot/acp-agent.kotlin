@@ -1,5 +1,6 @@
 package net.dontdrinkandroot.acpagent.spec
 
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -8,15 +9,16 @@ import kotlin.test.fail
 
 private const val SCENARIO_HEADING = "#### Scenario:"
 private const val REQUIREMENT_HEADING = "### Requirement:"
-private const val PIN_MARKER = "**Pinned by**"
+private const val UNPINNED_MARKER = "**Unpinned**"
+private const val PIN_LINE_MARKER = "**Pinned by**"
 
 /**
- * Phrases that turn "no test pins this" into a deliberate statement. A scenario may only omit
- * test names behind one of them, so silence can never be mistaken for coverage. Each names the
- * reason: `pinned upstream` relies on the SDK, `manual validation only` needs an environment or a
- * live check, `judgement` rests on a human decision.
+ * Phrases that turn "no test pins this" into a deliberate statement. A scenario may only be
+ * marked unpinned behind one of them, so silence can never be mistaken for coverage. Each names
+ * the reason: `upstream SDK` is behavior the SDK owns, `manual validation only` needs an
+ * environment or a live check, `judgement` rests on a human decision.
  */
-private val unpinnablePhrases = listOf("manual validation only", "pinned upstream", "judgement")
+private val unpinnablePhrases = listOf("manual validation only", "upstream SDK", "judgement")
 
 private val specsRoot: Path = Path.of("openspec", "specs")
 private val compiledTestClassesRoot: Path = Path.of("build", "classes", "kotlin", "test")
@@ -28,40 +30,38 @@ private data class CapabilitySpec(val name: String, val requirements: List<Requi
 private data class Requirement(val name: String, val scenarios: List<Scenario>) {
 
     /**
-     * A requirement is annotation-anchored once none of its scenarios carries a pin line - its
-     * test classes are then the only author of the index. Converting per requirement lets a
-     * capability converge one requirement at a time, whenever work touches it.
+     * A requirement no test holds may rest on an explanation instead - but then on one for every
+     * scenario, so a requirement can never look covered because a single scenario said why it is
+     * not.
      */
-    val isAnnotationAnchored: Boolean = scenarios.isNotEmpty() && scenarios.none { it.pinLine != null }
+    val restsOnExplanation: Boolean = scenarios.isNotEmpty() && scenarios.all { it.isExplicitlyUnpinnable }
 }
 
-private data class Scenario(val location: String, val name: String, val pinLine: String?) {
-    fun pinnedClassNames(): List<String> =
-        pinLine?.let { PIN_BACKTICKED.findAll(it).map { match -> match.groupValues[1] }.toList() }.orEmpty()
+private data class Scenario(val location: String, val name: String, val unpinnedLine: String?) {
 
-    val isExplicitlyUnpinnable: Boolean get() = pinLine != null && unpinnablePhrases.any(pinLine::contains)
-
-    fun pinsAnything(): Boolean = pinnedClassNames().isNotEmpty() || isExplicitlyUnpinnable
+    val isExplicitlyUnpinnable: Boolean
+        get() = unpinnedLine != null && unpinnablePhrases.any(unpinnedLine::contains)
 }
 
-/** A class-level `@Pins` declaration: the test-side half of the index. */
+/** A class-level `@Pins` declaration: the pin index. */
 private data class AnnotationPin(val className: String, val capability: String, val requirement: String) {
     override fun toString(): String = "$className -> $capability: $requirement"
 }
 
 /**
- * Keeps the pin index of the spec corpus honest: every requirement is pinned by a test class, and
- * every named class or requirement resolves.
+ * Keeps the pin index of the spec corpus honest: every requirement is pinned by a test class or
+ * explains why it cannot be, and every pin resolves.
  *
- * A pin lives either as a `- **Pinned by**` line in the spec or as an `@Pins` annotation on the
- * test class. A requirement with no pin lines left is anchored by its annotations alone; one that
- * still carries lines is checked on both halves, so the two cannot drift apart while it converts.
- * Either way a pin must name a class that is compiled and runs at least one test.
+ * The pin lives in the suite alone - a test class carries
+ * `@Pins("<capability>", "<requirement>")` and the spec names no test. That is deliberate: a spec
+ * line cannot notice a renamed or deleted test class, while the annotation is checked against the
+ * compiled suite on every run.
  *
- * The check is that a pin *resolves*, never that the test asserts the scenario - a pin is a claim
- * about intent, and how strongly the test holds it stays a review question. The value is in the
- * other direction: a renamed or deleted test class fails the build instead of leaving a stale claim
- * in the source of truth.
+ * A requirement no test can hold says why instead: every one of its scenarios carries a
+ * `- **Unpinned**` line behind a known reason. The gate is that a pin *resolves*, never that the
+ * test asserts the scenario - a pin is a claim about intent, and how strongly the test holds it
+ * stays a review question. The value is in the other direction: a stale claim fails the build
+ * instead of surviving in the source of truth.
  */
 class SpecPinsTest {
 
@@ -88,13 +88,13 @@ class SpecPinsTest {
     }
 
     @Test
-    fun `every requirement is pinned by a test class`() {
+    fun `every requirement is pinned by a test class or explains why not`() {
         val pins = annotationPins()
         val unpinned = capabilities().flatMap { spec ->
             spec.requirements
                 .filterNot { requirement ->
                     val claimed = pins.any { it.capability == spec.name && it.requirement == requirement.name }
-                    claimed || (!requirement.isAnnotationAnchored && requirement.scenarios.any { it.pinsAnything() })
+                    claimed || requirement.restsOnExplanation
                 }
                 .map { "${spec.name}: ${it.name}" }
         }
@@ -102,47 +102,42 @@ class SpecPinsTest {
     }
 
     @Test
-    fun `every scenario in a line-anchored requirement names the test that pins it`() {
-        val unnamed = capabilities().flatMap { spec ->
-            spec.requirements
-                .filterNot { it.isAnnotationAnchored }
-                .flatMap { requirement -> requirement.scenarios.filterNot { it.pinsAnything() } }
-                .map { "  ${it.location} - ${it.name}" }
+    fun `every unpinned statement names a reason`() {
+        val withoutReason = capabilities().flatMap { spec ->
+            spec.requirements.flatMap { requirement ->
+                requirement.scenarios
+                    .filter { it.unpinnedLine != null && !it.isExplicitlyUnpinnable }
+                    .map { "  ${it.location} - ${it.name}: ${it.unpinnedLine}" }
+            }
         }
-        assertTrue(unnamed.isEmpty(), "Scenarios without a pin:\n" + unnamed.joinToString("\n"))
+        assertTrue(
+            withoutReason.isEmpty(),
+            "Unpinned statements without a known reason (${unpinnablePhrases.joinToString(", ")}):\n" +
+                withoutReason.joinToString("\n"),
+        )
     }
 
     @Test
-    fun `every pin line resolves to a compiled test class that carries the same annotation`() {
-        val compiled = compiledTestClasses()
-        val annotated = annotationPins().map { it.className to it }.toSet()
-        val problems = capabilities().flatMap { spec ->
-            spec.requirements.flatMap { requirement ->
-                requirement.scenarios.flatMap { scenario ->
-                    scenario.pinnedClassNames().mapNotNull { className ->
-                        when {
-                            className !in compiled ->
-                                "${scenario.location} - ${scenario.name} -> $className (no such compiled test class)"
-                            annotated.none { (name, pin) ->
-                                name == className && pin.capability == spec.name && pin.requirement == requirement.name
-                            } ->
-                                "${scenario.location} - ${scenario.name} -> $className (missing @Pins(\"${spec.name}\", \"${requirement.name}\"))"
-                            else -> null
-                        }
-                    }
+    fun `no spec carries a pin line`() {
+        val pinLines = specFiles().flatMap { specFile ->
+            Files.readAllLines(specFile.toPath()).withIndex()
+                .filter { (_, line) -> line.contains(PIN_LINE_MARKER) }
+                .map { (index, line) ->
+                    "  ${specsRoot.relativize(specFile.toPath())}:${index + 1} - $line"
                 }
-            }
         }
-        assertTrue(problems.isEmpty(), "Pin lines that do not resolve:\n" + problems.joinToString("\n") { "  $it" })
+        assertTrue(
+            pinLines.isEmpty(),
+            "A `- **Pinned by**` line names its test in the spec, where nothing checks it. Put the " +
+                "pin on an `@Pins` annotation on the test class instead, and let a scenario no test " +
+                "can hold say why in a `- **Unpinned**` line:\n" + pinLines.joinToString("\n"),
+        )
     }
 
     @Test
     fun `every pinned class runs at least one test`() {
         val compiled = compiledTestClasses()
-        val named = (
-            capabilities().flatMap { spec -> spec.requirements.flatMap { it.scenarios.flatMap { it.pinnedClassNames() } } } +
-                annotationPins().map { it.className }
-            ).distinct()
+        val named = annotationPins().map { it.className }.distinct()
         val withoutTests = named
             .mapNotNull { className -> compiled[className]?.takeUnless { hasTestMethods(load(it)) }?.let { className } }
         assertTrue(
@@ -155,28 +150,27 @@ class SpecPinsTest {
     @Test
     fun `the pin index is written for reading`() {
         val pins = annotationPins()
-        val unpinnable = mutableListOf<String>()
+        val unpinnedRequirements = mutableListOf<String>()
         val report = buildString {
             appendLine("# Spec coverage")
             appendLine()
             appendLine("Derived from `@Pins` annotations on the test classes. A pin says a class is")
             appendLine("*about* a requirement - never that its assertions prove every scenario.")
-            appendLine("A requirement still marked `legacy pin lines` has not been converted yet: it")
-            appendLine("is evidenced by its spec lines until work touches it.")
+            appendLine("A requirement no test holds rests on an explanation instead: its scenarios")
+            appendLine("carry a `- **Unpinned**` line naming the reason.")
             appendLine()
             capabilities().forEach { spec ->
                 appendLine("## ${spec.name}")
                 appendLine()
                 spec.requirements.forEach { requirement ->
-                    val converted = if (requirement.isAnnotationAnchored) "" else " (legacy pin lines)"
                     val classes = pins
                         .filter { it.capability == spec.name && it.requirement == requirement.name }
                         .map { it.className }
                         .sorted()
-                    appendLine("- ${requirement.name}$converted")
+                    appendLine("- ${requirement.name}")
                     if (classes.isEmpty()) {
                         appendLine("  - no test class pins this")
-                        unpinnable += "${spec.name}: ${requirement.name}"
+                        unpinnedRequirements += "${spec.name}: ${requirement.name}"
                     } else {
                         appendLine("  - " + classes.joinToString(", "))
                     }
@@ -185,10 +179,10 @@ class SpecPinsTest {
             }
             appendLine("## Statements without a test")
             appendLine()
-            if (unpinnable.isEmpty()) {
+            if (unpinnedRequirements.isEmpty()) {
                 appendLine("None.")
             } else {
-                unpinnable.forEach { appendLine("- $it") }
+                unpinnedRequirements.forEach { appendLine("- $it") }
             }
         }
         Files.createDirectories(coverageReport.parent)
@@ -196,13 +190,15 @@ class SpecPinsTest {
         assertTrue(Files.size(coverageReport) > 0, "Coverage report not written")
     }
 
-    private fun capabilities(): List<CapabilitySpec> =
+    private fun specFiles(): List<File> =
         specsRoot.toFile().listFiles { file -> file.isDirectory }
             ?.map { it.resolve("spec.md") }
             ?.filter { it.isFile }
             ?.sortedBy { it.parentFile.name }
-            ?.map { parseSpec(it.parentFile.name, it.toPath()) }
             .orEmpty()
+
+    private fun capabilities(): List<CapabilitySpec> =
+        specFiles().map { parseSpec(it.parentFile.name, it.toPath()) }
 
     private fun parseSpec(capability: String, specFile: Path): CapabilitySpec {
         val lines = Files.readAllLines(specFile)
@@ -222,13 +218,13 @@ class SpecPinsTest {
                 continue
             }
             val blockEnd = (index + 1..lines.lastIndex).firstOrNull { lines[it].startsWith("#") } ?: lines.size
-            val pinLine = lines.subList(index + 1, blockEnd).firstOrNull { it.contains(PIN_MARKER) }
+            val unpinnedLine = lines.subList(index + 1, blockEnd).firstOrNull { it.contains(UNPINNED_MARKER) }
             val current = requirements.removeLast()
             requirements += current.copy(
                 scenarios = current.scenarios + Scenario(
                     location = "$capability/spec.md:${index + 1}",
                     name = line.removePrefix(SCENARIO_HEADING).trim(),
-                    pinLine = pinLine,
+                    unpinnedLine = unpinnedLine,
                 ),
             )
             index = blockEnd
@@ -282,5 +278,3 @@ class SpecPinsTest {
     private fun hasTestMethods(type: Class<*>): Boolean =
         type.methods.any { method -> method.annotations.any { it.annotationClass.simpleName == "Test" } }
 }
-
-private val PIN_BACKTICKED = Regex("`([^`]+)`")
