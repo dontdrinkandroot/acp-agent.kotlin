@@ -165,6 +165,9 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   Dockerfile tests, `FakeDocker`; `src/test/.../e2e/` - the black-box harness and its mocks;
   `src/test/.../spec/` - `SpecPinsTest`, the gate over the OpenSpec pin index.
 - `bin/`, `build-docker`, `Dockerfile` - launch wrappers, local image build, multi-stage image.
+- `schemas/` - the published draft-07 JSON Schemas of `config.json` and the project overlay,
+  referenced from the files via a `$schema` directive and gated against both parsers by
+  `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
 - `.ai/run.json`, `.ai/scripts/` - run configurations and `show-test-failures.sh`.
 - `README.md` - user-facing docs; `openspec/` - the behaviour specs and in-flight changes.
 
@@ -315,7 +318,7 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   per turn (once per directory, not per visited entry), and a rule edit applies from the next turn.
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
-  `Dockerfile` and `openspec/**` do).
+  `Dockerfile`, `openspec/**` and `schemas/**` do).
 - **Sandbox test fixtures live under `build/`** (never `/tmp` or `/home/dev` - covered roots the
   mount skip policy prunes, and `/home/dev` exists only in the container).
 - **Gradle build cache can report a false green**: a `FROM-CACHE`/`UP-TO-DATE` run right after a
@@ -361,6 +364,12 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   (`DiffPolicy.kt`) - never its own pre-read `try`/`catch`. For MCP pinning, copy a mock:
   `MockMcpServer` (HTTP), `StdioMcpMockServer` (stdio, separate JVM) or `MockMcpSseServer` (SSE)
   - all three share `LocalHttpServer`, `MockMcpBehavior` and `mcpJsonRpcResponse`.
+- **Add a configuration key** - add the nullable field to the matching `ConfigFile` group (and to
+  the strict project parser only if the overlay may carry it), resolve its default in
+  `Config.load`, then describe it in `schemas/config.schema.json` (and in
+  `schemas/project-config.schema.json` for an overlay key) with its default, range and a
+  description. `ConfigSchemasTest` fails until both sides agree, so the schema is never a
+  stale second source of truth; the README's example and switch table change in the same commit.
 
 ## References
 

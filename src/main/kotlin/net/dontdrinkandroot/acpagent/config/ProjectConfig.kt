@@ -17,18 +17,26 @@ internal const val PROJECT_CONFIG_FILE: String = "ddr-acp-agent.json"
 internal const val PROJECT_CONFIG_RELATIVE_PATH: String = "$PROJECT_CONFIG_DIR/$PROJECT_CONFIG_FILE"
 
 /**
+ * The root key naming the file's JSON Schema for the editor's benefit - the one key that carries
+ * no configuration. It has to be *inside* the file because the overlay is strict: without it the
+ * user would configure the schema mapping by hand on every machine, and the published schema
+ * could not point at itself. See `schemas/project-config.schema.json`.
+ */
+internal const val SCHEMA_DIRECTIVE: String = "\$schema"
+
+/**
  * The project-local overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` adds project-specific
  * directories on top of the selected base configuration, so a repository that legitimately
  * needs one extra directory next to its checkout does not have to widen the global lists for
  * every project - and it pins the one project datum the AGENTS.md budget tool needs.
  *
  * The file carries a `permissions` group and the `tools.agentsMdBudget` group, in the identical
- * shape as `config.json`, and is therefore parsed strictly at every level: unlike
- * [ConfigFile.parse], an unknown key fails loudly instead of being ignored. The reasoning is
- * the inverse of the global file's leniency - a newer *global* file must not kill an older
- * agent that simply does not use the new setting yet, while this file's job is to widen (or
- * narrow) trust and to set one budget, and an ignored key would silently fail to do exactly
- * that. A key this parser does not know is a mistake, never a stray extra.
+ * shape as `config.json`, plus the `$schema` editor directive it ignores, and is therefore parsed
+ * strictly at every level: unlike [ConfigFile.parse], an unknown key fails loudly instead of being
+ * ignored. The reasoning is the inverse of the global file's leniency - a newer *global* file must
+ * not kill an older agent that simply does not use the new setting yet, while this file's job is
+ * to widen (or narrow) trust and to set one budget, and an ignored key would silently fail to do
+ * exactly that. A key this parser does not know is a mistake, never a stray extra.
  *
  * Values reuse the global parser's rules ([pathListValue], [parseUnlistedPaths], [intValue]),
  * so a permission path or a budget field means the same thing in both files; the filesystem
@@ -63,8 +71,9 @@ internal fun parseProjectConfig(text: String): ProjectConfig {
     }
     val rootObject = root as? JsonObject
         ?: throw IllegalArgumentException("top level must be a JSON object")
+    rootObject.requireEditorDirective()
     rootObject.keys.forEach { key ->
-        if (key == "permissions" || key == "tools") return@forEach
+        if (key == "permissions" || key == "tools" || key == SCHEMA_DIRECTIVE) return@forEach
         // A key of the global file this overlay deliberately does not carry: name the place it
         // belongs instead of calling it unknown, so a copied-over config block leads the user to
         // the right file.
@@ -75,14 +84,22 @@ internal fun parseProjectConfig(text: String): ProjectConfig {
             )
         }
         throw IllegalArgumentException(
-            "unknown key '$key': a project file may only carry a permissions group and a " +
-                    "tools.agentsMdBudget group"
+            "unknown key '$key': a project file may only carry a permissions group, a " +
+                    "tools.agentsMdBudget group and the $SCHEMA_DIRECTIVE directive"
         )
     }
     return ProjectConfig(
         permissions = rootObject.parseProjectPermissions(),
         agentsMdBudget = rootObject.parseProjectAgentsMdBudget(),
     )
+}
+
+/**
+ * Reads the `$schema` directive for its type only: a non-string is a mistake like any other
+ * wrong type, while the value itself is the editor's business and never reaches [ProjectConfig].
+ */
+private fun JsonObject.requireEditorDirective() {
+    stringValue(path = "", key = SCHEMA_DIRECTIVE)
 }
 
 private fun JsonObject.parseProjectPermissions(): ConfigFile.Permissions {
@@ -128,16 +145,19 @@ private fun JsonObject.parseProjectAgentsMdBudget(): ConfigFile.Tools.AgentsMdBu
     )
 }
 
-/** The keys of the global file's root that a project file may not shadow (`tools` is partial). */
-private val GLOBAL_ONLY_ROOT_KEYS: Set<String> =
+/**
+ * The keys of the global file's root that a project file may not shadow (`tools` is partial).
+ * Internal so the schema gate pins them against `schemas/project-config.schema.json`.
+ */
+internal val GLOBAL_ONLY_ROOT_KEYS: Set<String> =
     setOf("openRouter", "mcp", "scratchDir", "sandbox")
 
 /** The keys the overlay may carry inside its `permissions` group. */
-private val PROJECT_PERMISSION_KEYS: Set<String> =
+internal val PROJECT_PERMISSION_KEYS: Set<String> =
     setOf("readableDirectories", "writableDirectories", "unlistedPaths")
 
 /** The keys the overlay may carry inside its `tools.agentsMdBudget` group. */
-private val PROJECT_AGENTS_MD_BUDGET_KEYS: Set<String> = setOf("lines", "kib")
+internal val PROJECT_AGENTS_MD_BUDGET_KEYS: Set<String> = setOf("lines", "kib")
 
 /**
  * Reads the overlay from the project directory. A missing file means "no change"

@@ -56,8 +56,8 @@ class ProjectConfigTest {
     @Test
     fun `an unknown top-level key is refused`() {
         assertEquals(
-            "unknown key 'permission': a project file may only carry a permissions group and a " +
-                    "tools.agentsMdBudget group",
+            "unknown key 'permission': a project file may only carry a permissions group, a " +
+                    "tools.agentsMdBudget group and the \$schema directive",
             refusal("""{"permission": {}}"""),
         )
     }
@@ -208,5 +208,50 @@ class ProjectConfigTest {
         val source = readProjectConfig(cwd)
         assertEquals(file, source?.file)
         assertEquals(UnlistedPaths.DENY, source?.config?.permissions?.unlistedPaths)
+    }
+
+    @Test
+    fun `an editor directive is accepted and changes nothing`() {
+        val config = parseProjectConfig(
+            """{"${SCHEMA_DIRECTIVE}": "https://example.test/project.json",
+               "permissions": {"unlistedPaths": "deny"}}"""
+        )
+        assertEquals(UnlistedPaths.DENY, config.permissions.unlistedPaths)
+        assertNull(config.agentsMdBudget, "the directive must not become configuration")
+        assertEquals(
+            ConfigFile.Permissions(),
+            parseProjectConfig("""{"${SCHEMA_DIRECTIVE}": null}""").permissions,
+            "an explicit null directive is 'not configured', like every other nullable key",
+        )
+    }
+
+    @Test
+    fun `a malformed editor directive is refused naming the key`() {
+        assertEquals(
+            "\$schema must be a string",
+            refusal("""{"${SCHEMA_DIRECTIVE}": 1}"""),
+            "the directive is only exempt from being unknown, not from being typed",
+        )
+    }
+
+    @Test
+    fun `the published schema's example is a legal overlay`() {
+        // The example the schema documents must be a file the parser accepts, or the completion
+        // would guide the user into a startup failure.
+        val directory = Files.createTempDirectory("acp-project-tier").toString()
+        val config = parseProjectConfig(
+            """{
+              "${SCHEMA_DIRECTIVE}": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-config.schema.json",
+              "permissions": {
+                "readableDirectories": ["$directory"],
+                "writableDirectories": ["$directory"],
+                "unlistedPaths": "prompt"
+              },
+              "tools": {"agentsMdBudget": {"lines": 300, "kib": 24}}
+            }"""
+        )
+        assertEquals(listOf(directory), config.permissions.readableDirectories)
+        assertEquals(listOf(directory), config.permissions.writableDirectories)
+        assertEquals(ConfigFile.Tools.AgentsMdBudget(lines = 300, kib = 24), config.agentsMdBudget)
     }
 }

@@ -134,10 +134,11 @@ as a warning in a direct run. `permissions.unlistedPaths` SHALL accept `prompt` 
 ### Requirement: The project overlay may extend permissions and the AGENTS.md budget
 
 `<launch cwd>/.ai/ddr-acp-agent.json` SHALL be read at startup and MAY contain only
-`permissions.*` and `tools.agentsMdBudget`. Any other key SHALL fail startup with a message
-saying where it belongs, and an unknown key SHALL fail as well. The directory lists SHALL be
-unioned with the global lists; `unlistedPaths` SHALL replace the global value. Every named
-directory SHALL be absolute, shall not be `/`, and SHALL exist, or startup fails.
+`permissions.*`, `tools.agentsMdBudget` and the editor directive `$schema`. Any other key SHALL
+fail startup with a message saying where it belongs, and an unknown key SHALL fail as well. The
+directory lists SHALL be unioned with the global lists; `unlistedPaths` SHALL replace the global
+value. Every named directory SHALL be absolute, shall not be `/`, and SHALL exist, or startup
+fails.
 
 #### Scenario: The overlay adds a directory
 
@@ -153,6 +154,16 @@ directory SHALL be absolute, shall not be `/`, and SHALL exist, or startup fails
 
 - **WHEN** the project file carries a key the overlay does not define
 - **THEN** startup fails
+
+#### Scenario: An editor directive is accepted
+
+- **WHEN** the project file carries a top-level `$schema` string
+- **THEN** startup succeeds and the directive changes no configuration
+
+#### Scenario: A malformed editor directive is refused
+
+- **WHEN** the project file carries a `$schema` that is not a string
+- **THEN** startup fails naming that key
 
 #### Scenario: A missing directory fails
 
@@ -216,3 +227,25 @@ file's, so a value below 1 SHALL fail startup. The result SHALL be the effective
 
 - **WHEN** the project file sets `tools.agentsMdBudget.bytes`
 - **THEN** startup fails naming that key and naming the fields the group defines
+
+### Requirement: The configuration files are described by a published JSON Schema
+
+The repository SHALL publish a draft-07 JSON Schema for the global configuration file and for the
+project overlay at a stable URL, and each schema SHALL accept exactly the keys and value rules its
+parser applies: the global schema names every key with its default, range and enum yet permits
+unknown keys, while the overlay schema is closed to exactly the keys the overlay refuses.
+
+#### Scenario: The published global schema matches the parser
+
+- **WHEN** the schema is resolved from its published URL
+- **THEN** it declares draft-07 and a document generated from it parses through the configuration parser unchanged
+
+#### Scenario: A new configuration key cannot outrun its schema
+
+- **WHEN** a configuration key is added to the parser without a schema entry
+- **THEN** the test suite fails
+
+#### Scenario: The overlay schema mirrors the refusals
+
+- **WHEN** the overlay schema is applied to a project file
+- **THEN** it accepts `permissions.*`, `tools.agentsMdBudget` and `$schema` and rejects every other key, exactly as the parser does

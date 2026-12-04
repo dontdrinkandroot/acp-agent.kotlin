@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Published at https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-config.schema.json - reference it as \"$schema\" in .ai/ddr-acp-agent.json.",
+  "title": "acp-agent project overlay",
+  "description": "The project-local configuration overlay of the acp-agent, read from <cwd>/.ai/ddr-acp-agent.json - the directory the agent is launched in. Only the permission tiers and the AGENTS.md budget can be set here; everything else belongs in config.json. Unlike config.json the file is strict at every level, so an unknown key aborts startup: a grant file that silently grants nothing would be worse than a failing one.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "default": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-config.schema.json",
+      "description": "Editor directive naming the JSON Schema of this file. Ignored by the agent."
+    },
+    "permissions": {
+      "type": "object",
+      "description": "Additive trust for this checkout: the directory lists are unioned with the global ones (a project can add entries, never remove one) and unlistedPaths replaces the global value outright.",
+      "additionalProperties": false,
+      "properties": {
+        "readableDirectories": {
+          "type": "array",
+          "items": {
+            "$ref": "config.schema.json#/definitions/absolutePath"
+          },
+          "description": "Directories added to the global readable tier. Each one must be absolute, must not be the filesystem root and must exist - a missing directory aborts startup, because the file belongs to this checkout."
+        },
+        "writableDirectories": {
+          "type": "array",
+          "items": {
+            "$ref": "config.schema.json#/definitions/absolutePath"
+          },
+          "description": "Directories added to the global writable tier; writable implies readable. Each one must be absolute, must not be the filesystem root and must exist."
+        },
+        "unlistedPaths": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "deny"
+          ],
+          "description": "Replaces the global value for this project: prompt asks via session/request_permission, deny refuses outright. The documented spellings are lowercase; the parser also matches them case-insensitively, which this value list cannot express."
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "The only project-overridable tool setting.",
+      "additionalProperties": false,
+      "properties": {
+        "agentsMdBudget": {
+          "type": "object",
+          "description": "Overrides the global AGENTS.md budget field by field: a present lines or kib replaces that field, an absent one keeps the inherited value, and an empty group changes nothing.",
+          "additionalProperties": false,
+          "properties": {
+            "lines": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum line count of AGENTS.md for this project."
+            },
+            "kib": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum size of AGENTS.md in KiB for this project."
+            }
+          }
+        }
+      }
+    }
+  }
+}

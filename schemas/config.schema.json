@@ -1,0 +1,214 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Published at https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/config.schema.json - reference it as \"$schema\" in config.json.",
+  "title": "acp-agent configuration",
+  "description": "The configuration of the acp-agent ACP server: $XDG_CONFIG_HOME/ddr-acp-agent/config.json, or <profile>.json when launched with --profile <name>. Every key is optional - an absent key means the built-in default. Unknown keys are ignored, so a newer file still works with an older agent, while a wrongly typed or out-of-range value aborts startup naming the JSON path.",
+  "type": "object",
+  "additionalProperties": true,
+  "definitions": {
+    "absolutePath": {
+      "type": "string",
+      "pattern": "^(?!/+$)/.+$",
+      "description": "An absolute path that is not the filesystem root. A trailing slash is normalized away; no globbing and no `~` expansion."
+    },
+    "agentsMdBudget": {
+      "type": "object",
+      "description": "The budget check_agents_md_budget reports against. Both metrics are always measured, so there is no off switch - set a value the file never reaches. A project can override it field by field in .ai/ddr-acp-agent.json.",
+      "additionalProperties": true,
+      "properties": {
+        "lines": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 500,
+          "description": "Maximum line count of AGENTS.md."
+        },
+        "kib": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 48,
+          "description": "Maximum size of AGENTS.md in KiB."
+        }
+      }
+    }
+  },
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "default": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/config.schema.json",
+      "description": "Editor directive naming the JSON Schema of this file. Ignored by the agent."
+    },
+    "openRouter": {
+      "type": "object",
+      "description": "The OpenRouter endpoint and the initial model.",
+      "additionalProperties": true,
+      "properties": {
+        "apiKeyFile": {
+          "type": "string",
+          "pattern": "^(?!/+$)/.+$",
+          "description": "Absolute path of the OpenRouter API key file, which must be owner-only (0600 or 0400). When absent, <config dir>/openrouter.key is used if it exists."
+        },
+        "defaultModel": {
+          "type": "string",
+          "default": "openrouter/auto",
+          "description": "The initial model of a session; switchable per session."
+        },
+        "baseUrl": {
+          "type": "string",
+          "default": "https://openrouter.ai/api/v1",
+          "description": "The OpenAI-compatible endpoint (e.g. a proxy)."
+        },
+        "autoThroughputSorting": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the automatic provider routing sorts by throughput."
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "description": "The tool set's behaviour switches.",
+      "additionalProperties": true,
+      "properties": {
+        "maxTurnRequests": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100,
+          "description": "Tool-calling LLM iterations per prompt before the agent winds down to a final text-only summary."
+        },
+        "fsProxy": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the client's filesystem proxy is used. false forces local file access even when the client offers it."
+        },
+        "bash": {
+          "type": "object",
+          "description": "The bash tool.",
+          "additionalProperties": true,
+          "properties": {
+            "timeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 600,
+              "description": "Shell command timeout in seconds; the whole process tree is killed."
+            }
+          }
+        },
+        "webFetch": {
+          "type": "object",
+          "description": "The web_fetch tool.",
+          "additionalProperties": true,
+          "properties": {
+            "allowPrivate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether web_fetch may reach private, loopback, CGNAT and unique-local hosts. Non-public addresses are blocked by default to prevent SSRF."
+            }
+          }
+        },
+        "agentsMdBudget": {
+          "$ref": "#/definitions/agentsMdBudget"
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "description": "MCP server consumption.",
+      "additionalProperties": true,
+      "properties": {
+        "trustAnnotations": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether a server's read-only annotation is trusted. false asks for every MCP tool, even when the server claims it is non-mutating."
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "description": "The permission tiers. The session working directory is implicitly readable and writable; these lists extend trust beyond it.",
+      "additionalProperties": true,
+      "properties": {
+        "readableDirectories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/absolutePath"
+          },
+          "description": "Directories the read-only path tools (read_file, list_dir, glob, grep) may access without a prompt. Under the docker sandbox this list is the read-only mount list."
+        },
+        "writableDirectories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/absolutePath"
+          },
+          "description": "Directories the mutating path tools (write_file, edit_file, move_*, delete_*) may access without a prompt; writable implies readable. Under the docker sandbox this list is the read-write mount list."
+        },
+        "unlistedPaths": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "deny"
+          ],
+          "default": "prompt",
+          "description": "What happens to a path outside the session directory and outside both lists: prompt asks via session/request_permission, deny refuses outright naming the entry that would have covered it. The documented spellings are lowercase; the parser also matches them case-insensitively, which this value list cannot express."
+        }
+      }
+    },
+    "scratchDir": {
+      "type": "string",
+      "pattern": "^(?!/+$)/.+$",
+      "default": "/tmp/ddr-acp-agent",
+      "description": "The agent's own scratch directory, read-trusted like a readable directory. The path is normalized, so it must not resolve to the filesystem root. Created with mode 0700 at session start; never cleaned up."
+    },
+    "sandbox": {
+      "type": "object",
+      "description": "Read by the sandbox supervisor only - the agent ignores this group, and the project overlay cannot set it.",
+      "additionalProperties": true,
+      "properties": {
+        "network": {
+          "type": "string",
+          "pattern": "\\S",
+          "default": "host",
+          "description": "Docker network. The default 'host' shares the host network namespace, which is what lets Gradle's cross-process cache lock handover work and the container reach host loopback services."
+        },
+        "stateDir": {
+          "type": "string",
+          "pattern": "^(?!/+$)/.+$",
+          "description": "Host directory for session state, mounted at the container's ~/.local/state/ddr-acp-agent. Defaults to $XDG_STATE_HOME/ddr-acp-agent."
+        },
+        "mountCaches": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether host tool caches (uv, cargo, ...) are shared into the container."
+        },
+        "homeVolume": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Named Docker volume for the container home. Defaults to a tmpfs."
+        },
+        "extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "default": [],
+          "description": "Additional docker run arguments as literal tokens - never word-split."
+        },
+        "capAdd": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "default": [],
+          "description": "Linux capabilities to add back, e.g. [\"SYS_PTRACE\"]."
+        },
+        "rwRootfs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the container rootfs stays writable."
+        }
+      }
+    }
+  }
+}

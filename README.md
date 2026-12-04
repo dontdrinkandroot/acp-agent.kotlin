@@ -249,6 +249,32 @@ ignored (a newer file still works with an older agent). A wrong type or an
 invalid value fails at startup with the JSON path, e.g.
 `config file '…/config.json': tools.bash.timeoutSeconds must be between 1 and 3600, got -5`.
 
+### Editor completion (JSON Schema)
+
+Both files are described by a published [JSON Schema](schemas/) (draft-07, which
+IntelliJ IDEA and VS Code both support), so the editor completes the keys, shows
+the documented default and range on hover, and flags a typo while you type
+instead of at the next startup. Add the directive as the first key — the agent
+ignores it:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/config.schema.json"
+}
+```
+
+`schemas/project-config.schema.json` is the one for `.ai/ddr-acp-agent.json`; it
+accepts the directive explicitly, because that file refuses every key it does not
+know. `config.json` needs no exemption — it ignores unknown keys anyway, and a
+`$schema` that never matches a key name is simply one of them. Without touching
+the file, map the schema by hand instead: *Settings | Languages & Frameworks |
+Schemas and DTDs | JSON Schema Mappings* in IntelliJ IDEA, `json.schemas` with a
+`fileMatch` in VS Code.
+
+The schemas cannot rot into a nicer-looking lie: a test compares them with the
+parsers — every key, type, range, enum and default — and fails when a
+configuration key is added without its schema entry.
+
 ### Behaviour switches
 
 Every key above is documented in the example — the most important ones:
@@ -389,6 +415,8 @@ directory the agent is launched in (the same directory `.ai/run.json` lives in).
   and is refused with a message saying so. The file is parsed **strictly at every
   level**: unlike `config.json`, an unknown key aborts startup instead of being
   ignored — a grant file that silently grants nothing is worse than a failing one.
+  The one exception is a top-level `$schema` string, which only points the editor
+  at [`schemas/project-config.schema.json`](schemas/) and changes no configuration.
 * **Add-only merge:** the directory lists are unioned with the global lists (a
   project can add entries, never remove one); `unlistedPaths` replaces the global
   value in either direction. The budget group merges **field by field**: a present

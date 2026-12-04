@@ -108,6 +108,9 @@ dependencies {
     implementation(libs.kotlin.logging)
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.client.mock)
+    // The configuration schema gate reads the model's property names and types, which Java
+    // reflection does not retain.
+    testImplementation(kotlin("reflect"))
 }
 
 application {
@@ -167,6 +170,9 @@ tasks.test {
     // SpecPinsTest reads the OpenSpec corpus at runtime; without this input a spec edit would
     // leave the pin gate UP-TO-DATE and let a broken pin through.
     inputs.files(fileTree("openspec") { include("**/*.md") })
+    // ConfigSchemasTest reads the published schemas at runtime; without this input a schema edit
+    // would leave the gate UP-TO-DATE and let schema and parser drift apart.
+    inputs.files(fileTree("schemas") { include("**/*.json") })
 }
 
 // Dependency updates: informational report only (run config dependency_updates),
