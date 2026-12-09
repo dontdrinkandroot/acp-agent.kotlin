@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@Pins("system-prompt", "The command view is stated in one line")
 @Pins("system-prompt", "Excluded files are announced with their escape hatch")
 @Pins("system-prompt", "Project instructions are injected as a dedicated section")
 @Pins("system-prompt", "Run configurations are listed with name, command and description")

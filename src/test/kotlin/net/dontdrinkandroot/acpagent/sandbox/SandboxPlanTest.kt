@@ -11,7 +11,8 @@ import kotlin.test.assertTrue
  * contract is pinned here (typed warnings), not on stderr text - the argv composition is
  * covered by the pin table, the warnings by this test.
  */
-@Pins("docker-sandbox", "Session state and configuration are shared the same way the agent reads them")
+@Pins("docker-sandbox", "Session state is shared read-write")
+@Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 @Pins("docker-sandbox", "The permission lists are the mount list")
 class SandboxPlanTest {
 

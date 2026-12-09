@@ -1,4 +1,4 @@
-# Spec Delta
+# inner-sandbox Specification
 
 ## Purpose
 
@@ -7,7 +7,7 @@ shows the system roots, the project, the trusted tiers and the tool caches, and 
 host-private, with a rebuilt environment, so a model-composed command reaches neither the agent's
 credentials nor the host's private files.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Commands run inside an inner sandbox unless it is disabled
 

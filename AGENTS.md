@@ -242,6 +242,7 @@ archive first, then repoint.
 - **Tools** - `file-tools`, `command-execution` (`bash`), `run-configurations`, `web-fetch`,
   `utility-tools` (`calc`, `get_current_mode`, `check_agents_md_budget`), `permissions`,
   `tool-call-presentation`.
+
 ## Testing
 
 Drive the suites through the run configurations: `test` (whole suite), `test_class` (one

@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.sandbox
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.ConfigFile
 import net.dontdrinkandroot.acpagent.config.ConfigSources
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -17,6 +18,7 @@ import kotlin.test.*
  * files the agent needs and the key - never the rest of the host config directory - with
  * owner-only modes, so the agent can consume (unlink) the key inside one container namespace.
  */
+@Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 class ConfigCopyTest {
 
     private val root: Path = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "config-copy-")

@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.tools
 import net.dontdrinkandroot.acpagent.mounts.GitIdentity
 import net.dontdrinkandroot.acpagent.mounts.HostFacts
 import net.dontdrinkandroot.acpagent.mounts.RealHostProbes
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -14,6 +15,13 @@ import kotlin.test.*
  * The command view's composition, exercised on a real fixture tree under `build/` (the walk
  * reads the filesystem, so a probe double cannot serve here). No process is started.
  */
+@Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
+@Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
+@Pins("inner-sandbox", "The credentials stay out of the view")
+@Pins("inner-sandbox", "The view holds the caches, with a private Gradle home")
+@Pins("inner-sandbox", "Exclusions bound the command view")
+@Pins("inner-sandbox", "A command receives a rebuilt environment")
+@Pins("inner-sandbox", "The view is composed per command without writing to the host")
 class InnerSandboxViewTest {
 
     private val root: Path = Files.createTempDirectory(fixturesBase(), "inner-sandbox-")
@@ -361,6 +369,99 @@ class InnerSandboxViewTest {
     }
 
     @Test
+    fun `a config directory and key file inside a tool cache are masked by their own path`() {
+        // Caches are not walked (design decision 4), so the walk could never reach them: the
+        // protected paths are masked wherever a bound path contains them - the bound cache
+        // included, not just the cwd and the tiers.
+        val m2 = home.resolve(".m2").createDirectories()
+        val cacheConfig = m2.resolve("ddr-acp-agent").createDirectories()
+        val customKey = m2.resolve("keys/openrouter.key").also {
+            it.parent.createDirectories()
+            it.writeText("sk-test\n")
+        }
+        val view = compose(
+            InnerSandboxBase(
+                hostFacts = facts(configDir = cacheConfig.toString()),
+                readableDirectories = emptyList(),
+                writableDirectories = emptyList(),
+                stateDir = stateDir.toString(),
+                apiKeyFile = customKey.toString(),
+                mountCaches = true,
+            ),
+        )
+        assertTrue(
+            view.tokens().containsAll(listOf("--bind", m2.toString(), m2.toString())),
+            "the cache itself stays bound, argv: ${view.tokens()}",
+        )
+        assertTrue(view.masksAt(cacheConfig.toString()).isNotEmpty(), "the config dir inside the cache is masked")
+        assertTrue(
+            view.tokens().containsAll(listOf("--ro-bind", emptyMask.toString(), customKey.toString())),
+            "a key file outside the config dir is masked by its own path, argv: ${view.tokens()}",
+        )
+    }
+
+    @Test
+    fun `a key file inside a masked config directory needs no mask of its own`() {
+        val m2 = home.resolve(".m2").createDirectories()
+        val cacheConfig = m2.resolve("ddr-acp-agent").createDirectories()
+        val defaultKey = cacheConfig.resolve("openrouter.key").also { it.writeText("sk-test\n") }
+        val view = compose(
+            InnerSandboxBase(
+                hostFacts = facts(configDir = cacheConfig.toString()),
+                readableDirectories = emptyList(),
+                writableDirectories = emptyList(),
+                stateDir = stateDir.toString(),
+                apiKeyFile = defaultKey.toString(),
+                mountCaches = true,
+            ),
+        )
+        // The directory mask already empties the parent, so the key needs no second mount - and
+        // must not get one (two masks over one destination would fail the start).
+        assertTrue(
+            view.tokens().none { it == defaultKey.toString() },
+            "the key is covered by its parent's mask, argv: ${view.tokens()}",
+        )
+    }
+
+    @Test
+    fun `a config directory inside the private gradle home is masked`() {
+        val gradle = home.resolve(".gradle").createDirectories()
+        val gradleConfig = gradle.resolve("ddr-acp-agent").createDirectories()
+        val view = compose(
+            InnerSandboxBase(
+                hostFacts = facts(configDir = gradleConfig.toString()),
+                readableDirectories = emptyList(),
+                writableDirectories = emptyList(),
+                stateDir = stateDir.toString(),
+                apiKeyFile = null,
+                mountCaches = true,
+            ),
+        )
+        assertTrue(
+            view.operations.filterIsInstance<Tmpfs>().any { it.destination == gradle.toString() },
+            "the Gradle home is private, argv: ${view.tokens()}",
+        )
+        assertTrue(
+            view.masksAt(gradleConfig.toString()).isNotEmpty(),
+            "the config dir inside the Gradle home is masked, argv: ${view.tokens()}",
+        )
+    }
+
+    @Test
+    fun `a rule file above a project inside the scratch directory applies`() {
+        // The scratch directory is part of the file tools' read tier, so it is a chain root for
+        // the command view too - a project rooted inside it sees the rules above it.
+        scratch.resolve(".aiignore").writeText("secret.txt\n")
+        val innerProject = scratch.resolve("work").createDirectories()
+        innerProject.resolve("secret.txt").writeText("SECRET=1\n")
+        val view = compose(session(cwd = innerProject.toString()))
+        assertTrue(
+            view.tokens().containsAll(listOf("--ro-bind", emptyMask.toString(), innerProject.resolve("secret.txt").toString())),
+            "the rule above the scratch project must be honored, argv: ${view.tokens()}",
+        )
+    }
+
+    @Test
     fun `the environment is rebuilt from the allowlist`() {
         val view = compose(base())
         assertEquals(
@@ -399,12 +500,18 @@ class InnerSandboxViewTest {
         val cache = home.resolve(".cache/uv").createDirectories()
         val view = compose(
             base(
-                cwdHomeAware = facts(toolEnv = mapOf("UV_CACHE_DIR" to cache.toString())),
+                cwdHomeAware = facts(
+                    toolEnv = mapOf("UV_CACHE_DIR" to cache.toString(), "UV_LINK_MODE" to "symlink"),
+                ),
                 mountCaches = false
             )
         )
         assertTrue(view.tokens().none { it.contains("uv") }, "no cache mount, argv: ${view.tokens()}")
         assertTrue(!view.environment.containsKey("UV_CACHE_DIR"), "no cache variable, was ${view.environment}")
+        assertTrue(
+            !view.environment.containsKey("UV_LINK_MODE"),
+            "the non-path cache settings follow the switch too, as in the container, was ${view.environment}",
+        )
     }
 
     @Test
@@ -445,14 +552,16 @@ class InnerSandboxViewTest {
     }
 
     @Test
-    fun `a gradle home inside the cwd composes no private mount`() {
+    fun `a gradle home inside the cwd composes no private mount but pins the variable`() {
         val gradle = project.resolve(".gradle")
         gradle.resolve("caches/modules-2").createDirectories()
-        val view = compose()
+        val view = compose(base(cwdHomeAware = facts(toolEnv = mapOf("GRADLE_USER_HOME" to gradle.toString()))))
         assertTrue(
             view.operations.filterIsInstance<Tmpfs>().none { it.destination == gradle.toString() },
             "the cwd's mount already shows it; a tmpfs would hide the project's data",
         )
+        // Without the pin Gradle would resolve its home under the *private* $HOME instead.
+        assertEquals(gradle.toString(), view.environment["GRADLE_USER_HOME"])
     }
 
     @Test

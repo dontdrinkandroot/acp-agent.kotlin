@@ -8,6 +8,7 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("inner-sandbox", "The state is reported by /info")
 class InfoCommandTest {
 
     private fun config() = Config(

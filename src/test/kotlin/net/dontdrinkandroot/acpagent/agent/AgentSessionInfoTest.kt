@@ -9,9 +9,13 @@ import kotlinx.coroutines.runBlocking
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.llm.LlmClient
+import net.dontdrinkandroot.acpagent.mounts.HostFacts
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.CommandSandbox
+import net.dontdrinkandroot.acpagent.tools.InnerSandboxBase
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import com.agentclientprotocol.model.*
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.*
 
 /**
@@ -19,6 +23,7 @@ import kotlin.test.*
  * own state, never through the LLM, never persisted.
  */
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("inner-sandbox", "The state is reported by /info")
 class AgentSessionInfoTest {
 
     private val key = "sk-super-secret-value"
@@ -63,7 +68,57 @@ class AgentSessionInfoTest {
             "- Reasoning: not supported by this model",
             "- Provider: auto",
             "- Scratch: `/tmp/ddr-acp-agent`",
+            "- Inner sandbox: disabled (--no-inner-sandbox)",
         ).forEach { expected -> assertContains(text, expected) }
+    }
+
+    @Test
+    fun `the dump resolves the inner sandbox state once and reuses it`() = runBlocking {
+        val bin = Files.createTempDirectory("acp-agent-info-sandbox")
+        try {
+            val log = bin.resolve("calls.log")
+            val helper = bin.resolve("bwrap")
+            helper.toFile().writeText(
+                "#!/bin/sh\n" +
+                        "echo \"\$*\" >> '$log'\n" +
+                        "case \"\$1\" in\n" +
+                        "  --version) echo 'bwrap 0.11.1' ;;\n" +
+                        "  *) exit 0 ;;\n" +
+                        "esac\n",
+            )
+            Files.setPosixFilePermissions(helper, PosixFilePermissions.fromString("rwxr-xr-x"))
+            val session = AgentSessionImpl(
+                sessionId = SessionId("sess_0000000000000001"),
+                cwd = "/project",
+                toolRegistry = ToolRegistry(),
+                config = Config(Secret(key), "test-model", "http://127.0.0.1:1"),
+                // The enabled runner is bound to the session facts at construction; `/info`
+                // needs none of them to exist, only to be named.
+                scratchDir = "/scratch",
+                sessionTempDir = "/scratch/tmp/sess",
+                emptyMaskFile = "/state/empty-mask",
+                commandSandbox = CommandSandbox.enabled(
+                    base = InnerSandboxBase(
+                        hostFacts = HostFacts(uid = 1001, gid = 1001, home = "/home/test"),
+                        readableDirectories = emptyList(),
+                        writableDirectories = emptyList(),
+                        stateDir = "/state",
+                        apiKeyFile = null,
+                        mountCaches = true,
+                    ),
+                    hostPath = bin.toString(),
+                ),
+                llm = LlmClient(key, "http://127.0.0.1:1"),
+                todayProvider = { "2026-09-04" },
+            )
+            assertContains(infoText(session), "- Inner sandbox: active (bwrap 0.11.1)")
+            val afterFirst = Files.readAllLines(log).size
+            assertEquals(2, afterFirst, "the version query plus one real start")
+            assertContains(infoText(session), "- Inner sandbox: active (bwrap 0.11.1)")
+            assertEquals(afterFirst, Files.readAllLines(log).size, "a second /info reuses the memoized state")
+        } finally {
+            bin.toFile().deleteRecursively()
+        }
     }
 
     @Test

@@ -199,11 +199,11 @@ internal fun composeInnerSandboxView(
     }
     hostBinds += HostBind(RwBind(scratchDir, scratchDir), scratchDir, RANK_SCRATCH)
 
-    val cacheSources = mutableListOf<String>()
+    val boundHostPaths = mutableListOf<String>()
     val cacheEnvironment = mutableListOf<Pair<String, String>>()
     if (base.mountCaches) {
-        appendToolCaches(base, cwd, probes, findings, hostBinds, cacheSources, cacheEnvironment)
-        appendGradleHome(base, cwd, probes, hostBinds, cacheEnvironment)
+        appendToolCaches(base, cwd, probes, findings, hostBinds, boundHostPaths, cacheEnvironment)
+        appendGradleHome(base, cwd, probes, hostBinds, boundHostPaths, cacheEnvironment)
     }
 
     // Shallowest destination first; the rank decides equal destinations, the higher landing last.
@@ -212,7 +212,7 @@ internal fun composeInnerSandboxView(
     hostBinds.sortedWith(compareBy<HostBind> { depth(it.destination) }.thenBy { it.rank })
         .forEach { operations += it.operation }
 
-    appendMasks(base, session, cwd, tiers.map { it.path }, probes, operations)
+    appendMasks(base, session, cwd, tiers.map { it.path }, boundHostPaths, probes, operations)
 
     val boundDestinations = mutableListOf<String>()
     operations.forEach { operation -> operationDestinations(operation).forEach { boundDestinations += it } }
@@ -256,8 +256,12 @@ private fun composeEnvironment(
         environment["GIT_COMMITTER_EMAIL"] = identity.email
     }
     cacheEnvironment.forEach { (name, value) -> forward(name, value) }
-    PASS_THROUGH_TOOL_ENV_NAMES.forEach { name ->
-        facts.toolEnv[name]?.takeIf { it.isNotEmpty() }?.let { environment[name] = it }
+    // The non-path cache settings follow the cache switch, as in the container: they only
+    // configure the caches that are not mounted when sharing is off.
+    if (base.mountCaches) {
+        PASS_THROUGH_TOOL_ENV_NAMES.forEach { name ->
+            facts.toolEnv[name]?.takeIf { it.isNotEmpty() }?.let { environment[name] = it }
+        }
     }
     environment["PWD"] = cwd
     return environment
@@ -312,7 +316,8 @@ private fun resolveTiers(
  * The shared tool caches, mounted where they lie (the command view has no container home to
  * relocate them to) and their variables forwarded at that path. A missing *default* candidate
  * is a finding reported once per process, not an error; an unusable explicit value fails the
- * command naming its variable.
+ * command naming its variable. Every host directory the view binds is collected into
+ * [boundHostPaths], so the protected-path masks know which paths a command can reach.
  */
 private fun appendToolCaches(
     base: InnerSandboxBase,
@@ -320,7 +325,7 @@ private fun appendToolCaches(
     probes: HostProbes,
     findings: MutableList<String>,
     hostBinds: MutableList<HostBind>,
-    cacheSources: MutableList<String>,
+    boundHostPaths: MutableList<String>,
     cacheEnvironment: MutableList<Pair<String, String>>,
 ) {
     val facts = base.hostFacts
@@ -333,7 +338,7 @@ private fun appendToolCaches(
         }
         resolution.missingDefault?.let { findings += it }
         val hostDir = resolution.hostDir ?: return@forEach
-        cacheSources += hostDir
+        boundHostPaths += hostDir
         if (hostDir != cwd && !hostDir.startsWith("$cwd/") && destinations.add(hostDir)) {
             hostBinds += HostBind(RwBind(hostDir, hostDir), hostDir, RANK_CACHE)
         }
@@ -345,7 +350,7 @@ private fun appendToolCaches(
 
     try {
         resolveAndroidSdk(facts, probes)?.let { sdk ->
-            cacheSources += sdk.hostDir
+            boundHostPaths += sdk.hostDir
             if (sdk.hostDir != cwd && !sdk.hostDir.startsWith("$cwd/") && destinations.add(sdk.hostDir)) {
                 hostBinds += HostBind(RwBind(sdk.hostDir, sdk.hostDir), sdk.hostDir, RANK_CACHE)
             }
@@ -360,15 +365,18 @@ private fun appendToolCaches(
 /**
  * The container's Gradle pattern at the host paths: a private tmpfs at the resolved Gradle home
  * (no daemon registry, no `gradle.properties` visible) with the host's cache leaves bound on
- * top. A Gradle home inside the cwd composes nothing - the cwd's mount already shows it, and a
- * tmpfs there would hide the user's project data. The variable is pinned to the composed home,
- * so a relocated `GRADLE_USER_HOME` cannot send Gradle into the private `$HOME` instead.
+ * top. A Gradle home inside the cwd composes no mount - the cwd's mount already shows it, and a
+ * tmpfs there would hide the user's project data - but its variable is still pinned so Gradle
+ * uses the configured home instead of the private `$HOME`. The variable is pinned to the
+ * composed home, so a relocated `GRADLE_USER_HOME` cannot send Gradle into the private `$HOME`
+ * instead.
  */
 private fun appendGradleHome(
     base: InnerSandboxBase,
     cwd: String,
     probes: HostProbes,
     hostBinds: MutableList<HostBind>,
+    boundHostPaths: MutableList<String>,
     cacheEnvironment: MutableList<Pair<String, String>>,
 ) {
     val gradleHome = try {
@@ -376,6 +384,8 @@ private fun appendGradleHome(
     } catch (e: CacheConfigurationException) {
         throw InnerSandboxException(e.message ?: "unusable GRADLE_USER_HOME")
     } ?: return
+    boundHostPaths += gradleHome
+    cacheEnvironment += "GRADLE_USER_HOME" to gradleHome
     if (gradleHome == cwd || gradleHome.startsWith("$cwd/")) return
     hostBinds += HostBind(Tmpfs(gradleHome, perms = OWNER_ONLY_MODE), gradleHome, RANK_GRADLE)
     val layout = resolveGradleCacheLayout(gradleHome, probes, createMissing = false)
@@ -386,7 +396,6 @@ private fun appendGradleHome(
             RANK_GRADLE
         )
     }
-    cacheEnvironment += "GRADLE_USER_HOME" to gradleHome
 }
 
 /**
@@ -395,13 +404,15 @@ private fun appendGradleHome(
  * by a read-only bind of itself. The walk covers the cwd and the tiers at every depth (caches,
  * the scratch directory and the session temp directory are not walked), and the agent's
  * credentials - the config and state directories and the resolved key file - are masked
- * wherever a bound path contains them.
+ * wherever a bound path contains them: the cwd, a tier, the scratch directory, a tool cache or
+ * the Gradle home.
  */
 private fun appendMasks(
     base: InnerSandboxBase,
     session: InnerSandboxSession,
     cwd: String,
     tierPaths: List<String>,
+    boundHostPaths: List<String>,
     probes: HostProbes,
     operations: MutableList<InnerSandboxOperation>,
 ) {
@@ -427,7 +438,7 @@ private fun appendMasks(
     // The scratch directory is bound read-write too, so a protected directory inside it is
     // masked as well - but it is not a walk root: everything in it was written by the agent or
     // by a command, not by the user whose secrets this protects.
-    val boundSources = listOf(cwd) + tierPaths + normalize(session.scratchDir)
+    val boundSources = (listOf(cwd) + tierPaths + boundHostPaths + session.scratchDir).map { normalize(it) }
     listOf(base.hostFacts.configDir, base.stateDir).map { normalize(it) }.forEach { protected ->
         if (boundSources.any { protected == it || protected.startsWith("$it/") } && probes.isDirectory(protected)) {
             maskDirectory(protected)
@@ -439,12 +450,13 @@ private fun appendMasks(
         }
     }
 
-    val walkRoots = outermostRoots(listOf(cwd) + tierPaths)
     val excluded = walkExcludedPaths(
-        roots = walkRoots,
+        roots = listOf(cwd) + tierPaths,
         exclusions = FileAccessExclusions.create(
             cwd = cwd,
-            readableDirectories = base.readableDirectories,
+            // The scratch directory is a read-trust root as well (the file tools receive it in
+            // their read tier), so a rule file above a project rooted inside it applies here too.
+            readableDirectories = base.readableDirectories + session.scratchDir,
             writableDirectories = base.writableDirectories,
         ),
         unwalkedPaths = listOf(session.scratchDir, session.tempDir),
@@ -511,16 +523,6 @@ private fun operationDestinations(operation: InnerSandboxOperation): List<String
     ProcMount -> listOf("/proc")
     DevMount -> listOf("/dev")
     is Flag -> emptyList()
-}
-
-/** Drops roots already covered by another root, so the walk does not judge a tree twice. */
-private fun outermostRoots(roots: List<String>): List<String> {
-    val sorted = roots.map { normalize(it) }.distinct().sortedBy { depth(it) }
-    val kept = mutableListOf<String>()
-    sorted.forEach { candidate ->
-        if (kept.none { candidate == it || candidate.startsWith("$it/") }) kept += candidate
-    }
-    return kept
 }
 
 private fun probePath(base: String, target: String): String =

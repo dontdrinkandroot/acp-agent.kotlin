@@ -1,5 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -11,6 +12,8 @@ import kotlin.test.*
  * is derived from, and the two skips the search walker shares with it (a symlink is never
  * followed, `.git` is never entered).
  */
+@Pins("inner-sandbox", "Exclusions bound the command view")
+@Pins("docker-sandbox", "Only host facts, never agent configuration, are forwarded")
 class ExclusionWalkTest {
 
     private val root: Path = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "exclusion-walk-")
@@ -79,6 +82,47 @@ class ExclusionWalkTest {
         assertTrue(found.none { it.path.endsWith("/linked") }, "a symlink is not reported: $found")
         // A symlink named like an excluded entry is not masked: a mask would land on its target.
         assertTrue(found.none { it.path.endsWith("/.env.local") }, found.toString())
+    }
+
+    @Test
+    fun `a rule file above the walk root but inside a trusted root applies`() {
+        // A project that lies inside the agent's scratch directory has the scratch directory as
+        // its chain root: a rule above the walk root governs it, as it does for the file tools.
+        val scratch = root.resolve("scratch").createDirectories()
+        scratch.resolve(".aiignore").writeText("secret.txt\n")
+        val inner = scratch.resolve("work").createDirectories()
+        inner.resolve("secret.txt").writeText("SECRET=1\n")
+        val found = walkExcludedPaths(
+            roots = listOf(inner.toString()),
+            exclusions = FileAccessExclusions.create(
+                cwd = inner.toString(),
+                readableDirectories = listOf(scratch.toString()),
+            ),
+        )
+        assertEquals(
+            listOf(inner.resolve("secret.txt").toString()),
+            found.map { it.path },
+            "the rule above the walk root must apply: $found",
+        )
+        assertTrue(found.single().axis == AccessAxis.READ, found.toString())
+    }
+
+    @Test
+    fun `a root covered by another root is walked once`() {
+        // The supervisor passes the project plus the raw tier list; a tier nested inside the
+        // project must not duplicate every finding, because two identical mask destinations
+        // fail the container start.
+        val nested = project.resolve("inner").createDirectories()
+        nested.resolve(".env.local").writeText("SECRET=1\n")
+        val found = walkExcludedPaths(
+            roots = listOf(project.toString(), nested.toString()),
+            exclusions = FileAccessExclusions.create(cwd = project.toString()),
+        )
+        assertEquals(
+            1,
+            found.count { it.path.endsWith("/.env.local") },
+            "the nested root must not report the entry twice: $found",
+        )
     }
 
     @Test

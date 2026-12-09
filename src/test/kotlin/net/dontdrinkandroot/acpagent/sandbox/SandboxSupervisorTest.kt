@@ -16,6 +16,8 @@ import kotlin.test.assertTrue
  * propagation, fail-loudly paths) cannot be unit-tested.
  */
 @Pins("docker-sandbox", "Only host facts, never agent configuration, are forwarded")
+@Pins("docker-sandbox", "Session state is shared read-write")
+@Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 @Pins("docker-sandbox", "The container is hardened")
 @Pins("docker-sandbox", "The sandbox has its own entry point")
 @Pins("docker-sandbox", "The supervisor relays bytes and never parses the protocol")

@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.tools
 
 import net.dontdrinkandroot.acpagent.mounts.GitIdentity
 import net.dontdrinkandroot.acpagent.mounts.HostFacts
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -18,6 +19,10 @@ import kotlin.test.assertTrue
  * environment variable selects a mode". The composer is pure, so every row resolves from
  * declared fixture facts - no process is started.
  */
+@Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
+@Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
+@Pins("inner-sandbox", "A command receives a rebuilt environment")
+@Pins("inner-sandbox", "A command keeps the host network")
 class InnerSandboxArgvPinTest {
 
     private fun facts(

@@ -18,6 +18,7 @@ import kotlin.test.*
  * no record) and strict about what counts as an invocation.
  */
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("inner-sandbox", "The state is reported by /info")
 @Pins("configuration", "Session state lives in the XDG state home")
 @Pins("configuration", "The API key is read from a file only")
 class E2eInfoCommandTest : E2eAgentTest() {

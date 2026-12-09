@@ -9,22 +9,39 @@ process relays the protocol without interpreting it.
 ## Requirements
 
 ### Requirement: The sandbox has its own entry point
+
 The repository SHALL provide two launch wrappers: a direct one that execs the agent, and a
 sandbox one that ensures the container image and execs the supervisor. Both SHALL exec an
-installed release of the agent and SHALL NOT build at launch; installing is a separate action.
-`--profile <name>` is the argument both parse and forward, `--rebuild` the sandbox wrapper's own.
+installed release and never build at launch. The wrappers SHALL forward the agent's arguments
+unchanged; the sandbox wrapper consumes its own `--rebuild`. The supervisor SHALL add
+`--no-inner-sandbox` and `--consume-api-key` to the containerized agent's arguments.
 
 #### Scenario: An unknown argument exits 2
-- **WHEN** the sandbox wrapper is started with an argument other than `--profile`
+
+- **WHEN** the sandbox wrapper is started with an argument the agent does not accept
 - **THEN** it exits with code 2
 
 #### Scenario: The profile reaches the agent
+
 - **WHEN** the wrapper is started with `--profile work`
 - **THEN** the containerized agent's argv carries the same flag and value
 
 #### Scenario: A launch without an installed release fails by name
+
 - **WHEN** either wrapper is started while no release is installed
 - **THEN** it exits non-zero naming the command that installs one, and no build runs
+
+#### Scenario: The container disables the inner sandbox
+
+- **WHEN** the container command is composed
+- **THEN** the containerized agent's argv carries `--no-inner-sandbox`, and no environment variable
+  selects the mode
+
+#### Scenario: A forwarded flag does not double up fatally
+
+- **WHEN** the user passes `--no-inner-sandbox` to the sandbox wrapper
+- **THEN** the containerized agent's argv carries it twice without failing, because the supervisor
+  adds its own occurrence
 
 ### Requirement: The wrapper never pulls the image
 The sandbox wrapper SHALL inspect the image and build it locally when it is missing or when a
@@ -194,43 +211,42 @@ the sandbox.
 - **WHEN** a permission entry lies inside the project, the container home or a tmpfs path
 - **THEN** no extra mount is emitted and a warning states the skip
 
-### Requirement: Session state and configuration are shared the same way the agent reads them
-The host session state directory SHALL be mounted read-write at the container's state path
-(`sandbox.stateDir` overrides the host side), and an existing host config directory SHALL be
-mounted read-only at the identical in-container path, because that mount is the agent's only key
-source. A state or config directory inside the project directory SHALL be skipped with a typed
-warning.
-
-#### Scenario: State is shared read-write
-- **WHEN** the sandbox starts
-- **THEN** the host state directory is mounted at the container's state path
-
-#### Scenario: The config directory is read-only
-- **WHEN** the host config directory exists
-- **THEN** it is mounted read-only at the same path over the `~/.config` tmpfs
-
-#### Scenario: A config directory inside the project is skipped
-- **WHEN** the config directory lies inside the project directory
-- **THEN** it is not mounted and a warning explains why
-
 ### Requirement: Only host facts, never agent configuration, are forwarded
+
 The supervisor SHALL forward the host time zone, the host git identity when configured, its own
-`HOME`, `TERM` and XDG pins, and SHALL mask a host `.env.local` with an empty read-only file. It
-SHALL NOT forward any agent configuration variable.
+`HOME`, `TERM` and XDG pins, and SHALL mask the project and tier entries the exclusion policy
+excludes with an empty read-only mount, or a read-only bind for a write-axis entry. It SHALL NOT
+forward any agent configuration variable.
 
 #### Scenario: The time zone is forwarded
+
 - **WHEN** the host sets `TZ`
 - **THEN** the container receives it
 
 #### Scenario: The git identity is forwarded
+
 - **WHEN** the host git config defines user name and email
 - **THEN** the author and committer variables are forwarded
 
 #### Scenario: .env.local is masked
+
 - **WHEN** the project holds a `.env.local`
-- **THEN** the container sees an empty read-only file and the temporary mask file is removed on exit
+- **THEN** the container sees an empty read-only file there and the mask artifacts are removed on exit
+
+#### Scenario: An excluded entry is masked at any depth
+
+- **WHEN** a `.env*.local` or an `.aiignore`-excluded entry exists in the project or a tier, at the
+  top level or below
+- **THEN** the container sees an empty read-only file or directory there, caches and the scratch
+  directory are not walked, and the mask artifacts are removed on exit
+
+#### Scenario: A policy file stays read-only
+
+- **WHEN** the project holds `.aiignore`, `.ai/run.json` or `.ai/ddr-acp-agent.json`
+- **THEN** the container sees it readable but read-only
 
 #### Scenario: No agent configuration variable crosses the boundary
+
 - **WHEN** the container environment is composed
 - **THEN** it carries no `DDR_ACP_AGENT_*` or key-bearing variable
 
@@ -251,3 +267,42 @@ session.
 #### Scenario: A superseded release of a dead launcher is pruned
 - **WHEN** a release is neither current nor leased by any live process
 - **THEN** the next install removes it
+
+### Requirement: Session state is shared read-write
+
+The host session state directory SHALL be mounted read-write at the container's state path (`sandbox.stateDir` overrides
+the host side), because a conversation must survive the ephemeral
+container home; a state directory inside the project SHALL be skipped with a typed warning.
+
+#### Scenario: State is shared read-write
+
+- **WHEN** the sandbox starts
+- **THEN** the host state directory is mounted at the container's state path
+
+#### Scenario: A state directory inside the project is skipped
+
+- **WHEN** the state directory lies inside the project directory
+- **THEN** it is not mounted and a warning explains why
+
+### Requirement: The configuration reaches the container as a private copy
+
+The supervisor SHALL materialize the agent's configuration as a private copy - the config file, the
+selected profile file and the resolved key file - and mount that copy read-write at the container's
+config path, removing it on exit; the host config directory SHALL NOT be mounted. Only a key file
+inside that directory can be carried into the copy.
+
+#### Scenario: The container sees a private copy
+
+- **WHEN** the container is composed
+- **THEN** the mounted config directory holds the config file, the selected profile file and the
+  key file, and nothing else from the host config directory
+
+#### Scenario: A key outside the config directory is not carried
+
+- **WHEN** `openRouter.apiKeyFile` names a file outside the host config directory
+- **THEN** it is not carried into the copy and the agent's existing startup error stands
+
+#### Scenario: The copy is removed on exit
+
+- **WHEN** the container exits
+- **THEN** the private copy is deleted

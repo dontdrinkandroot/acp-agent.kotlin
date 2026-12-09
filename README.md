@@ -511,9 +511,10 @@ directory the agent is launched in (the same directory `.ai/run.json` lives in).
 
 ### Sandbox settings (`sandbox` group)
 
-The sandbox supervisor reads the `sandbox` group of the same `config.json` (the
-agent ignores it; the project overlay cannot set it). Every key is optional;
-absent means the default.
+The sandbox supervisor reads the `sandbox` group of the same `config.json`; the agent reads
+`mountCaches` from it too, because that switch governs both sandboxes (every other key is
+container-only). The project overlay cannot set any of them. Every key is optional; absent means
+the default.
 
 | Key           | Default                         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 |---------------|---------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|

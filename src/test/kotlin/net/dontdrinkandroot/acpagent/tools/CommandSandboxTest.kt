@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import net.dontdrinkandroot.acpagent.mounts.HostFacts
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -17,6 +18,8 @@ import kotlin.test.*
  * memoization, the mask source and the `bwrap:` spawn-time recognition. The helper is a fixture
  * script on a private `PATH`, so the cases are independent of the host's bubblewrap.
  */
+@Pins("inner-sandbox", "An unusable sandbox fails the first command loudly")
+@Pins("inner-sandbox", "A start that fails after the check keeps the helper's diagnostics")
 class CommandSandboxTest {
 
     private val root: Path = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "command-sandbox-")
@@ -127,6 +130,24 @@ class CommandSandboxTest {
         val states = (1..8).map { async(Dispatchers.IO) { sandbox.resolveState() } }.awaitAll()
         assertEquals(1, states.distinct().size, "every caller must see the same state, saw $states")
         assertEquals(2, invocations(), "the version query plus one start - and no second probe")
+    }
+
+    @Test
+    fun `a hanging helper is bounded and named`() = runBlocking {
+        val script = fakeBin.resolve("bwrap")
+        script.writeText("#!/bin/sh\nsleep 30\n")
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val started = System.currentTimeMillis()
+        val state = assertIs<InnerSandboxState.Unavailable>(enabled().resolveState())
+        val elapsed = System.currentTimeMillis() - started
+        assertTrue(state.cause.contains("did not answer within 5 s"), state.cause)
+        assertTrue(state.cause.contains("10 s"), "the cause must name the total budget too: ${state.cause}")
+        assertTrue(elapsed < 20_000, "the probe budget must bound the wait, took ${elapsed}ms")
+        assertTrue(
+            assertFailsWith<InnerSandboxUnavailableException> { enabled().requireHelper() }
+                .message!!.contains("--no-inner-sandbox"),
+            "a hanging helper must fail the command, never run it unsandboxed",
+        )
     }
 
     @Test

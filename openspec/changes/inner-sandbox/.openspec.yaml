@@ -1,4 +1,0 @@
-schema: spec-driven
-created: 2026-12-09
-goal: Host-mode bash/run run inside a bubblewrap mount view; the container
-    supervisor disables it via --no-inner-sandbox

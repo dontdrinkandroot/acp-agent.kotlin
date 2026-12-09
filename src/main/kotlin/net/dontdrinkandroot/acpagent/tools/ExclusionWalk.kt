@@ -28,7 +28,9 @@ internal data class ExcludedPath(val path: String, val kind: GlobEntryKind, val 
  * Walks the working directory and the trusted tiers and returns every entry the exclusion policy
  * hides, with the axis that decides how it is masked. Symlinks are never followed (a mask would
  * land on its target) and `.git` is never entered, like the search walker; every depth is
- * covered; an excluded directory is reported once and not descended into. The walk builds its
+ * covered; an excluded directory is reported once and not descended into. A root already covered
+ * by another root is walked once, so a tier nested inside the project cannot report every entry
+ * twice (two identical mask destinations fail the container start). The walk builds its
  * own policy instance ([FileAccessExclusions]), so the caller decides its cadence - the command
  * view walks per command, the supervisor once per container start.
  *
@@ -45,7 +47,7 @@ internal fun walkExcludedPaths(
     val unwalked = unwalkedPaths.map { NioPath.of(it).toAbsolutePath().normalize() }.toSet()
     val found = mutableListOf<ExcludedPath>()
     var directories = 0
-    for (root in roots.distinct()) {
+    for (root in outermostRoots(roots)) {
         val start = NioPath.of(root).toAbsolutePath().normalize()
         if (!Files.isDirectory(start)) continue
         val pending = ArrayDeque<NioPath>()
@@ -80,6 +82,27 @@ internal fun walkExcludedPaths(
         }
     }
     return found
+}
+
+/**
+ * Drops roots already covered by another root, so one tree is judged once: the supervisor passes
+ * the project plus the raw tier list, and a tier nested inside the project must not be walked a
+ * second time. The spelling of the first covering root is kept, because it names the root in the
+ * failure message.
+ */
+private fun outermostRoots(roots: List<String>): List<String> {
+    val normalized = roots.map { NioPath.of(it).toAbsolutePath().normalize() }
+    val kept = mutableListOf<NioPath>()
+    val result = mutableListOf<String>()
+    normalized.withIndex()
+        .sortedBy { (_, path) -> path.nameCount }
+        .forEach { (index, path) ->
+            if (kept.none { path.startsWith(it) }) {
+                kept.add(path)
+                result.add(roots[index])
+            }
+        }
+    return result
 }
 
 private fun listDirectory(directory: NioPath): List<NioPath> =

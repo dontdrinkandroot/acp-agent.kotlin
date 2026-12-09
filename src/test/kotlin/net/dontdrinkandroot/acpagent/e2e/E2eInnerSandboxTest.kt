@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -27,6 +28,9 @@ import kotlin.test.assertTrue
  * already runs inside a namespace, where a nested sandbox is not a supported configuration).
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
+@Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
+@Pins("inner-sandbox", "The credentials stay out of the view")
+@Pins("inner-sandbox", "Exclusions bound the command view")
 class E2eInnerSandboxTest : E2eAgentTest() {
 
     /** The layer is on: the base class's `--no-inner-sandbox` is deliberately not passed. */
