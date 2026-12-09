@@ -24,7 +24,7 @@
         "description": "Dependency update audit: stable-only candidates, report-only (not wired into check)"
     },
     "lint_scripts": {
-        "command": "bash -n bin/acp-agent bin/acp-agent-sandbox build-docker .ai/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/acp-agent-sandbox build-docker .ai/scripts/show-test-failures.sh",
+        "command": "bash -n bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ai/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ai/scripts/show-test-failures.sh",
         "description": "Validate the wrapper, build and .ai helper scripts"
     },
     "show_failures": {
@@ -78,5 +78,9 @@
     "spec_archive": {
         "command": "DO_NOT_TRACK=1 timeout 120 npx --yes @fission-ai/openspec@2.2.0 archive [args] -y",
         "description": "MUTATING (merges deltas into specs/, moves the folder to changes/archive/), build/bash only, never plan. [args]: change name. -y is baked; validation runs first and refuses invalid deltas."
+    },
+    "install_agent": {
+        "command": "timeout 300 ./bin/build-agent",
+        "description": "Build and install a new agent release into dist/agent (the launch wrappers exec the installed release; they never build)"
     }
 }

@@ -124,14 +124,20 @@ Launch paths (checked in, the only supported ones; the arguments are `--profile 
 `--no-inner-sandbox` and `--consume-api-key`, everything else comes from the selected
 `config.json`):
 
-- `bin/acp-agent` — direct: `installDist`, then execs the agent. Its `bash`/`run` commands run
-  inside the **inner sandbox** (a per-command `bwrap` mount view; `--no-inner-sandbox` turns it
-  off).
-- `bin/acp-agent-sandbox` — `installDist`, ensures the image (`--rebuild` forces a local build, a
-  manual `docker pull` updates it; the wrapper never pulls), then execs the supervisor, which
+- `bin/build-agent` — `installDist`, then installs the result as a new, immutable release under
+  `dist/agent/<label>/` and flips the `current` symlink atomically. The only builder; rerun it
+  after changing the sources (run configuration `install_agent`).
+- `bin/acp-agent` — direct: resolves, leases and execs the installed release; never builds. Its
+  `bash`/`run` commands run inside the **inner sandbox** (a per-command `bwrap` mount view;
+  `--no-inner-sandbox` turns it off).
+- `bin/acp-agent-sandbox` — same resolve+lease, then ensures the image (`--rebuild` forces a local
+  build, a manual `docker pull` updates it; the wrapper never pulls) and execs the supervisor, which
   relays the container's stdio byte-for-byte and starts the containerized agent with
   `--no-inner-sandbox --consume-api-key` (inside the container the outer sandbox is the
   boundary, and Docker's seccomp profile denies bwrap's namespace flags).
+
+The wrappers share `bin/agent-install.sh` (install root, resolve, PID lease, install, prune). A
+launch without an installed release fails naming `./bin/build-agent`.
 
 Docker and `bwrap` are resolved from `PATH`; an inherited `PATH` without them is a hard,
 named failure (`docker CLI not found on PATH` / `The inner sandbox cannot be used`).
@@ -176,8 +182,10 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   `CommandRunner` spawn seam, `ExclusionWalk`, `SessionTempDirectory`).
 - `src/test/.../sandbox/` - argv pin table (`SandboxPinRows`), plan/fail-loudly/supervisor/
   Dockerfile tests, `FakeDocker`; `src/test/.../e2e/` - the black-box harness and its mocks;
-  `src/test/.../spec/` - `SpecPinsTest`, the gate over the OpenSpec pin index.
-- `bin/`, `build-docker`, `Dockerfile` - launch wrappers, local image build, multi-stage image.
+  `src/test/.../launcher/` - the wrapper and install/prune contract; `src/test/.../spec/` -
+  `SpecPinsTest`, the gate over the OpenSpec pin index.
+- `bin/`, `build-docker`, `Dockerfile` - launch wrappers and the install helper, local image
+  build, multi-stage image. Installs land in the gitignored `dist/agent/`.
 - `schemas/` - the published draft-07 JSON Schemas of `config.json` and the project overlay,
   referenced from the files via a `$schema` directive and gated against both parsers by
   `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
@@ -318,6 +326,13 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   the session store reuses the instance.
 - **Stale e2e binary**: a single test run from the IDE against an old `installDist` validates
   stale sources - re-link first.
+- **A build must never rewrite the files a running agent loads classes from.** Classes load from
+  `lib/*.jar` lazily, so a jar replaced under a running JVM turns its next still-unloaded class into
+  a `NoClassDefFoundError` naming the class in internal form
+  (`net/…/agent/AgentSessionImpl$prompt$2$2` is the cancelled-turn persist lambda) - surfaced as
+  `-32603`, cached for that JVM's life. Hence the split: `test`/`installDist` own `build/install/`
+  (which nothing long-lived runs from), the wrappers exec an immutable `dist/agent/` release leased
+  by PID, and only `bin/build-agent` installs. Keep a launch path build-free.
 - **One file-selection grammar** (`tools/GlobGrammar.kt`) serves `grep`'s filter, `glob`'s
   `pattern` and the `.aiignore` rules (`GlobPattern.verdict`, a rule verdict next to `selects`).
   Candidates are the root-relative path plus the cwd-relative one when the root lies inside it; a

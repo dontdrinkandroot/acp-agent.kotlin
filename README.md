@@ -50,14 +50,14 @@ edits your project, runs commands, and talks to LLMs via
 ## Requirements
 
 - **Docker variant (recommended)**: Docker, a JDK 25 and an OpenRouter API key. The
-  image ships the agent runtime and its toolchain, but the sandbox entry point builds
-  the JVM distribution from this checkout and runs the supervisor locally - so the
-  host needs `git` and the Gradle wrapper's JDK 25, and the IDE's `PATH` must carry
-  `java` and `docker` (the wrapper and the supervisor both resolve them from `PATH`).
-  Run `./bin/acp-agent-sandbox` once from a shell so the first IDE launch does not
-  sit through a cold build.
-- **Direct variant**: JDK 25 (both entry points build the distribution via the Gradle
-  wrapper first, so a JRE is not enough) and an OpenRouter API key.
+  image ships the agent runtime and its toolchain; the sandbox entry point runs the
+  supervisor from an installed release of *this checkout*, so install one with
+  `./bin/build-agent` first (and again after changing the sources). The host needs a
+  JDK 25 for that install, and the IDE's `PATH` must carry `java` (the generated start
+  script resolves it) and `docker` (the wrapper and the supervisor resolve it). Starting
+  the agent never builds, so the first IDE launch is immediate.
+- **Direct variant**: a Java 25 runtime to run an installed release, a JDK 25 only to
+  install one, and an OpenRouter API key.
 
 ## Quick start
 
@@ -67,6 +67,7 @@ edits your project, runs commands, and talks to LLMs via
 mkdir -p ~/.config/ddr-acp-agent
 printf '%s\n' "sk-or-..." >~/.config/ddr-acp-agent/openrouter.key
 chmod 600 ~/.config/ddr-acp-agent/openrouter.key
+/path/to/acp-agent/bin/build-agent  # install the agent once (repeat after changing sources)
 /path/to/acp-agent/bin/acp-agent-sandbox
 ```
 
@@ -86,7 +87,7 @@ One limit: only a key *inside* the config directory can be carried into the copy
 custom `openRouter.apiKeyFile` pointing elsewhere stays unresolvable under the docker
 sandbox (it always was). The direct variant reads it normally.
 
-The sandbox entry point builds the JVM distribution, then makes sure
+The sandbox entry point runs the installed agent release, then makes sure
 `ghcr.io/dontdrinkandroot/acp-agent:latest` exists: it runs `docker image inspect`
 and builds the image locally via `./build-docker` when it is missing (or when you
 pass `--rebuild`). It **never pulls** — update the upstream image with a manual
@@ -153,11 +154,17 @@ value}]}` SSE form.)
 mkdir -p ~/.config/ddr-acp-agent
 printf '%s\n' "sk-or-..." >~/.config/ddr-acp-agent/openrouter.key
 chmod 600 ~/.config/ddr-acp-agent/openrouter.key
+/path/to/acp-agent/bin/build-agent  # install the agent once (repeat after changing sources)
 /path/to/acp-agent/bin/acp-agent
 ```
 
-The entry point always runs `installDist` (the first run downloads dependencies),
-then execs the agent from `build/install/acp-agent/bin/acp-agent`.
+Starting and installing are separate: `bin/build-agent` builds the distribution and installs
+it as a new, immutable release under `dist/agent/` (flipping the `current` symlink), and the
+entry points only resolve, lease and exec that release. So an IDE launch never waits for
+Gradle, and a build during a running session cannot change the classes that session still
+loads - a rewritten jar would otherwise surface as an internal error after the next class
+lookup. Superseded releases are pruned once no launcher uses them; a launch without an
+installed release fails naming `./bin/build-agent`.
 
 #### The inner sandbox (default in a direct run)
 
@@ -611,6 +618,11 @@ others. Run `chmod 600 <file>`.
 NDJSON on stdout and logs to stderr; if a wrapper script or environment writes to
 stdout, the protocol breaks. Use the provided entry points as-is.
 
+**`no agent release installed in … - run ./bin/build-agent`.** Launching never builds:
+the entry points exec an installed release, and none is present (or the `current` release
+is incomplete). Install one with `./bin/build-agent` - and rerun it after changing the
+sources, otherwise the IDE keeps starting the last installed release.
+
 **Docker: image missing / stale.** The sandbox entry point never pulls: update with
 `docker pull ghcr.io/dontdrinkandroot/acp-agent:latest`, or build locally with
 `./build-docker` (or pass `--rebuild`).
@@ -642,9 +654,12 @@ whole home, so the command view refuses it by name — open the project director
 
 ```bash
 ./gradlew build       # compile + unit tests + black-box e2e suite
-./gradlew installDist # produces build/install/acp-agent/bin/{acp-agent,acp-agent-sandbox}
+./bin/build-agent     # install a release into dist/agent (the launch wrappers exec it)
 ./build-docker        # build the container image locally
 ```
+
+`./gradlew installDist` alone only fills `build/install/` (what the test suite launches); the
+wrappers never build, so an installed release under `dist/agent/` is what you actually run.
 
 Requires JDK 25. See [AGENTS.md](AGENTS.md) for the architecture, conventions and
 the full development guide.

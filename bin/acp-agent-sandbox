@@ -1,15 +1,17 @@
 #!/bin/bash
-# Sandboxed entry point: build the JVM distribution, make sure the image exists (a manual
-# `docker pull` updates it; `--rebuild` forces a local build) and exec the supervisor, which
-# relays ACP over the container's stdio untouched. Image provisioning is deliberately
-# build-only - this wrapper never pulls.
+# Sandboxed entry point: execs the supervisor from the installed release of the agent, after making
+# sure the container image exists (a manual `docker pull` updates it; `--rebuild` forces a local
+# build). It never builds the agent - run ./bin/build-agent after changing the sources, which
+# installs a new release without touching the one a running supervisor may still use. The supervisor
+# relays ACP over the container's stdio untouched. Image provisioning is deliberately build-only -
+# this wrapper never pulls.
 set -euo pipefail
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 image=ghcr.io/dontdrinkandroot/acp-agent:latest
 
-# Fail before the (slow) Gradle build when no docker CLI is reachable: the same named error
+# Fail before the (slow) image build when no docker CLI is reachable: the same named error
 # the supervisor would produce, just earlier.
 if ! command -v docker >/dev/null 2>&1; then
     printf '%s\n' 'acp-agent-sandbox: docker CLI not found on PATH' >&2
@@ -26,13 +28,18 @@ for arg in "$@"; do
     fi
 done
 
-printf '%s\n' 'Building agent (installDist)...' >&2
-(cd "$repo_root" && ./gradlew --no-daemon --quiet --console=plain installDist) >&2
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=agent-install.sh
+. "$script_dir/agent-install.sh"
+install_root=$(agent_install_root "$repo_root")
+if ! release=$(agent_lease_current "$install_root" acp-agent-sandbox); then
+    exit 1
+fi
 
 if [ "$rebuild" = true ] || ! docker image inspect "$image" >/dev/null 2>&1; then
     printf 'Building sandbox image %s...\n' "$image" >&2
     "$repo_root/build-docker" >&2
 fi
 
-exec "$repo_root/build/install/acp-agent/bin/acp-agent-sandbox" \
+exec "$release/bin/acp-agent-sandbox" \
     ${agent_args[@]+"${agent_args[@]}"}

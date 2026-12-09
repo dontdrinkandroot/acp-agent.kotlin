@@ -10,8 +10,9 @@ process relays the protocol without interpreting it.
 
 ### Requirement: The sandbox has its own entry point
 The repository SHALL provide two launch wrappers: a direct one that execs the agent, and a
-sandbox one that ensures the container image and execs the supervisor. The only argument of
-either is `--profile <name>`, which both sides parse and forward.
+sandbox one that ensures the container image and execs the supervisor. Both SHALL exec an
+installed release of the agent and SHALL NOT build at launch; installing is a separate action.
+`--profile <name>` is the argument both parse and forward, `--rebuild` the sandbox wrapper's own.
 
 #### Scenario: An unknown argument exits 2
 - **WHEN** the sandbox wrapper is started with an argument other than `--profile`
@@ -20,6 +21,10 @@ either is `--profile <name>`, which both sides parse and forward.
 #### Scenario: The profile reaches the agent
 - **WHEN** the wrapper is started with `--profile work`
 - **THEN** the containerized agent's argv carries the same flag and value
+
+#### Scenario: A launch without an installed release fails by name
+- **WHEN** either wrapper is started while no release is installed
+- **THEN** it exits non-zero naming the command that installs one, and no build runs
 
 ### Requirement: The wrapper never pulls the image
 The sandbox wrapper SHALL inspect the image and build it locally when it is missing or when a
@@ -228,3 +233,21 @@ SHALL NOT forward any agent configuration variable.
 #### Scenario: No agent configuration variable crosses the boundary
 - **WHEN** the container environment is composed
 - **THEN** it carries no `DDR_ACP_AGENT_*` or key-bearing variable
+
+### Requirement: An installed release outlives the install that replaces it
+Installing SHALL create a new release and repoint the current one atomically, SHALL NOT modify or
+remove a release a running launcher is using, and SHALL remove a release only when it is neither
+current nor leased by a live launcher. Reinstall frequency therefore cannot affect a running
+session.
+
+#### Scenario: Reinstalling during a running session
+- **WHEN** a release is installed while an agent launched from the previous release still runs
+- **THEN** that agent keeps reading the files it started with and its next class load succeeds
+
+#### Scenario: A leased release survives pruning
+- **WHEN** a release is no longer current but a live launcher leases it
+- **THEN** installing another release leaves it in place
+
+#### Scenario: A superseded release of a dead launcher is pruned
+- **WHEN** a release is neither current nor leased by any live process
+- **THEN** the next install removes it
