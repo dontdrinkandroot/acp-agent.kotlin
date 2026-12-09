@@ -118,21 +118,25 @@ internal object ProcessRunner {
     }
 
     /**
-     * Runs [command] via `/bin/sh -c`. The [args] elements are appended as
-     * positional parameters after the `$0` placeholder (`sh -c <command> sh
-     * <args...>`), so they are delivered to the command as literal argv
-     * tokens - one element is one argument, never re-interpreted by the shell
-     * (no splitting, quoting, globbing or substitution of the contents).
+     * Runs [argv] and captures its bounded output. The caller names the full argument vector:
+     * both command runners use the shared `sh -c <command> sh <args...>` builder ([shellArgv]),
+     * so the positional-parameter channel cannot drift between the modes. [environment] replaces
+     * the child's environment when non-null (the sandboxed runner's composed set); null inherits
+     * the agent's, which is the direct mode's behavior.
      */
     public suspend fun run(
-        command: String,
+        argv: List<String>,
         cwd: String? = null,
         timeoutSeconds: Long = 600,
-        args: List<String> = emptyList(),
+        environment: Map<String, String>? = null,
     ): ProcessResult = withContext(Dispatchers.IO) {
-        val process = ProcessBuilder(listOf("/bin/sh", "-c", command, "sh") + args)
+        val process = ProcessBuilder(argv)
             .apply {
                 cwd?.let { directory(File(it)) }
+                environment?.let { composed ->
+                    environment().clear()
+                    environment().putAll(composed)
+                }
             }
             .start()
         // The reader coroutines live in their own scope so a stuck read cannot
@@ -210,13 +214,14 @@ internal object ProcessRunner {
 }
 
 /**
- * Runs [command] via [ProcessRunner] and renders the result text shared by the
- * `bash` and `run` tools. [args] is passed through to [ProcessRunner.run] as
- * positional parameters (the `run` tool's argv delivery, issue #4); `bash`
- * passes none. Failure conversion is centralized in [executeSafely]: a
- * cancelled turn (`session/cancel`) rethrows and aborts the tool call (never a
- * bogus failed tool result), every other failure becomes an error [ToolResult]
- * prefixed with [failureLabel].
+ * Runs [command] through the turn's [CommandRunner] and renders the result text shared by the
+ * `bash` and `run` tools. [args] is passed through to the runner as positional parameters (the
+ * `run` tool's argv delivery, issue #4); `bash` passes none. A non-zero exit whose stderr is the
+ * sandbox helper's own diagnostics becomes the same named failure the probe produces, so a host
+ * that changed after the check still reports the remedy instead of a bare exit code. Failure
+ * conversion is centralized in [executeSafely]: a cancelled turn (`session/cancel`) rethrows and
+ * aborts the tool call (never a bogus failed tool result), every other failure becomes an error
+ * [ToolResult] prefixed with [failureLabel].
  */
 internal suspend fun runShellCommand(
     command: String,
@@ -225,7 +230,10 @@ internal suspend fun runShellCommand(
     args: List<String> = emptyList(),
 ): ToolResult =
     executeSafely(failureLabel) {
-        val result = ProcessRunner.run(command, context.cwd, context.bashTimeoutSeconds.toLong(), args)
+        val result = context.commandRunner.run(command, args)
+        if (result.exitCode != 0 && !result.timedOut) {
+            innerSandboxFailure(result.stderr)?.let { return@executeSafely ToolResult(it, true) }
+        }
         val output = buildString {
             if (result.timedOut) {
                 append("(command timed out after ${context.bashTimeoutSeconds}s and was terminated)\n")

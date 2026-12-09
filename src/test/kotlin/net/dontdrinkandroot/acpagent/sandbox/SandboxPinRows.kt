@@ -1,5 +1,7 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.mounts.GitIdentity
+import net.dontdrinkandroot.acpagent.mounts.HostFacts
 import kotlin.test.assertTrue
 
 /**
@@ -45,8 +47,11 @@ object SandboxPins {
         pnpmGlobalVirtualStoreIsForwardedWhenSet(),
         pnpmDefaultCandidatesAreMountedAtTheContainerDefaults(),
         mountCachesZeroIgnoresExplicitCacheConfigEntirely(),
-        envLocalIsMaskedWithAnEmptyReadOnlyFile(),
-        envLocalIsNotMountedWhenAbsent(),
+        readAxisFileIsMaskedWithTheEmptyMaskFile(),
+        readAxisDirectoryIsMaskedWithTheEmptyMaskDirectory(),
+        writeAxisPolicyFileStaysReadableButReadOnly(),
+        masksLandAfterEveryBind(),
+        aMissingExcludedEntryIsNotMasked(),
         gitIdentityIsForwardedWhenConfigured(),
         gitIdentityIsOmittedWhenNotConfigured(),
         explicitAndroidHomeIsIdentityMountedAndForwarded(),
@@ -68,35 +73,44 @@ object SandboxPins {
         noPermissionListsMountNothing(),
         duplicatePermissionEntriesAreMountedOnce(),
         permissionEntriesAreSlashNormalized(),
-        hostConfigDirIsMountedReadOnlyOnAConfigTmpfs(),
+        theConfigCopyIsMountedReadWriteOnAConfigTmpfs(),
         theConfigBindLandsOnTopOfTheConfigTmpfs(),
-        aMissingHostConfigDirMountsNothing(),
-        aConfigDirInsideTheProjectDirectoryIsSkipped(),
+        noConfigCopyMountsNothing(),
         profileIsForwardedAsAgentArguments(),
+        theContainerDisablesTheInnerSandboxAndConsumesTheKey(),
         noAgentConfigEnvironmentIsForwarded(),
     )
 }
 
 private fun pin(
     name: String,
+    cwd: String = FIXTURE_PROJECT,
     settings: SandboxSettings = SandboxSettings(),
     hostFacts: HostFacts = FIXTURE_FACTS,
     readableDirectories: List<String> = emptyList(),
     writableDirectories: List<String> = emptyList(),
     agentArgs: List<String> = emptyList(),
-    envLocalMaskFile: String? = "/fixtures/env-local-mask",
+    excludedEntries: List<ExcludedEntry> = emptyList(),
+    maskFile: String? = "/fixtures/empty-mask",
+    maskDirectory: String? = "/fixtures/empty-mask-directory",
+    configCopyDir: String? = null,
     fixtureDirectories: List<String> = emptyList(),
     fixtureFiles: List<String> = emptyList(),
     checks: ArgvExpectations.() -> Unit,
 ) = PinCase(
     name = name,
+    cwd = cwd,
     spec = SandboxSpec(
         hostFacts = hostFacts,
+        cwd = cwd,
         settings = settings,
         readableDirectories = readableDirectories,
         writableDirectories = writableDirectories,
         agentArgs = agentArgs,
-        envLocalMaskFile = envLocalMaskFile,
+        excludedEntries = excludedEntries,
+        maskFile = maskFile,
+        maskDirectory = maskDirectory,
+        configCopyDir = configCopyDir,
     ),
     fixtureDirectories = fixtureDirectories,
     fixtureFiles = fixtureFiles,
@@ -325,21 +339,92 @@ private fun mountCachesZeroIgnoresExplicitCacheConfigEntirely() = pin(
     assertTrue(mounts().none { it.contains("cache") }, "expected no cache mounts, argv: $argv")
 }
 
-private fun envLocalIsMaskedWithAnEmptyReadOnlyFile() = pin(
-    "env local is masked with an empty read only file",
+private fun readAxisFileIsMaskedWithTheEmptyMaskFile() = pin(
+    "a read-axis file entry is masked with the empty mask file",
+    excludedEntries = listOf(
+        ExcludedEntry(
+            "$FIXTURE_PROJECT/.env.local",
+            ExcludedEntryKind.FILE,
+            ExcludedEntryAxis.READ
+        )
+    ),
     fixtureFiles = listOf("$FIXTURE_PROJECT/.env.local"),
 ) {
-    // The host .env.local is masked by an empty read-only file mounted over it; the temp
-    // file's path is host-derived, so only the mount shape is pinned.
-    val masked = mounts().filter { it.endsWith("dst=$FIXTURE_PROJECT/.env.local,ro") }
-    failUnless(masked.size == 1) { "expected exactly one .env.local mask mount, argv: $argv" }
-    failUnless(masked.single().startsWith("type=bind,src=")) { "expected the mask to be a bind mount, was ${masked.single()}" }
+    // A read-axis file is covered by the one empty mask file, bound read-only: it reads empty
+    // and refuses a write, and the count is one mount per existing excluded entry.
+    mount("type=bind,src=/fixtures/empty-mask,dst=$FIXTURE_PROJECT/.env.local,ro")
+    failUnless(countMountsContaining("dst=$FIXTURE_PROJECT/.env.local") == 1) {
+        "expected exactly one .env.local mask mount, argv: $argv"
+    }
 }
 
-private fun envLocalIsNotMountedWhenAbsent() = pin("env local is not mounted when absent") {
+private fun readAxisDirectoryIsMaskedWithTheEmptyMaskDirectory() = pin(
+    "a read-axis directory entry is masked with the empty mask directory",
+    excludedEntries = listOf(
+        ExcludedEntry(
+            "$FIXTURE_PROJECT/vendor",
+            ExcludedEntryKind.DIRECTORY,
+            ExcludedEntryAxis.READ
+        )
+    ),
+    fixtureDirectories = listOf("$FIXTURE_PROJECT/vendor"),
+) {
+    mount("type=bind,src=/fixtures/empty-mask-directory,dst=$FIXTURE_PROJECT/vendor,ro")
+}
+
+private fun writeAxisPolicyFileStaysReadableButReadOnly() = pin(
+    "a write-axis policy file stays readable but read-only",
+    excludedEntries = listOf(
+        ExcludedEntry(
+            "$FIXTURE_PROJECT/.aiignore",
+            ExcludedEntryKind.FILE,
+            ExcludedEntryAxis.WRITE
+        )
+    ),
+    fixtureFiles = listOf("$FIXTURE_PROJECT/.aiignore"),
+) {
+    // A write-axis entry is a read-only bind of itself: no empty-mask source is involved.
+    mount("type=bind,src=$FIXTURE_PROJECT/.aiignore,dst=$FIXTURE_PROJECT/.aiignore,ro")
+    failUnless(countMountsContaining("src=/fixtures/empty-mask,") == 0) {
+        "a write-axis entry must not be masked with the empty file, argv: $argv"
+    }
+}
+
+private fun masksLandAfterEveryBind() = pin(
+    "the masks land after every bind",
+    readableDirectories = listOf(READABLE),
+    excludedEntries = listOf(ExcludedEntry("$READABLE/.env.local", ExcludedEntryKind.FILE, ExcludedEntryAxis.READ)),
+    fixtureDirectories = listOf(READABLE),
+    fixtureFiles = listOf("$READABLE/.env.local"),
+) {
+    val tierMount = "type=bind,src=$READABLE,dst=$READABLE,ro"
+    val maskMount = "type=bind,src=/fixtures/empty-mask,dst=$READABLE/.env.local,ro"
+    mount(maskMount)
+    assertTrue(
+        argv.indexOf(maskMount) > argv.indexOf(tierMount),
+        "expected the mask after the tier bind, argv: $argv",
+    )
+    // The last --mount before the env block is the last mask (env-variable order is not part
+    // of the mount contract, so the mask tail is asserted on the mount list only).
+    failUnless(mounts().last().startsWith("type=bind,src=/fixtures/empty-mask")) {
+        "expected the mask to be composed last among the mounts, argv: $argv"
+    }
+}
+
+private fun aMissingExcludedEntryIsNotMasked() = pin(
+    "an excluded entry missing at composition time is not masked",
+    excludedEntries = listOf(
+        ExcludedEntry(
+            "$FIXTURE_PROJECT/.env.local",
+            ExcludedEntryKind.FILE,
+            ExcludedEntryAxis.READ
+        )
+    ),
+) {
+    // Only entries that exist when the container starts are masked - a name a command creates
+    // itself is outside the promise, and a bind target would be created on the host.
     noMountContaining(".env.local")
 }
-
 private fun gitIdentityIsForwardedWhenConfigured() = pin(
     "git identity is forwarded when configured",
     hostFacts = fixtureFacts(gitIdentity = GitIdentity("TestUser", "test@example.com")),
@@ -605,7 +690,7 @@ private fun aWritablePathAlsoListedReadableMountsRwOnce() = pin(
 
 private fun coveredPermissionPathsAreSkipped() = pin(
     "covered permission paths are skipped",
-    hostFacts = fixtureFacts(cwd = EXTRA_PROJECT),
+    cwd = EXTRA_PROJECT,
     readableDirectories = listOf(
         EXTRA_PROJECT,
         "$EXTRA_PROJECT/inner",
@@ -658,25 +743,27 @@ private fun permissionEntriesAreSlashNormalized() = pin(
     }
 }
 
-private const val CONFIG_HOME = "/fixtures/config-home"
-private const val CONFIG_HOST_DIR = "$CONFIG_HOME/ddr-acp-agent"
+private const val CONFIG_COPY_DIR = "/fixtures/config-copy"
 private const val CONTAINER_CONFIG_HOME = "$CONTAINER_HOME/.config"
 
-private fun hostConfigDirIsMountedReadOnlyOnAConfigTmpfs() = pin(
-    "host config dir is mounted read only on a config tmpfs",
-    hostFacts = fixtureFacts(configDir = CONFIG_HOST_DIR),
-    fixtureDirectories = listOf(CONFIG_HOST_DIR),
+private fun theConfigCopyIsMountedReadWriteOnAConfigTmpfs() = pin(
+    "the private config copy is mounted read-write on a config tmpfs",
+    configCopyDir = CONFIG_COPY_DIR,
+    fixtureDirectories = listOf(CONFIG_COPY_DIR),
 ) {
-    mount("type=bind,src=$CONFIG_HOST_DIR,dst=$CONTAINER_CONFIG_DIR,ro")
+    // The container reads the supervisor's copy, not the host directory: it holds exactly the
+    // selected config file and the key file, and the agent can consume (unlink) the key there.
+    mount("type=bind,src=$CONFIG_COPY_DIR,dst=$CONTAINER_CONFIG_DIR")
+    noMountContaining(",dst=$CONTAINER_CONFIG_DIR,ro")
     tokens("--tmpfs", "$CONTAINER_CONFIG_HOME:uid=$EXPECTED_UID,gid=$EXPECTED_GID,mode=700,size=64m")
 }
 
 private fun theConfigBindLandsOnTopOfTheConfigTmpfs() = pin(
-    "the config bind lands on top of the config tmpfs",
-    hostFacts = fixtureFacts(configDir = CONFIG_HOST_DIR),
-    fixtureDirectories = listOf(CONFIG_HOST_DIR),
+    "the config copy bind lands on top of the config tmpfs",
+    configCopyDir = CONFIG_COPY_DIR,
+    fixtureDirectories = listOf(CONFIG_COPY_DIR),
 ) {
-    val configMount = "type=bind,src=$CONFIG_HOST_DIR,dst=$CONTAINER_CONFIG_DIR,ro"
+    val configMount = "type=bind,src=$CONFIG_COPY_DIR,dst=$CONTAINER_CONFIG_DIR"
     mount(configMount)
     val configTmpfs = "$CONTAINER_CONFIG_HOME:uid=$EXPECTED_UID,gid=$EXPECTED_GID,mode=700,size=64m"
     assertTrue(
@@ -685,23 +772,22 @@ private fun theConfigBindLandsOnTopOfTheConfigTmpfs() = pin(
     )
 }
 
-private fun aMissingHostConfigDirMountsNothing() = pin(
-    "a missing host config dir mounts nothing",
-    hostFacts = fixtureFacts(configDir = "/fixtures/empty-config-home/ddr-acp-agent"),
-) {
-    // The agent then runs on built-in defaults - no bind and no ~/.config tmpfs.
+private fun noConfigCopyMountsNothing() = pin("no config copy mounts nothing") {
+    // A host without a config directory yields no copy: the agent runs on built-in defaults.
     noMountContaining("dst=$CONTAINER_CONFIG_DIR")
     noToken("$CONTAINER_CONFIG_HOME:uid=$EXPECTED_UID,gid=$EXPECTED_GID,mode=700,size=64m")
 }
 
-private fun aConfigDirInsideTheProjectDirectoryIsSkipped() = pin(
-    "a config dir inside the project directory is skipped",
-    hostFacts = fixtureFacts(configDir = "$FIXTURE_PROJECT/.config/ddr-acp-agent"),
-    fixtureDirectories = listOf("$FIXTURE_PROJECT/.config/ddr-acp-agent"),
+private fun theContainerDisablesTheInnerSandboxAndConsumesTheKey() = pin(
+    "the container disables the inner sandbox and consumes the key",
+    agentArgs = listOf("--profile", "work", "--no-inner-sandbox", "--consume-api-key"),
 ) {
-    noMountContaining("dst=$CONTAINER_CONFIG_DIR")
-    noToken("$CONTAINER_CONFIG_HOME:uid=$EXPECTED_UID,gid=$EXPECTED_GID,mode=700,size=64m")
+    // The supervisor's own occurrence, forwarded behind the forwarded arguments. No environment
+    // variable selects the mode - the flags are the only channel (their argv order is the
+    // supervisor's composition, pinned here as the contract the agent parses).
+    tokens(SANDBOX_IMAGE, "--profile", "work", "--no-inner-sandbox", "--consume-api-key")
 }
+
 
 private fun profileIsForwardedAsAgentArguments() = pin(
     "profile is forwarded as agent arguments",

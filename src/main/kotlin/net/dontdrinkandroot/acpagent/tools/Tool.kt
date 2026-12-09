@@ -247,6 +247,13 @@ public class ToolContext internal constructor(
     internal val fileStore: FileStore = LocalFileStore(),
     internal val bashTimeoutSeconds: Int = 600,
     /**
+     * The spawn seam of `bash`/`run` ([CommandRunner]): the direct runner when the inner
+     * sandbox is disabled, the session-bound sandboxed runner otherwise. Required like
+     * [fileExclusions] - a construction path that forgot it must not silently spawn
+     * an unsandboxed command.
+     */
+    internal val commandRunner: CommandRunner,
+    /**
      * The file-access exclusion policy of this turn ([FileAccessExclusions]:
      * the code floor plus the `.aiignore` chain): a direct target an axis
      * excludes is refused, listings/searches hide matches. No default - a

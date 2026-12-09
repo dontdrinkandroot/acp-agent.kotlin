@@ -178,7 +178,7 @@
         "mountCaches": {
           "type": "boolean",
           "default": true,
-          "description": "Whether host tool caches (uv, cargo, ...) are shared into the container."
+          "description": "Whether host tool caches (uv, cargo, ...) are shared inside a sandbox: the container's mounts and a direct run's per-command command view alike. false therefore also means no cross-command cache reuse in host mode."
         },
         "homeVolume": {
           "type": "string",

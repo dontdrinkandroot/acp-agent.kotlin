@@ -47,6 +47,7 @@ class WebFetchToolTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
         fileExclusions = testExclusions("/tmp"),
+        commandRunner = DirectCommandRunner("/tmp", 600),
         webFetchAllowPrivate = true, // the loopback mock server is the point of these tests
     )
 

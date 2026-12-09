@@ -23,6 +23,13 @@ internal class SystemPromptBuilder(
      * it may operate prompt-free. Static for the process lifetime.
      */
     private val permissionPolicy: PermissionPolicy = PermissionPolicy(),
+    /**
+     * Whether the agent was started without `--no-inner-sandbox`. A startup fact, as durable as
+     * the tiers and the build hash, so the line costs one prompt re-bill per restart - never per
+     * turn. When the layer is off the section is omitted rather than negated, because a cached
+     * prefix should not carry a statement that is false.
+     */
+    private val commandViewActive: Boolean = true,
 ) {
 
     /**
@@ -37,6 +44,7 @@ internal class SystemPromptBuilder(
         append(modesSection())
         append(operatingRulesSection())
         append(trustedPathsSection(permissionPolicy))
+        append(commandViewSection())
         append(excludedFilesSection())
         append(runConfigsSection(runConfigsProvider()))
         append(instructionsSection(instructions))
@@ -211,6 +219,26 @@ internal class SystemPromptBuilder(
                             "ask the user to add the path to the configuration instead of retrying."
                 )
             }
+        }
+    }
+
+    /**
+     * The command view, stated in one line and in its own section: the trusted-paths section
+     * renders nothing without a configured tier, and folding would drop the statement exactly
+     * on a tier-free project where the cwd and the caches are all a command sees. It names no
+     * mechanism and no hidden path (those are visible in `/info` and in the argv pin), so it
+     * stays byte-identical across rule edits.
+     */
+    private fun commandViewSection(): String {
+        if (!commandViewActive) return ""
+        return buildString {
+            appendLine()
+            appendLine("## Shell commands")
+            appendLine()
+            appendLine(
+                "Shell commands see the working directory, the trusted paths and the tool caches, " +
+                        "with a private home that holds no host files; host-private paths are not part of that view."
+            )
         }
     }
 

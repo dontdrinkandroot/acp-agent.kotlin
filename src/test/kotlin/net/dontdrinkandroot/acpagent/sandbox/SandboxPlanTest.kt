@@ -1,17 +1,18 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The typed plan level: which directories are skipped and why. The "skipped with a warning"
  * contract is pinned here (typed warnings), not on stderr text - the argv composition is
  * covered by the pin table, the warnings by this test.
  */
-@Pins("docker-sandbox", "Session state and configuration are shared the same way the agent reads them")
+@Pins("docker-sandbox", "Session state is shared read-write")
+@Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 @Pins("docker-sandbox", "The permission lists are the mount list")
 class SandboxPlanTest {
 
@@ -27,6 +28,7 @@ class SandboxPlanTest {
         settings: SandboxSettings = SandboxSettings(),
     ) = SandboxSpec(
         hostFacts = fixtureFacts(),
+        cwd = FIXTURE_PROJECT,
         settings = settings,
         readableDirectories = readable,
         writableDirectories = writable,
@@ -72,30 +74,44 @@ class SandboxPlanTest {
     }
 
     @Test
-    fun `a state or config directory inside the project is skipped, but not silently`() {
-        // Both are only visible at their *host* path (the project mount), while the agent uses
-        // the container's XDG paths: the skip loses the sessions and the config, so it must be
+    fun `a state directory inside the project is skipped, but not silently`() {
+        // The state mount is only visible at its *host* path (the project mount), while the
+        // agent writes to the container's XDG path: the skip loses the sessions, so it must be
         // a typed warning instead of a silent omission.
         val stateDir = "$FIXTURE_PROJECT/state"
-        val configDir = "$FIXTURE_PROJECT/.config/ddr-acp-agent"
         val resolved = plan(
             SandboxSpec(
-                hostFacts = fixtureFacts(configDir = configDir),
+                hostFacts = fixtureFacts(),
+                cwd = FIXTURE_PROJECT,
                 settings = SandboxSettings(stateDir = stateDir),
             ),
-            directories = listOf(stateDir, configDir),
+            directories = listOf(stateDir),
         )
         assertNull(resolved.stateMount)
-        assertNull(resolved.configMount)
         assertEquals(
             listOf(
                 "skipping session state '$stateDir' - inside the project directory; " +
                         "sessions written in the container are lost with it",
-                "skipping the agent config '$configDir' - inside the project directory; " +
-                        "the container resolves its config from $CONTAINER_CONFIG_DIR instead",
             ),
             resolved.warnings.map { it.message },
         )
+    }
+
+    @Test
+    fun `the config copy is mounted read-write and no host config directory is`() {
+        // Design decision 19: the container reads the supervisor's copy, so the host config
+        // directory (with other profiles and their keys) never enters the container.
+        val copyDir = "$FIXTURE_STATE_DIR/config-copy"
+        val resolved = plan(
+            SandboxSpec(
+                hostFacts = fixtureFacts(),
+                cwd = FIXTURE_PROJECT,
+                configCopyDir = copyDir,
+            ),
+            directories = listOf(copyDir),
+        )
+        assertEquals(BindMount(copyDir, CONTAINER_CONFIG_DIR), resolved.configMount)
+        assertTrue(resolved.configMount?.readOnly == false, "the copy is read-write so the agent can consume the key")
     }
 
     @Test

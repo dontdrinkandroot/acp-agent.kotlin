@@ -1,11 +1,23 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
 import net.dontdrinkandroot.acpagent.config.parseAgentArguments
+import net.dontdrinkandroot.acpagent.tools.*
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
+
+/**
+ * The arguments the supervisor adds on top of the forwarded ones: the container has one
+ * namespace shared by the agent and every command, so Docker's default seccomp profile (and,
+ * on Ubuntu 24.04, AppArmor) would deny the namespaces an inner sandbox needs. The flag is a
+ * startup argument, visible in `ps` and in the wrapper, and the only way to turn the layer off.
+ * `--consume-api-key` makes the agent delete the key file of the private config copy right after
+ * loading it, so no process inside the container can read it afterwards.
+ */
+private val SUPERVISOR_AGENT_ARGUMENTS = listOf("--no-inner-sandbox", "--consume-api-key")
 
 /**
  * The sandbox supervisor: resolves the plan, composes `docker run`, and relays ACP over the
@@ -14,13 +26,16 @@ import kotlin.system.exitProcess
  * there.
  *
  * Lifecycle: stdin EOF half-closes the container's stdin (never kills it), so the agent's
- * shutdown flush can finish; SIGTERM/SIGINT are forwarded; `--rm` reaps the container; the
- * mask temp file is removed; the agent's exit code is propagated.
+ * shutdown flush can finish; SIGTERM/SIGINT are forwarded; `--rm` reaps the container; the mask
+ * artifacts and the private config copy are removed; the agent's exit code is propagated.
  */
 public fun main(args: Array<String>) {
     val exitCode = runSandbox(args.toList(), System.getenv(), Path.of("").toAbsolutePath())
     exitProcess(exitCode)
 }
+
+/** The mask artifacts: one empty file, one empty directory, and the temporary area holding them. */
+private class MaskArtifacts(val file: String?, val directory: String?, val area: Path?)
 
 /**
  * Runs one sandboxed agent session. Split from [main] so the wiring is testable through the
@@ -42,22 +57,44 @@ internal fun runSandbox(args: List<String>, env: Map<String, String>, cwd: Path)
         return 127
     }
 
-    val home = Path.of(System.getProperty("user.home"))
-    // The mask is only needed when the project actually has a .env.local: creating a temp file
-    // on every start would fail spuriously on a host without a writable tmpdir.
-    val envLocalExists = Files.isRegularFile(cwd.resolve(".env.local"))
-    val maskFile = if (envLocalExists) {
-        runCatching { Files.createTempFile("acp-agent-env-local-mask", ".empty") }
-            .getOrElse { failure ->
-                System.err.println("acp-agent-sandbox: cannot create the .env.local mask file: ${failure.message}")
-                return 1
-            }
-    } else {
-        null
-    }
-
+    var artifacts: MaskArtifacts = MaskArtifacts(null, null, null)
+    var configCopy: Path? = null
     try {
-        val spec = loadSandboxSpec(env, home, cwd, arguments, maskFile?.toString(), args)
+        val loaded = loadSandboxSpec(env, envHome(), cwd, arguments, args + SUPERVISOR_AGENT_ARGUMENTS)
+        val walkRoots = listOf(cwd.toAbsolutePath().toString()) +
+                loaded.spec.readableDirectories + loaded.spec.writableDirectories
+        val excluded = try {
+            walkExcludedPaths(
+                roots = walkRoots,
+                exclusions = FileAccessExclusions.create(
+                    cwd = cwd.toAbsolutePath().toString(),
+                    readableDirectories = loaded.spec.readableDirectories,
+                    writableDirectories = loaded.spec.writableDirectories,
+                ),
+            )
+        } catch (e: ExclusionWalkException) {
+            throw SandboxException(e.message ?: "the exclusion walk failed", e)
+        }
+        artifacts = prepareMaskArtifacts(excluded)
+        configCopy = materializeConfigCopy(loaded.sources, arguments.configFileName)?.let { Path.of(it) }
+        val spec = loaded.spec.copy(
+            excludedEntries = excluded.map { entry ->
+                ExcludedEntry(
+                    path = entry.path,
+                    kind = when (entry.kind) {
+                        GlobEntryKind.FILE -> ExcludedEntryKind.FILE
+                        GlobEntryKind.DIRECTORY -> ExcludedEntryKind.DIRECTORY
+                    },
+                    axis = when (entry.axis) {
+                        AccessAxis.READ -> ExcludedEntryAxis.READ
+                        AccessAxis.WRITE -> ExcludedEntryAxis.WRITE
+                    },
+                )
+            },
+            maskFile = artifacts.file,
+            maskDirectory = artifacts.directory,
+            configCopyDir = configCopy?.toString(),
+        )
         val plan = resolveSandboxPlan(spec)
         plan.warnings.forEach { System.err.println("acp-agent-sandbox: ${it.message}") }
         return try {
@@ -70,8 +107,47 @@ internal fun runSandbox(args: List<String>, env: Map<String, String>, cwd: Path)
         System.err.println("acp-agent-sandbox: ${e.message}")
         return 1
     } finally {
-        maskFile?.let { runCatching { Files.deleteIfExists(it) } }
+        artifacts.area?.let { runCatching { deleteRecursively(it) } }
+        configCopy?.let { runCatching { deleteRecursively(it) } }
     }
+}
+
+/** The supervisor's own home, resolved like the agent's (`user.home` is `$HOME` on Linux). */
+private fun envHome(): Path = Path.of(System.getProperty("user.home"))
+
+/**
+ * Creates the two mask artifacts only when the walk needs them: one empty regular file (bound
+ * read-only over a read-axis file) and one empty directory (bound read-only over a read-axis
+ * directory). A single artifact serves many destinations, so the mask count costs argv length,
+ * not files. A run without excluded entries creates nothing.
+ */
+private fun prepareMaskArtifacts(excluded: List<ExcludedPath>): MaskArtifacts {
+    val needsFile = excluded.any { it.axis == AccessAxis.READ && it.kind == GlobEntryKind.FILE }
+    val needsDirectory = excluded.any { it.axis == AccessAxis.READ && it.kind == GlobEntryKind.DIRECTORY }
+    if (!needsFile && !needsDirectory) return MaskArtifacts(null, null, null)
+    val area = Files.createTempDirectory("acp-agent-masks")
+    val file = if (needsFile) {
+        area.resolve("empty-file").also {
+            Files.createFile(it, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        }
+    } else {
+        null
+    }
+    val directory = if (needsDirectory) {
+        area.resolve("empty-directory").also {
+            Files.createDirectory(
+                it,
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x"))
+            )
+        }
+    } else {
+        null
+    }
+    return MaskArtifacts(file?.toString(), directory?.toString(), area)
+}
+
+private fun deleteRecursively(directory: Path) {
+    Files.walk(directory).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
 }
 
 /** `docker` from `PATH` (first executable regular file), or null. */

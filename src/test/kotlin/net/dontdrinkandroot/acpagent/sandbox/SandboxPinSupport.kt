@@ -1,6 +1,8 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.mounts.GitIdentity
+import net.dontdrinkandroot.acpagent.mounts.HostFacts
 
 const val FIXTURE_PROJECT = "/fixtures/project"
 const val FIXTURE_HOME = "/fixtures/home"
@@ -19,13 +21,11 @@ val FIXTURE_FACTS = fixtureFacts()
 
 /**
  * Builds fixture host facts. The XDG roots and the config directory derive from [home] (like
- * the shell launcher's `${XDG_*:-$HOME/...}` fallbacks and the agent's own config resolver),
- * so a row changing the home gets matching defaults - a `copy(home = ...)` would keep the old
- * derived values.
+ * the agent's own config resolver), so a row changing the home gets matching defaults - a
+ * `copy(home = ...)` would keep the old derived values.
  */
 fun fixtureFacts(
     home: String = FIXTURE_HOME,
-    cwd: String = FIXTURE_PROJECT,
     xdgCacheHome: String = "$home/.cache",
     xdgDataHome: String = "$home/.local/share",
     xdgStateHome: String = "$home/.local/state",
@@ -33,10 +33,10 @@ fun fixtureFacts(
     timeZone: String? = null,
     gitIdentity: GitIdentity? = null,
     toolEnv: Map<String, String> = emptyMap(),
+    path: String = "/fixtures/bin:/usr/bin:/bin",
 ) = HostFacts(
     uid = EXPECTED_UID,
     gid = EXPECTED_GID,
-    cwd = cwd,
     home = home,
     xdgCacheHome = xdgCacheHome,
     xdgDataHome = xdgDataHome,
@@ -46,15 +46,20 @@ fun fixtureFacts(
     timeZone = timeZone,
     gitIdentity = gitIdentity,
     toolEnv = toolEnv,
+    path = path,
 )
 
 class PinCase(
     val name: String,
+    /** The launch directory (also the session cwd by assumption). */
+    val cwd: String = FIXTURE_PROJECT,
     val spec: SandboxSpec,
     /** Fixture directories (fixture-space absolute paths) the row's input assumes. */
     val fixtureDirectories: List<String> = emptyList(),
     /** Fixture files created empty; parent directories are created as needed. */
     val fixtureFiles: List<String> = emptyList(),
+    /** Fixture symbolic links, target by link path. */
+    val fixtureSymbolicLinks: Map<String, String> = emptyMap(),
     val checks: ArgvExpectations.() -> Unit,
 )
 

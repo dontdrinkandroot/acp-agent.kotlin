@@ -77,6 +77,12 @@ internal data class InfoSnapshot(
      * symlink, in which case the dump must show the path the trust checks use.
      */
     val scratchDir: String,
+    /**
+     * The inner sandbox's state as `/info` reports it: `active (bubblewrap 0.11.1)`,
+     * `disabled (--no-inner-sandbox)` or `unavailable (<cause>)`. Resolved when the reply is
+     * assembled, so the answer is never unknown.
+     */
+    val innerSandbox: String,
     /** Text the invocation discarded (everything after the command), empty when none. */
     val discardedText: String = "",
 )
@@ -113,6 +119,7 @@ internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     appendLine("- FS proxy: ${onOff(config.fsProxyEnabled)}")
     appendLine("- MCP trust annotations: ${onOff(config.mcpTrustAnnotations)}")
     appendLine("- Bash timeout: ${config.bashTimeoutSeconds}s")
+    appendLine("- Inner sandbox: ${oneLine(snapshot.innerSandbox)}")
     appendLine("- Max turn requests: ${config.maxTurnRequests}")
     appendLine("- Web fetch private: ${onOff(config.webFetchAllowPrivate)}")
     appendLine(

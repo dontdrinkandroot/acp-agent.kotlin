@@ -59,8 +59,12 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   `previous_response_id`, `include`, `reasoning.context` (`llm-streaming`).
 - **The system prompt is a cached prefix.** Caches match a prefix, so a head change re-bills the
   conversation and can re-route OpenRouter's sticky provider (no `session_id` is sent). Durable
-  inputs only - build, cwd, date, AGENTS.md, `.ai/run.json`, tiers - in stable order; per-turn
-  facts (mode, tools, plan) go into the conversation (`system-prompt`).
+  inputs only - build, cwd, date, the configured sandbox mode, AGENTS.md, `.ai/run.json`, tiers -
+  in stable order; per-turn facts (mode, tools, plan) go into the conversation (`system-prompt`).
+- **The inner sandbox is not a permission mechanism.** It bounds what a command can *see* (a
+  whitelisted mount view, a rebuilt environment), never who may run what: the permission decision
+  stays agent-side and precedes execution. A command the user approved runs with the reach it
+  would have had in the container; kernel hardening and network isolation are non-goals (`inner-sandbox`).
 - **No session-record migration.** An old-dialect record decodes but fails at its first turn; do
   not add a compat shim (`session-lifecycle`).
 
@@ -116,16 +120,27 @@ here** - they are rendered into the system prompt from `<cwd>/.ai/run.json` per 
 the source of truth; manage them with the `*_run_config` tools, and read the assembled prompt
 with `system_prompt` (`agent/SystemPromptDump.kt`).
 
-Launch paths (checked in, the only supported ones; the only argument is `--profile <name>`,
-everything else comes from the selected `config.json`):
+Launch paths (checked in, the only supported ones; the arguments are `--profile <name>`,
+`--no-inner-sandbox` and `--consume-api-key`, everything else comes from the selected
+`config.json`):
 
-- `bin/acp-agent` — direct (no sandbox): `installDist`, then execs the agent
-- `bin/acp-agent-sandbox` — `installDist`, ensures the image (`--rebuild` forces a local build, a
-  manual `docker pull` updates it; the wrapper never pulls), then execs the supervisor, which
-  relays the container's stdio byte-for-byte
+- `bin/build-agent` — `installDist`, then installs the result as a new, immutable release under
+  `dist/agent/<label>/` and flips the `current` symlink atomically. The only builder; rerun it
+  after changing the sources (run configuration `install_agent`).
+- `bin/acp-agent` — direct: resolves, leases and execs the installed release; never builds. Its
+  `bash`/`run` commands run inside the **inner sandbox** (a per-command `bwrap` mount view;
+  `--no-inner-sandbox` turns it off).
+- `bin/acp-agent-sandbox` — same resolve+lease, then ensures the image (`--rebuild` forces a local
+  build, a manual `docker pull` updates it; the wrapper never pulls) and execs the supervisor, which
+  relays the container's stdio byte-for-byte and starts the containerized agent with
+  `--no-inner-sandbox --consume-api-key` (inside the container the outer sandbox is the
+  boundary, and Docker's seccomp profile denies bwrap's namespace flags).
 
-Docker is resolved from `PATH` everywhere; an IDE-inherited `PATH` without docker is a hard
-failure.
+The wrappers share `bin/agent-install.sh` (install root, resolve, PID lease, install, prune). A
+launch without an installed release fails naming `./bin/build-agent`.
+
+Docker and `bwrap` are resolved from `PATH`; an inherited `PATH` without them is a hard,
+named failure (`docker CLI not found on PATH` / `The inner sandbox cannot be used`).
 
 **Shutdown**: `runAgent` waits for `Transport.State.CLOSED`, then cancels pending incoming
 requests, flushes live sessions (`persistAllSessions`), then closes the protocol - deliberately
@@ -158,13 +173,19 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
 - `agent/` - the session: record/store, state, mode machine, prompt runner, tool-call executor,
   system prompt, permission policy, replay, `/info`.
 - `mcp/` - MCP consumption (stdio, streamable HTTP, classic SSE) and tool bridging.
-- `sandbox/` - the supervisor: host facts -> typed plan -> argv composition.
+- `mounts/` - the mode-neutral mount inputs both sandboxes render (host facts, host probes, the
+  tool-cache table + validation, Gradle leaf resolution, Android SDK).
+- `sandbox/` - the container supervisor: plan input -> typed plan -> `docker run` argv, the
+  exclusion masks and the private config copy.
 - `tools/` - the tool set + `ToolRegistry`/`ToolCatalog`, `FileStore`, walkers, caps, exclusion
-  and diff policies.
+  and diff policies; the inner sandbox (`InnerSandboxView` composer, `CommandSandbox` probe,
+  `CommandRunner` spawn seam, `ExclusionWalk`, `SessionTempDirectory`).
 - `src/test/.../sandbox/` - argv pin table (`SandboxPinRows`), plan/fail-loudly/supervisor/
   Dockerfile tests, `FakeDocker`; `src/test/.../e2e/` - the black-box harness and its mocks;
-  `src/test/.../spec/` - `SpecPinsTest`, the gate over the OpenSpec pin index.
-- `bin/`, `build-docker`, `Dockerfile` - launch wrappers, local image build, multi-stage image.
+  `src/test/.../launcher/` - the wrapper and install/prune contract; `src/test/.../spec/` -
+  `SpecPinsTest`, the gate over the OpenSpec pin index.
+- `bin/`, `build-docker`, `Dockerfile` - launch wrappers and the install helper, local image
+  build, multi-stage image. Installs land in the gitignored `dist/agent/`.
 - `schemas/` - the published draft-07 JSON Schemas of `config.json` and the project overlay,
   referenced from the files via a `$schema` directive and gated against both parsers by
   `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
@@ -210,7 +231,8 @@ archive first, then repoint.
 ## Behaviour map
 
 - **Runtime** - `agent-process` (startup, capabilities, `/info`, shutdown), `configuration`
-  (files, profiles, parser, key file, XDG, overlay), `docker-sandbox` (relay, mounts, hardening).
+  (files, profiles, parser, key file, XDG, overlay), `docker-sandbox` (relay, mounts, hardening),
+  `inner-sandbox` (the per-command view in a direct run, its environment, its unavailability).
 - **Sessions** - `session-lifecycle` (create/cwd gate, record, replay, list, title, pairing, end),
   `agent-turn` (budget, wind-down, abnormal completions, repeat guard, cancellation),
   `system-prompt`, `prompt-content`.
@@ -248,16 +270,31 @@ against fixture facts (`uid=1001`, `/fixtures/...`; `FixtureProbes`, no host I/O
 of the environment surface - argv changes are features, not test fixes (`SandboxPlanTest`,
 `SandboxFailLoudlyTest`, `SandboxSupervisorTest`, `DockerfileBuildInputsTest` around it).
 
+**Inner-sandbox pin**: `InnerSandboxView`'s composition is pinned the same way -
+`InnerSandboxArgvPinTest` holds rows per mount kind, one per namespace flag, one for the mount
+order (shallowest destination first, the rank deciding ties, masks last) and the negative
+closure "no environment variable selects a mode"; `InnerSandboxViewTest` covers the semantics
+on a real fixture tree, `CommandSandboxTest` the probe with a fake helper on a private `PATH`.
+
 **e2e change policy**: e2e scenarios pin the **wire contract** - protocol flow, security
 boundaries, session/replay semantics - not internal orchestration (call counts, mock filler, chunk
 splits). A behavioral change may need an assertion update: same commit, one-line comment, a pin of
 equal strength; an e2e failure without a behavioral change is a test-design smell. Prefer
 effect-based assertions ("load makes no LLM calls") over exact counts.
 
+**Inner sandbox in e2e**: the harness disables the layer (`E2eAgentTest.agentArguments()` returns
+`--no-inner-sandbox`) because the suite must test the agent, not the host's namespace permissions.
+`E2eInnerSandboxTest` overrides it and skips (stating the reason) when no usable `bwrap` exists or
+the test already runs inside a user namespace; a nested sandbox is not supported.
+
 **Manual validation** (outside the run configurations): `lint_scripts` for `bash -n` +
 `shellcheck` on the wrappers and `build-docker`; then smoke-test both launch paths by piping an
 `initialize` request into them (keep stdin open briefly) with the key file in place. Client-side
-rendering (`/info`, tool-call titles) is verified by hand in the JetBrains client.
+rendering (`/info`, tool-call titles) is verified by hand in the JetBrains client. For the inner
+sandbox, run one real `run` of the `compile` configuration and compare it with a
+`--no-inner-sandbox` start - it shows whether the host's toolchain lives inside the view (a
+`~/.sdkman`/`~/.nvm`/`/opt/jdk` toolchain needs a tier) and what the per-command cold Gradle
+daemon costs.
 
 **ACP SDK upgrade checklist** (`com.agentclientprotocol:acp`): read the release notes and
 re-verify against the resolved sources (`sources` unpacks `acp-jvm-<version>/`): (1)
@@ -290,6 +327,13 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
   the session store reuses the instance.
 - **Stale e2e binary**: a single test run from the IDE against an old `installDist` validates
   stale sources - re-link first.
+- **A build must never rewrite the files a running agent loads classes from.** Classes load from
+  `lib/*.jar` lazily, so a jar replaced under a running JVM turns its next still-unloaded class into
+  a `NoClassDefFoundError` naming the class in internal form
+  (`net/…/agent/AgentSessionImpl$prompt$2$2` is the cancelled-turn persist lambda) - surfaced as
+  `-32603`, cached for that JVM's life. Hence the split: `test`/`installDist` own `build/install/`
+  (which nothing long-lived runs from), the wrappers exec an immutable `dist/agent/` release leased
+  by PID, and only `bin/build-agent` installs. Keep a launch path build-free.
 - **One file-selection grammar** (`tools/GlobGrammar.kt`) serves `grep`'s filter, `glob`'s
   `pattern` and the `.aiignore` rules (`GlobPattern.verdict`, a rule verdict next to `selects`).
   Candidates are the root-relative path plus the cwd-relative one when the root lies inside it; a
@@ -319,6 +363,24 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile`, `openspec/**` and `schemas/**` do).
+- **The inner sandbox composes per command, never per turn.** `composeInnerSandboxView`
+  (`tools/InnerSandboxView.kt`) is pure and must stay free of host writes; the walk builds its *own*
+  `FileAccessExclusions` (a per-turn instance would replay the turn's cached verdicts and
+  break the "a rule edit applies from the next command" cadence). Nothing is created at
+  composition time: `<state dir>/empty-mask` and `<scratch>/tmp/<sessionId>` are prepared by
+  session assembly, and a missing one fails the command naming the path. Masks are composed last
+  and only ever cover entries that exist; a mask's source must never be a bound path (the state
+  directory is masked, the scratch directory is not - that is why `empty-mask` lives in the
+  state directory).
+- **The command view is a whitelist, so it fails closed.** A cwd that is the home directory or an
+  ancestor of it is refused by name (its bind would re-expose `~/.ssh` and friends); a missing
+  mount source, a broken `.aiignore`, an unreadable directory or the 100,000-directory bound all
+  fail the command instead of widening or narrowing the view silently. `--no-inner-sandbox` is
+  the only escape and it is a startup argument - never an env variable.
+- **`ToolContext.commandRunner` has no default** (like `fileExclusions`): a construction path that
+  forgot it must not silently spawn unsandboxed. `DirectCommandRunner` is the disabled mode's
+  behavior, `SandboxedCommandRunner` composes the view per call; both use `shellArgv`, so the
+  positional-parameter channel of `run` cannot drift between the modes.
 - **Sandbox test fixtures live under `build/`** (never `/tmp` or `/home/dev` - covered roots the
   mount skip policy prunes, and `/home/dev` exists only in the container).
 - **Gradle build cache can report a false green**: a `FROM-CACHE`/`UP-TO-DATE` run right after a

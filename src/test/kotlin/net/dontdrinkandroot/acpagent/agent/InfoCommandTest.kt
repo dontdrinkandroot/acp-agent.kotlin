@@ -8,6 +8,7 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("inner-sandbox", "The state is reported by /info")
 class InfoCommandTest {
 
     private fun config() = Config(
@@ -32,6 +33,7 @@ class InfoCommandTest {
         reasoning = "high",
         provider = "auto",
         scratchDir = "/tmp/scratch",
+        innerSandbox = "active (bubblewrap 0.11.1)",
         discardedText = discardedText,
     )
 
@@ -112,6 +114,7 @@ class InfoCommandTest {
             "- FS proxy: on",
             "- MCP trust annotations: on",
             "- Bash timeout: 600s",
+            "- Inner sandbox: active (bubblewrap 0.11.1)",
             "- Max turn requests: 100",
             "- Web fetch private: off",
             "- AGENTS.md budget: 500 lines / 48 KiB",

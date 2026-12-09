@@ -1,8 +1,8 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The `docker run` composition pin: every [SandboxPins] row is resolved (fixture host facts,
@@ -14,7 +14,8 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 @Pins("docker-sandbox", "Host networking is the default")
 @Pins("docker-sandbox", "Host tool caches are shared at their own paths")
 @Pins("docker-sandbox", "Only host facts, never agent configuration, are forwarded")
-@Pins("docker-sandbox", "Session state and configuration are shared the same way the agent reads them")
+@Pins("docker-sandbox", "Session state is shared read-write")
+@Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 @Pins("docker-sandbox", "The Android SDK is mounted only when it is real")
 @Pins("docker-sandbox", "The container home is a private overlay")
 @Pins("docker-sandbox", "The container is hardened")
@@ -30,7 +31,14 @@ class SandboxCompositionPinTest {
                 pin.checks(
                     ArgvExpectations(
                         composeDockerInvocation(
-                            resolveSandboxPlan(pin.spec, FixtureProbes(pin.fixtureDirectories, pin.fixtureFiles)),
+                            resolveSandboxPlan(
+                                pin.spec,
+                                FixtureProbes(
+                                    pin.fixtureDirectories,
+                                    pin.fixtureFiles,
+                                    symbolicLinks = pin.fixtureSymbolicLinks
+                                ),
+                            ),
                         ),
                     ),
                 )

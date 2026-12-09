@@ -1,12 +1,20 @@
 #!/bin/bash
-# Direct entry point (no sandbox): build the JVM distribution from this checkout and exec the
-# agent. The embedded Gradle output goes to stderr - stdout is the ACP NDJSON stream.
+# Direct entry point: execs the installed release of the agent. It never builds - run
+# ./bin/build-agent after changing the sources, which installs a new release without touching the
+# one a running agent may still be loading classes from. Its `bash`/`run` commands execute inside
+# the inner sandbox unless `--no-inner-sandbox` is passed; everything else comes from the selected
+# config.json. Nothing but the protocol may reach stdout.
 set -euo pipefail
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
 
-printf '%s\n' 'Building agent (installDist)...' >&2
-(cd "$repo_root" && ./gradlew --no-daemon --quiet --console=plain installDist) >&2
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=agent-install.sh
+. "$script_dir/agent-install.sh"
+install_root=$(agent_install_root "$repo_root")
+if ! release=$(agent_lease_current "$install_root" acp-agent); then
+    exit 1
+fi
 
-exec "$repo_root/build/install/acp-agent/bin/acp-agent" "$@"
+exec "$release/bin/acp-agent" "$@"

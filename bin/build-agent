@@ -1,0 +1,26 @@
+#!/bin/bash
+# Installs a release of the agent for the launch wrappers: builds the distribution, copies it into
+# dist/agent/<label>/ (never touching an existing release), flips `current` atomically and prunes
+# superseded, unleased releases. Launching never builds - run this after changing the sources.
+set -euo pipefail
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
+
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=agent-install.sh
+. "$script_dir/agent-install.sh"
+install_root=$(agent_install_root "$repo_root")
+mkdir -p "$install_root"
+
+printf '%s\n' 'Building agent (installDist)...' >&2
+(cd "$repo_root" && ./gradlew --no-daemon --quiet --console=plain installDist) >&2
+
+exec 9>"$install_root/.lock"
+flock -x 9
+release=$(agent_install_release "$install_root" "$repo_root/build/install/acp-agent" "$(date -u +%Y%m%dT%H%M%SZ)")
+agent_prune_releases "$install_root"
+flock -u 9
+exec 9>&-
+
+printf "Installed agent release '%s' into %s\n" "${release##*/}" "$install_root"

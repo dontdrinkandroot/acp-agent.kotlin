@@ -26,6 +26,7 @@ class UpdatePlanToolTest {
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
         fileExclusions = testExclusions("/tmp"),
+        commandRunner = DirectCommandRunner("/tmp", 600),
     )
 
     @Test
@@ -53,6 +54,7 @@ class UpdatePlanToolTest {
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 600),
             updatePlan = { received = it },
         )
         val result = tool.execute(
@@ -92,6 +94,7 @@ class UpdatePlanToolTest {
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 600),
             updatePlan = { emitted = true },
         )
         val result = tool.execute(
@@ -119,6 +122,7 @@ class UpdatePlanToolTest {
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 600),
             updatePlan = { emitted = true },
         )
         val result = tool.execute(
@@ -145,6 +149,7 @@ class UpdatePlanToolTest {
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 600),
         )
         for (entry in listOf(
             buildJsonObject {
@@ -170,6 +175,7 @@ class UpdatePlanToolTest {
             clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
             sessionId = com.agentclientprotocol.model.SessionId("sess_plantool000001"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 600),
         )
         val result = tool.execute(buildJsonObject { }, context)
         assertTrue(result.isError)

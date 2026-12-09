@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+@Pins("system-prompt", "The command view is stated in one line")
 @Pins("system-prompt", "Excluded files are announced with their escape hatch")
 @Pins("system-prompt", "Project instructions are injected as a dedicated section")
 @Pins("system-prompt", "Run configurations are listed with name, command and description")
@@ -195,8 +196,13 @@ class SystemPromptTest {
         val builder = SystemPromptBuilder(cwd, { "2026-09-03" })
         val withoutRules = builder.build(null)
         assertTrue(withoutRules.contains("## Excluded files"), withoutRules)
+        assertTrue(withoutRules.contains("## Shell commands"), "the command view line is part of the same prefix")
         java.io.File(cwd, ".aiignore").writeText("build/\n")
-        assertEquals(withoutRules, builder.build(null), "a rule edit must not change a byte of the prompt prefix")
+        assertEquals(
+            withoutRules,
+            builder.build(null),
+            "a rule edit must not change a byte of the prompt prefix - the command view line included",
+        )
     }
 
     @Test
@@ -249,6 +255,35 @@ class SystemPromptTest {
     fun `trusted paths section is omitted when no tier is configured`() {
         val prompt = builder.build(null)
         assertTrue(!prompt.contains("Trusted paths"), prompt)
+    }
+
+    @Test
+    fun `the command view is stated in one line and only when it is active`() {
+        val active = builder.build(null)
+        assertTrue(active.contains("## Shell commands"), active)
+        assertTrue(
+            active.contains(
+                "Shell commands see the working directory, the trusted paths and the tool caches",
+            ),
+            active,
+        )
+        assertTrue(active.contains("host-private paths are not part of that view"), active)
+        // No mechanism, no helper, no mount operation, no list of hidden paths.
+        listOf("bwrap", "bubblewrap", "--bind", "--tmpfs", ".ssh", ".env", "openrouter").forEach { leak ->
+            assertTrue(!active.contains(leak), "the line must name no mechanism or hidden path, found '$leak'")
+        }
+        val disabled = SystemPromptBuilder("/project", { "2026-09-03" }, commandViewActive = false).build(null)
+        assertTrue(!disabled.contains("## Shell commands"), disabled)
+        assertTrue(!disabled.contains("Shell commands see"), "a disabled layer must state nothing, not the opposite")
+    }
+
+    @Test
+    fun `the command view line is not dropped on a tier-free project`() {
+        // Its own section: the trusted-paths section renders nothing without a configured tier,
+        // and folding would lose the statement exactly where the cwd is all a command sees.
+        val prompt = builder.build(null)
+        assertTrue(!prompt.contains("## Trusted paths"), prompt)
+        assertTrue(prompt.contains("## Shell commands"), prompt)
     }
 
     @Test

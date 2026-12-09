@@ -50,14 +50,14 @@ edits your project, runs commands, and talks to LLMs via
 ## Requirements
 
 - **Docker variant (recommended)**: Docker, a JDK 25 and an OpenRouter API key. The
-  image ships the agent runtime and its toolchain, but the sandbox entry point builds
-  the JVM distribution from this checkout and runs the supervisor locally - so the
-  host needs `git` and the Gradle wrapper's JDK 25, and the IDE's `PATH` must carry
-  `java` and `docker` (the wrapper and the supervisor both resolve them from `PATH`).
-  Run `./bin/acp-agent-sandbox` once from a shell so the first IDE launch does not
-  sit through a cold build.
-- **Direct variant**: JDK 25 (both entry points build the distribution via the Gradle
-  wrapper first, so a JRE is not enough) and an OpenRouter API key.
+  image ships the agent runtime and its toolchain; the sandbox entry point runs the
+  supervisor from an installed release of *this checkout*, so install one with
+  `./bin/build-agent` first (and again after changing the sources). The host needs a
+  JDK 25 for that install, and the IDE's `PATH` must carry `java` (the generated start
+  script resolves it) and `docker` (the wrapper and the supervisor resolve it). Starting
+  the agent never builds, so the first IDE launch is immediate.
+- **Direct variant**: a Java 25 runtime to run an installed release, a JDK 25 only to
+  install one, and an OpenRouter API key.
 
 ## Quick start
 
@@ -67,17 +67,27 @@ edits your project, runs commands, and talks to LLMs via
 mkdir -p ~/.config/ddr-acp-agent
 printf '%s\n' "sk-or-..." >~/.config/ddr-acp-agent/openrouter.key
 chmod 600 ~/.config/ddr-acp-agent/openrouter.key
+/path/to/acp-agent/bin/build-agent  # install the agent once (repeat after changing sources)
 /path/to/acp-agent/bin/acp-agent-sandbox
 ```
 
 The key never travels through the environment. It lives in your config
-directory (default `~/.config/ddr-acp-agent`), which the sandbox mounts
-read-only at the container's own `$XDG_CONFIG_HOME/ddr-acp-agent` — so
-the same `config.json`/`openrouter.key` work for the direct and the sandboxed
-variant. The supervisor has no key logic: the agent resolves the file, the
-supervisor only mounts the directory.
+directory (default `~/.config/ddr-acp-agent`); the supervisor does not mount that
+directory, it materializes a **private copy** — the config file you selected, the
+profile file and the resolved key — into a temporary directory and mounts *that*
+read-write at the container's own `$XDG_CONFIG_HOME/ddr-acp-agent`. The containerized
+agent is started with `--consume-api-key`, which deletes the key file right after
+loading it (a key that cannot be removed fails the start), and the supervisor removes
+the whole copy when the container exits. So no process inside the container — a
+`bash` command included — can read the key. Everything else your host config directory
+holds (other profiles and their keys, backups) never enters the container. The same
+`config.json`/`openrouter.key` work for the direct and the sandboxed variant.
 
-The sandbox entry point builds the JVM distribution, then makes sure
+One limit: only a key *inside* the config directory can be carried into the copy, so a
+custom `openRouter.apiKeyFile` pointing elsewhere stays unresolvable under the docker
+sandbox (it always was). The direct variant reads it normally.
+
+The sandbox entry point runs the installed agent release, then makes sure
 `ghcr.io/dontdrinkandroot/acp-agent:latest` exists: it runs `docker image inspect`
 and builds the image locally via `./build-docker` when it is missing (or when you
 pass `--rebuild`). It **never pulls** — update the upstream image with a manual
@@ -144,11 +154,61 @@ value}]}` SSE form.)
 mkdir -p ~/.config/ddr-acp-agent
 printf '%s\n' "sk-or-..." >~/.config/ddr-acp-agent/openrouter.key
 chmod 600 ~/.config/ddr-acp-agent/openrouter.key
+/path/to/acp-agent/bin/build-agent  # install the agent once (repeat after changing sources)
 /path/to/acp-agent/bin/acp-agent
 ```
 
-The entry point always runs `installDist` (the first run downloads dependencies),
-then execs the agent from `build/install/acp-agent/bin/acp-agent`.
+Starting and installing are separate: `bin/build-agent` builds the distribution and installs
+it as a new, immutable release under `dist/agent/` (flipping the `current` symlink), and the
+entry points only resolve, lease and exec that release. So an IDE launch never waits for
+Gradle, and a build during a running session cannot change the classes that session still
+loads - a rewritten jar would otherwise surface as an internal error after the next class
+lookup. Superseded releases are pruned once no launcher uses them; a launch without an
+installed release fails naming `./bin/build-agent`.
+
+#### The inner sandbox (default in a direct run)
+
+Without a container there is no outer boundary, so `bash` and `run` execute inside a
+per-command **mount sandbox** built with `bwrap` from `PATH` (bubblewrap 0.7.0 or newer):
+every command gets an empty filesystem root rebuilt from the system directories, `/sys`,
+a fresh `/proc` in its own PID namespace, a private IPC namespace, the minimal `/dev`, a **private home that holds no
+host files**, the session's own `/tmp`, the project, the
+configured tiers, the agent's scratch directory and the shared tool caches (with a private
+Gradle home whose cache leaves are shared). A command therefore reaches neither
+`~/.ssh`, `~/.aws`, `~/.gnupg`, the browser profiles, the SSH agent socket nor the API key
+file — and it cannot write into the agent's state directory.
+
+- **The exclusion policy bounds the shell too.** A `.env*.local` or an `.aiignore` target in
+  the project or a tier is masked at any depth: a file reads empty and refuses a write, a
+  directory is empty and read-only, and the policy files (`.aiignore`, `.ai/run.json`,
+  `.ai/ddr-acp-agent.json`) stay readable but read-only. The view is composed per command, so
+  a rule edit or a new secret applies from the next command. Only entries that exist when the
+  command starts can be masked — a `.env*.local` the command creates itself is outside the
+  promise (the next command masks it).
+- **The environment is rebuilt**, not inherited: identity, terminal, locale, git identity,
+  cache variables and `PWD` only. A token or `SSH_AUTH_SOCK` in the agent's environment does
+  not reach a command.
+- **The network stays shared** (builds fetch, Gradle's lock handover is a loopback
+  handshake); the IPC namespace is private.
+- **A session whose working directory is your home directory (or an ancestor of it) is
+  refused** by name, because its bind would put the whole home back into the view.
+- **`sandbox.mountCaches: false`** now also disables the cache mounts of the command view, so
+  `false` means no cross-command cache reuse in host mode either.
+
+Failure is loud, never a silent fallback: when `bwrap` is missing or cannot create its
+namespaces, every command fails with the cause, a remedy and the escape, and `/info` reports
+the state. The check runs once per process on first use (the first command or the first
+`/info`) under a bounded timeout.
+
+Prerequisites: install bubblewrap (`apt install bubblewrap`). On Ubuntu 24.04 the default
+AppArmor confinement denies unprivileged user namespaces unless the `bwrap-userns-restrict`
+profile is loaded — a command then fails naming that remedy.
+
+`--no-inner-sandbox` turns the layer off (commands then run directly, with your whole
+environment and filesystem), and `bin/acp-agent-sandbox` always passes it: inside the
+container the outer sandbox is the boundary, and Docker's default seccomp profile denies the
+namespaces `bwrap` needs. `--consume-api-key` is supervisor-internal and valid only together
+with `--no-inner-sandbox`; on its own the agent exits 2 without deleting anything.
 
 ## IDE setup
 
@@ -392,6 +452,14 @@ the agent trusts exactly what is mounted. The supervisor reads the same files
 `permissions.*`; a configured directory that does not exist aborts the sandbox
 (docker cannot mount it).
 
+**Both sandboxes mask the excluded entries.** The supervisor walks the project and the
+tiers at container start with the same policy the file tools use and composes one
+read-only empty mount per read-axis entry (and a read-only bind of itself per write-axis
+policy file); a `.env*.local` in a subdirectory is covered like one at the top level. The
+container has one namespace for its whole lifetime, so its masks are a snapshot taken at
+start — an entry that appears while it runs is masked on the next start. The direct
+variant's command view is composed per command and therefore masks it for the next one.
+
 ### Project overlay
 
 A repository can add its own permission directories without touching the global
@@ -443,29 +511,35 @@ directory the agent is launched in (the same directory `.ai/run.json` lives in).
 
 ### Sandbox settings (`sandbox` group)
 
-The sandbox supervisor reads the `sandbox` group of the same `config.json` (the
-agent ignores it; the project overlay cannot set it). Every key is optional;
-absent means the default.
+The sandbox supervisor reads the `sandbox` group of the same `config.json`; the agent reads
+`mountCaches` from it too, because that switch governs both sandboxes (every other key is
+container-only). The project overlay cannot set any of them. Every key is optional; absent means
+the default.
 
-| Key                 | Default                         | Description                                                                                                                                                                                                                                                                                                                                                        |
-|---------------------|---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `network`           | `host`                          | Docker network. The default `host` shares the host network namespace: this is what makes Gradle's cross-process cache locking work (the lock handover is a loopback UDP ping that does not cross network namespaces, so a bridge-networked container fails with `Timeout waiting to lock` after ~60s), and it lets the container reach host loopback services. Set e.g. `development` to restore isolation — compose service names then resolve again through Docker's embedded DNS. |
-| `stateDir`          | `$XDG_STATE_HOME/ddr-acp-agent` | Host directory for session state (mounted at the container's `~/.local/state/ddr-acp-agent`). Absolute path. Useful when your home is fscrypt-encrypted (see Troubleshooting).                                                                                                                                                                                     |
-| `mountCaches`       | `true`                          | `false` disables sharing host tool caches (uv, cargo, …) into the container. Gradle is special: only its content-addressed cache leaves are shared rw - and only while this is `true` - never the whole `~/.gradle`; the daemon registry/logs and per-version state live in a container-private `.gradle` tmpfs so container and host Gradle daemons never interfere. |
-| `homeVolume`        | *(tmpfs)*                       | Named Docker volume for the container home instead of a tmpfs.                                                                                                                                                                                                                                                                                                      |
-| `extraArgs`         | `[]`                            | Additional `docker run` arguments (a JSON array of literal tokens, never word-split).                                                                                                                                                                                                                                                                                |
-| `capAdd`            | `[]`                            | Linux capabilities to add back (a JSON array, e.g. `["SYS_PTRACE"]`).                                                                                                                                                                                                                                                                                                |
-| `rwRootfs`          | `false`                         | `true` leaves the container rootfs writable.                                                                                                                                                                                                                                                                                                                        |
+| Key           | Default                         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+|---------------|---------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `network`     | `host`                          | Docker network. The default `host` shares the host network namespace: this is what makes Gradle's cross-process cache locking work (the lock handover is a loopback UDP ping that does not cross network namespaces, so a bridge-networked container fails with `Timeout waiting to lock` after ~60s), and it lets the container reach host loopback services. Set e.g. `development` to restore isolation — compose service names then resolve again through Docker's embedded DNS.                      |
+| `stateDir`    | `$XDG_STATE_HOME/ddr-acp-agent` | Host directory for session state (mounted at the container's `~/.local/state/ddr-acp-agent`). Absolute path. Useful when your home is fscrypt-encrypted (see Troubleshooting).                                                                                                                                                                                                                                                                                                                            |
+| `mountCaches` | `true`                          | `false` disables sharing host tool caches (uv, cargo, …) inside a sandbox - the container's mounts *and* the direct variant's command view, so `false` means no cross-command cache reuse in host mode either. Gradle is special in both: only its content-addressed cache leaves are shared rw - and only while this is `true` - never the whole `~/.gradle`; the daemon registry/logs and per-version state live in a private `.gradle` (a container tmpfs, or a per-command tmpfs over the host path). |
+| `homeVolume`  | *(tmpfs)*                       | Named Docker volume for the container home instead of a tmpfs.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `extraArgs`   | `[]`                            | Additional `docker run` arguments (a JSON array of literal tokens, never word-split).                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `capAdd`      | `[]`                            | Linux capabilities to add back (a JSON array, e.g. `["SYS_PTRACE"]`).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `rwRootfs`    | `false`                         | `true` leaves the container rootfs writable.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 Host environment variables that are a *tool's* own configuration still apply and are
-shared into the container: `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `UV_CACHE_DIR`,
+shared into the sandbox: `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `UV_CACHE_DIR`,
 `PIP_CACHE_DIR`, `COMPOSER_CACHE_DIR`, `YARN_CACHE_FOLDER`, `HF_HOME`,
 `NPM_CONFIG_CACHE`, `CARGO_HOME`, `GOMODCACHE`, `NUGET_PACKAGES`, `PUB_CACHE`,
 `PNPM_CONFIG_STORE_DIR`/`PNPM_CONFIG_CACHE_DIR`/`PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE`,
-`KONAN_DATA_DIR`, `GRADLE_USER_HOME`, `UV_LINK_MODE`, plus `TZ` and the git identity.
-Docker itself comes from `PATH` (see Troubleshooting). `scratchDir` keeps its
-sandbox semantics: it is a *container* path, and the container's `/tmp` is a private
-tmpfs, so scratch content is per-container-session.
+`KONAN_DATA_DIR`, `GRADLE_USER_HOME`, `UV_LINK_MODE`, plus `TZ`, the locale and the git
+identity. An unusable value (relative, `/`, a missing directory) fails loudly in both modes.
+Docker itself comes from `PATH` (see Troubleshooting). `stateDir`, `homeVolume`, `extraArgs`,
+`capAdd` and `rwRootfs` are container-only knobs — the direct variant masks its own state
+directory instead of mounting it.
+`scratchDir` keeps its sandbox semantics: under docker it is a *container* path (the
+container's `/tmp` is a private tmpfs, so scratch content is per-container-session); in a
+direct run it is the agent's own `0700` directory, read-write inside the command view, and
+`/tmp` inside the view is the session's own directory under it.
 
 ### Migrating from `ddr-acp-agent-docker`
 
@@ -495,9 +569,15 @@ are standard host facts, not agent config. The option values in `config.json` ar
 with the JSON path). A trailing slash in a permission list entry is normalized
 away, so `/srv/git/` and `/srv/git` name the same mount.
 
-Under the sandbox the API key must sit in the mounted config directory
-(`<config dir>/openrouter.key`, `0600`): `openRouter.apiKeyFile` is resolved
-*inside* the container, so a host path there is unreadable.
+Under the docker sandbox the API key must sit in your host config directory (`<config dir>/openrouter.key`, `0600`),
+because that is all the supervisor copies into
+the container: `openRouter.apiKeyFile` may name it there, but a path outside the directory
+cannot be carried, so it stays unreadable inside the container. The key file itself is
+deleted right after the agent loads it.
+
+**Direct variant:** install `bwrap` (bubblewrap ≥ 0.7.0) — without it every `bash`/`run`
+fails with a named error and `/info` says `unavailable`. Start the agent once with
+`--no-inner-sandbox` if that host cannot run the sandbox (see the Direct section).
 
 ## Sessions
 
@@ -529,9 +609,8 @@ sudo mkdir -p /srv/acp-agent-state && sudo chown "$USER" /srv/acp-agent-state
 **`No OpenRouter API key configured`** — no key resolved. The error lists the
 tried sources: `openRouter.apiKeyFile` in `config.json`, and the default
 `$XDG_CONFIG_HOME/ddr-acp-agent/openrouter.key`. Create that file with mode
-`0600`. Under the docker sandbox the config directory is mounted read-only, so
-the key must live there; a key file outside it is not mounted and therefore
-unreadable inside the container.
+`0600`. Under the docker sandbox only a key inside that config directory is carried
+into the container's private copy; a key file outside it stays unreadable there.
 
 **`API key file … must be owner-only`** — the key file is readable by group or
 others. Run `chmod 600 <file>`.
@@ -539,6 +618,11 @@ others. Run `chmod 600 <file>`.
 **Agent produces no output / connection drops immediately.** The agent speaks
 NDJSON on stdout and logs to stderr; if a wrapper script or environment writes to
 stdout, the protocol breaks. Use the provided entry points as-is.
+
+**`no agent release installed in … - run ./bin/build-agent`.** Launching never builds:
+the entry points exec an installed release, and none is present (or the `current` release
+is incomplete). Install one with `./bin/build-agent` - and rerun it after changing the
+sources, otherwise the IDE keeps starting the last installed release.
 
 **Docker: image missing / stale.** The sandbox entry point never pulls: update with
 `docker pull ghcr.io/dontdrinkandroot/acp-agent:latest`, or build locally with
@@ -548,13 +632,35 @@ stdout, the protocol breaks. Use the provided entry points as-is.
 all resolve docker from `PATH` — launch the IDE from a session where docker is on
 `PATH` (or fix the IDE's environment).
 
+**`The inner sandbox cannot be used`.** A direct run needs `bwrap` on `PATH`
+(bubblewrap ≥ 0.7.0) and a kernel that allows unprivileged user namespaces. The message
+names the cause (missing, too old, namespaces refused, timeout), a remedy and the
+`--no-inner-sandbox` escape; the verdict is cached for the process, so a fixed host needs a
+restart. `/info` reports the same state. On Ubuntu 24.04 load the `bwrap-userns-restrict`
+AppArmor profile (or relax `kernel.apparmor_restrict_unprivileged_userns`).
+
+**A `bash`/`run` command in the project fails with ENOENT for a toolchain** (`~/.sdkman`,
+`~/.nvm`, `/opt/jdk`). The command view only shows the project, the tiers and the tool
+caches; add the version-manager root as a read-only tier in `permissions.readableDirectories`
+(or start with `--no-inner-sandbox`).
+
+**A `run` configuration writes outside the project and now fails.** The `run` tool executes in
+the same view as `bash`: give the target a writable tier.
+
+**A session rooted at your home directory cannot run commands.** Its bind would expose the
+whole home, so the command view refuses it by name — open the project directory, or start with
+`--no-inner-sandbox`.
+
 ## Building from source
 
 ```bash
 ./gradlew build       # compile + unit tests + black-box e2e suite
-./gradlew installDist # produces build/install/acp-agent/bin/{acp-agent,acp-agent-sandbox}
+./bin/build-agent     # install a release into dist/agent (the launch wrappers exec it)
 ./build-docker        # build the container image locally
 ```
+
+`./gradlew installDist` alone only fills `build/install/` (what the test suite launches); the
+wrappers never build, so an installed release under `dist/agent/` is what you actually run.
 
 Requires JDK 25. See [AGENTS.md](AGENTS.md) for the architecture, conventions and
 the full development guide.

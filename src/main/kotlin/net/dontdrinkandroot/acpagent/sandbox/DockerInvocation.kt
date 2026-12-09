@@ -16,7 +16,6 @@ fun composeDockerInvocation(plan: SandboxPlan): List<String> = buildList {
 
     addAll(listOf("--workdir", plan.cwd))
     addMountPart(plan.projectMount)
-    plan.envLocalMask?.let { addMountPart(it) }
     addMountPart(plan.homeMount)
     plan.gradleTmpfs.forEach { addTmpfs(it) }
     plan.gradleVersionTmpfs.forEach { addTmpfs(it) }
@@ -26,6 +25,8 @@ fun composeDockerInvocation(plan: SandboxPlan): List<String> = buildList {
     plan.stateMount?.let { addMountPart(it) }
     plan.configTmpfs?.let { addTmpfs(it) }
     plan.configMount?.let { addMountPart(it) }
+    // The masks are composed last, so a mask always wins over the bind below it.
+    plan.masks.forEach { addMountPart(it) }
 
     if (plan.readOnlyRootfs) add("--read-only")
     add("--cap-drop=ALL")
