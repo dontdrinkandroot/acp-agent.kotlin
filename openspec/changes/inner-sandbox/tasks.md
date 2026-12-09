@@ -2,7 +2,7 @@
 
 ## 1. The shared input resolution
 
-- [ ] 1.1 Move the mode-neutral inputs out of the supervisor-only package into
+- [x] 1.1 Move the mode-neutral inputs out of the supervisor-only package into
   `net.dontdrinkandroot.acpagent.mounts`: the host facts (uid, gid, home, XDG roots, config dir,
   `TERM`, `TZ`, git identity, tool environment), the host probes (`HostProbes`/`RealHostProbes`),
   and the tool-cache table with its validation (relative value, root, against a missing directory)
@@ -21,14 +21,14 @@
   its silent skip, so `SandboxPlan`'s warnings and the exact lists `SandboxPlanTest` pins stay
   unchanged. Verify that
   `sandbox/` and the new package compile and that the existing sandbox tests pass unchanged.
-- [ ] 1.2 Pin the moved resolution against the same fixture facts the sandbox pin table uses (`uid=1001`, fixture
+- [x] 1.2 Pin the moved resolution against the same fixture facts the sandbox pin table uses (`uid=1001`, fixture
   paths), so the container plan's argv does not change - `test_class` on
   `SandboxCompositionPinTest`, `SandboxPlanTest`, `SandboxFailLoudlyTest` (plus the new
   relative-`GRADLE_USER_HOME` refusal) and the cache tests, then the full sandbox test package.
 
 ## 2. The command view
 
-- [ ] 2.1 Write the pure composer: session cwd, tiers, caches, key file, config/state dirs, host
+- [x] 2.1 Write the pure composer: session cwd, tiers, caches, key file, config/state dirs, host
   facts in, an ordered list of mount operations out - empty root, system directories read-only with
   the symlinked `/bin`, `/sbin`, `/lib`, `/lib64` (and `/lib32`/`/libx32` when present) mirrored,
   `/sys` read-only, the `resolv.conf` target bound, a fresh `/proc` in a private PID and IPC
@@ -58,7 +58,7 @@
   the Gradle home carries the leaves but no host registry or `gradle.properties`, and
   a Gradle home inside the cwd composes no private mount. No
   process started.
-- [ ] 2.2 Give the session its temp directory: session assembly prepares
+- [x] 2.2 Give the session its temp directory: session assembly prepares
   `<scratch>/tmp/<sessionId>` (created if missing, agent-owned, `0700`, verified like the scratch)
   next to the scratch preparation, together with the process-wide `<state dir>/empty-mask`
   (`0600`, idempotent - design decision 4), the composer
@@ -70,7 +70,7 @@
   a sibling's subdirectory - not an isolation claim), the scratch mount still wins over `/tmp`, and
   a missing
   session temp directory fails the composition.
-- [ ] 2.3 Add the environment block to the composer: cleared environment, the allowlist (identity,
+- [x] 2.3 Add the environment block to the composer: cleared environment, the allowlist (identity,
   terminal, locale, git identity, caches, `PWD`), the path-valued invariant and the `PATH`
   exception. The argv composes `--clearenv` before every `--setenv` and the `--chdir`, so the
   allowlist is the final environment. The composer returns its findings next to the mount list;
@@ -79,7 +79,7 @@
   variable never appears, a path outside
   the view is not forwarded, the identity survives, `PWD` names the session cwd rather than the
   agent's.
-- [ ] 2.4 Add the enumeration bound (100,000 directories, design decision 11) with the failure
+- [x] 2.4 Add the enumeration bound (100,000 directories, design decision 11) with the failure
   naming the walked root, and the exclusion walk over the cwd and every tier (caches and the
   scratch directory not walked,
   per design decision 4; the walk builds its own policy instance, so a rule edit applies from the
@@ -92,7 +92,7 @@
   its target), a write-excluded policy file stays readable and read-only, a broken rule
   file fails the composition, an unreadable directory fails naming the path, an oversized tree fails
   naming the root and the bound.
-- [ ] 2.5 Pin the composed argv as a table over fixture facts, in the shape the `docker run` pin
+- [x] 2.5 Pin the composed argv as a table over fixture facts, in the shape the `docker run` pin
   table uses - rows per mount kind (system roots, `/sys` read-only, `/proc` with the private PID
   namespace, `/dev` with the writable `/dev/shm`, home, the session temp directory, cwd, tiers,
   caches, the private Gradle
@@ -104,14 +104,14 @@
 
 ## 3. Running commands inside the view
 
-- [ ] 3.1 Add `--no-inner-sandbox` and `--consume-api-key` to the strict argument parser (both
+- [x] 3.1 Add `--no-inner-sandbox` and `--consume-api-key` to the strict argument parser (both
   repeatable, `--profile` still at most once, unknown arguments still exit 2) and pin them in
   `AgentArgumentsTest` and in `E2eStartupArgumentsTest`; the error-text assertion naming
   `--profile <name>` changes in `AgentArgumentsTest`, `E2eStartupArgumentsTest` and (for the
   supervisor's own line) `SandboxMain`, in the same commit. The pairing rule (`--consume-api-key` needs
   `--no-inner-sandbox`, exit 2 otherwise, nothing deleted) is checked
   before the config is read.
-- [ ] 3.2 Compose the view per `bash`/`run` invocation (not once per turn), so a secret that
+- [x] 3.2 Compose the view per `bash`/`run` invocation (not once per turn), so a secret that
   appeared while a command ran is masked for the next one; test with a scripted turn: two commands
   compose twice, and an `.env*.local` created by the first is masked for the second. No host writes
   during composition (a test asserts the host tree is unchanged, including a missing default cache
@@ -120,7 +120,7 @@
   `CommandRunner` on the `ToolContext` - required like `fileExclusions`, so a construction path
   cannot fall back to an unsandboxed spawn (`DirectCommandRunner` when disabled, a session-bound
   `SandboxedCommandRunner` otherwise).
-- [ ] 3.3 Spawn `bash` and `run` through the sandbox when enabled: `ProcessRunner` takes the argv
+- [x] 3.3 Spawn `bash` and `run` through the sandbox when enabled: `ProcessRunner` takes the argv
   and the environment (one shared `sh -c <command> sh <args...>` builder feeds both runners), the
   timeout/cancellation kill reaches the sandbox process (the private PID
   namespace and `--die-with-parent` end the tree), the `run` arguments still arrive as positional
@@ -133,7 +133,7 @@
 
 ## 4. Unavailability
 
-- [ ] 4.1 Probe the helper lazily - on the first `bash`/`run` or the first `/info`, whichever comes
+- [x] 4.1 Probe the helper lazily - on the first `bash`/`run` or the first `/info`, whichever comes
   first - bounded (present, version floor 0.7.0 via `--version`, one real sandbox start with a
   minimal view; two bounded invocations, 5 s each and 10 s in total, design decisions 9 and 20), and
   memoize the result behind a lock, failure included, on the process-scoped `CommandSandbox`. Test with a fake helper on
@@ -142,12 +142,12 @@
   message naming cause,
   remedy and `--no-inner-sandbox`, and no command runs unsandboxed; a concurrent `/info` and
   command see the same result.
-- [ ] 4.2 Convert an unavailable sandbox into a tool error (not a failed turn) naming the escape,
+- [x] 4.2 Convert an unavailable sandbox into a tool error (not a failed turn) naming the escape,
   and report the state in `/info` (active with version, disabled, or unavailable with cause; the
   `CommandSandbox` of design decision 20 is the single source for both).
   Test the three states through the session, including `/info` answered before any command: it
   carries a definite state, starts no model call and, with `--no-inner-sandbox`, probes nothing.
-- [ ] 4.3 Recognize a helper that fails at spawn time: a non-zero exit whose stderr is the helper's
+- [x] 4.3 Recognize a helper that fails at spawn time: a non-zero exit whose stderr is the helper's
   own `bwrap:`-prefixed diagnostics becomes the same named failure (original lines kept, cause,
   remedy and escape appended), so a host that changed after the check or one un-creatable mount
   still reports the remedy instead of a bare exit code. Test with a fake helper printing a
@@ -156,7 +156,7 @@
 
 ## 5. The prompt
 
-- [ ] 5.1 Render one line stating that shell commands reach the working directory, the trusted
+- [x] 5.1 Render one line stating that shell commands reach the working directory, the trusted
   paths and the tool caches but no host-private files when the inner sandbox is active, and nothing
   when it is disabled. It is its own section, because the trusted-paths section renders nothing
   without a configured tier. Test first (`SystemPromptTest` or the pool test): the line appears
@@ -165,14 +165,14 @@
 
 ## 6. The container side
 
-- [ ] 6.1 Compose `--no-inner-sandbox` into the container argv; add its row to the `docker run` pin
+- [x] 6.1 Compose `--no-inner-sandbox` into the container argv; add its row to the `docker run` pin
   table, extend the `--env` negative-closure row with the mode (no environment variable selects
   it) and cover it in the composition test. The wrapper stays argument-blind: a
   `--no-inner-sandbox` the user passes reaches the supervisor, which forwards it on top of its own
     - the repeated occurrence must compose without failing (`parseAgentArguments` is idempotent for
       it), so add that as a supervisor test case. Verify `SandboxCompositionPinTest` and the
       supervisor tests.
-- [ ] 6.2 Compose the masks from the same exclusion walk (design decision 18): the supervisor walks
+- [x] 6.2 Compose the masks from the same exclusion walk (design decision 18): the supervisor walks
   the project and the tiers with `FileAccessExclusions`, read-axis entries become an empty
   read-only file or directory over the entry, write-axis entries a read-only bind of themselves,
   caches and the scratch directory are skipped and only entries existing at start are masked;
@@ -182,7 +182,7 @@
   and `.ai/ddr-acp-agent.json`
   stay readable but read-only, a missing entry is not masked, and the artifacts are gone after
   exit.
-- [ ] 6.3 Mount a private config copy instead of the host config directory (design decision 19):
+- [x] 6.3 Mount a private config copy instead of the host config directory (design decision 19):
   `config.json`, the selected profile file and the key file (at its relative location, only when it
   lies inside the config directory), `0600`, in the supervisor's temp area; mount it read-write at
   the container config path, delete it on exit. Start the agent with `--consume-api-key`: the agent
@@ -193,7 +193,7 @@
   error stands), the agent leaves no key file behind, an unlinkable key
   file fails startup naming it, and `--consume-api-key` without `--no-inner-sandbox` exits 2
   without touching the file.
-- [ ] 6.4 Pin the replaced requirement: `SandboxCompositionPinTest` and `SandboxPlanTest` still
+- [x] 6.4 Pin the replaced requirement: `SandboxCompositionPinTest` and `SandboxPlanTest` still
   annotate "Session state and configuration are shared the same way the agent reads them", which the
   delta removes. Repoint them to "Session state is shared read-write" and "The configuration reaches
   the container as a private copy" (after archive, since a pin only resolves against
@@ -201,15 +201,15 @@
 
 ## 7. Tests and documentation
 
-- [ ] 7.1 Pass `--no-inner-sandbox` in the e2e harness and keep every existing e2e test green.
-- [ ] 7.2 Add one e2e class that runs with the sandbox enabled and pins the observable contract:
+- [x] 7.1 Pass `--no-inner-sandbox` in the e2e harness and keep every existing e2e test green.
+- [x] 7.2 Add one e2e class that runs with the sandbox enabled and pins the observable contract:
   the API key file is unreachable from a command (also with a tier that contains the config
   directory, and with a custom `openRouter.apiKeyFile` inside a tier), a `.env*.local` in a cwd
   subdirectory reads empty and refuses a write, an `.aiignore` target cannot be read, a write
   outside cwd/tiers fails, and the command's `/proc` does not expose the agent's root. It skips
   when the helper is unusable or when the test already runs inside a namespace, and says which
   reason applies.
-- [ ] 7.3 Document the layer in `README.md` (default, the flag, the failure behavior, what is not
+- [x] 7.3 Document the layer in `README.md` (default, the flag, the failure behavior, what is not
   visible inside - including the accepted remainder that a command may create a `.env*.local` it
   did not have, the shared session `/tmp` with its no-size-cap cost, and the host prerequisites: the
   helper and, on Ubuntu 24.04, the AppArmor
@@ -226,7 +226,7 @@
   valid only with `--no-inner-sandbox` (a lone use exits 2 instead of deleting the key). Verify
   every documented path and flag
   against the code.
-- [ ] 7.4 Run `build` (and `test_fresh` if the run looked up-to-date), then re-read every changed
+- [x] 7.4 Run `build` (and `test_fresh` if the run looked up-to-date), then re-read every changed
   spec against the code.
 
 ## Follow-up (not this change)

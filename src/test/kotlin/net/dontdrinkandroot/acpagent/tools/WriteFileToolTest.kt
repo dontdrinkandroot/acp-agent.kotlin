@@ -79,6 +79,7 @@ class WriteFileToolTest {
             sessionId = SessionId("sess_test"),
             fileStore = failingRawStore,
             fileExclusions = testExclusions(dir),
+            commandRunner = DirectCommandRunner(dir, 600),
         )
         val write = WriteFileTool().execute(buildJsonObject { put("path", "$dir/f.txt"); put("content", "x") }, ctx)
         assertFalse(write.isError, write.text)
@@ -109,6 +110,7 @@ class WriteFileToolTest {
             sessionId = SessionId("sess_test"),
             fileStore = unreadableStore,
             fileExclusions = testExclusions(dir),
+            commandRunner = DirectCommandRunner(dir, 600),
         )
         val write = WriteFileTool().execute(buildJsonObject { put("path", "$dir/f.txt"); put("content", "x") }, ctx)
         assertFalse(write.isError, write.text)

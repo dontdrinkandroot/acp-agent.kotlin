@@ -81,6 +81,13 @@ public data class Config(
      * [openRouterApiKeyFile]; [load] always sets it.
      */
     val agentsMdBudget: AgentsMdBudget = AgentsMdBudget(),
+    /**
+     * The effective `sandbox.mountCaches` switch. It governs whether host caches appear
+     * *inside a sandbox* - the container's mounts and the command view's cache mounts alike -
+     * not which sandbox is composed. `false` therefore means no cross-command cache reuse in
+     * host mode either. `Config.load` always sets it.
+     */
+    val mountCaches: Boolean = true,
 ) {
     public companion object {
         private const val DEFAULT_MODEL = "openrouter/auto"
@@ -158,6 +165,7 @@ public data class Config(
                     .overriddenBy(sources.project?.config?.agentsMdBudget),
                 openRouterApiKeyFile = apiKey.path.toString(),
                 projectConfigFile = sources.project?.file?.toString(),
+                mountCaches = sources.base.sandbox?.mountCaches ?: true,
             ).also { config -> config.directoryWarnings().forEach(warnings) }
         }
 

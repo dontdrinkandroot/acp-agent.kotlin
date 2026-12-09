@@ -15,19 +15,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import net.dontdrinkandroot.acpagent.agent.*
-import net.dontdrinkandroot.acpagent.config.AgentArguments
-import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.config.parseAgentArguments
+import net.dontdrinkandroot.acpagent.config.*
 import net.dontdrinkandroot.acpagent.llm.LlmClient
 import net.dontdrinkandroot.acpagent.mcp.McpServerConnection
 import net.dontdrinkandroot.acpagent.mcp.McpTool
 import net.dontdrinkandroot.acpagent.mcp.connectMcpServer
 import net.dontdrinkandroot.acpagent.mcp.createMcpClientInfo
+import net.dontdrinkandroot.acpagent.mounts.resolveHostFacts
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderRouting
-import net.dontdrinkandroot.acpagent.tools.ToolRegistry
-import net.dontdrinkandroot.acpagent.tools.localTools
-import net.dontdrinkandroot.acpagent.tools.prepareScratchDirectory
-import net.dontdrinkandroot.acpagent.tools.sessionTools
+import net.dontdrinkandroot.acpagent.tools.*
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
 import kotlin.system.exitProcess
@@ -55,6 +52,15 @@ public fun main(args: Array<String>) {
 public fun runAgent(arguments: AgentArguments = AgentArguments()) {
     val logger = KotlinLogging.logger {}
 
+    // The pairing rule again, because this entry point is also called directly (tests, a future
+    // launcher): a lone --consume-api-key must never delete the user's real key.
+    try {
+        arguments.requireConsumableKey()
+    } catch (e: IllegalArgumentException) {
+        System.err.println("acp-agent: ${e.message}")
+        exitProcess(2)
+    }
+
     val config = try {
         Config.load(
             profile = arguments.profile,
@@ -69,6 +75,42 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         // burying the file and JSON path under a stack trace.
         System.err.println("acp-agent: ${e.message}")
         exitProcess(2)
+    }
+    // The container's supervisor starts the agent with --consume-api-key: the key file it
+    // resolved lives in the supervisor's private config copy, so deleting it is what makes the
+    // key unreachable for every process inside the container (one namespace). Logged by path,
+    // never by value - and a key file that cannot be removed refuses startup naming it.
+    if (arguments.consumeApiKey) {
+        val keyFile = config.openRouterApiKeyFile
+        if (keyFile == null) {
+            System.err.println("acp-agent: --consume-api-key was given, but no API key file was resolved")
+            exitProcess(1)
+        }
+        try {
+            Files.delete(Path.of(keyFile))
+        } catch (e: Exception) {
+            System.err.println("acp-agent: cannot remove the consumed API key file '$keyFile': ${e.message}")
+            exitProcess(1)
+        }
+        logger.info { "Consumed API key file '$keyFile'" }
+    }
+
+    val environment = System.getenv()
+    val home = Path.of(System.getProperty("user.home"))
+    val commandSandbox = if (arguments.noInnerSandbox) {
+        CommandSandbox.disabled()
+    } else {
+        CommandSandbox.enabled(
+            base = InnerSandboxBase(
+                hostFacts = resolveHostFacts(environment, home),
+                readableDirectories = config.readableDirectories,
+                writableDirectories = config.writableDirectories,
+                stateDir = stateHome(environment, home).resolve(APP_STATE_DIR).toString(),
+                apiKeyFile = config.openRouterApiKeyFile,
+                mountCaches = config.mountCaches,
+            ),
+            hostPath = environment["PATH"].orEmpty(),
+        )
     }
     val sessionStore = SessionStore()
 
@@ -85,6 +127,15 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         // refuses the session (issue #10), so the trust domain is never widened
         // silently and never silently narrowed.
         val scratchDir = prepareScratchDirectory(config.scratchDir)
+        // The session's own /tmp directory and the process-wide mask source: both are prepared
+        // here (assembly owns the host write), never by a composition - and only when the layer
+        // is on, so a disabled run creates nothing it would not use.
+        val sessionTempDir = if (commandSandbox.enabled) {
+            prepareSessionTempDirectory(scratchDir, sessionId.value)
+        } else {
+            null
+        }
+        val emptyMaskFile = commandSandbox.prepareEmptyMask()
         // The session's workspace: the base for every path-scoped tool, the
         // working directory of `bash`/`run` and of stdio MCP servers (issue #74).
         val sessionCwd = restored?.cwd ?: parameters.cwd
@@ -146,6 +197,9 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             toolRegistry = registry,
             config = config,
             scratchDir = scratchDir,
+            commandSandbox = commandSandbox,
+            sessionTempDir = sessionTempDir,
+            emptyMaskFile = emptyMaskFile,
             llm = llm,
             providerRouting = providerRouting,
             initialProviderOptions = initialProviderOptions,

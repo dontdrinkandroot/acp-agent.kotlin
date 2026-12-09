@@ -63,7 +63,8 @@ call, no tokens. The reply SHALL report the inner sandbox's state among the swit
 
 - **WHEN** `/info` is answered before any command ran
 - **THEN** the reply names a definite state (active with version, disabled, or unavailable with
-  cause), resolving it starts one bounded helper process, and no model request is made
+  cause), resolving it starts at most two bounded helper invocations (the version query and one
+  real start), and no model request is made
 
 #### Scenario: The key is never printed
 

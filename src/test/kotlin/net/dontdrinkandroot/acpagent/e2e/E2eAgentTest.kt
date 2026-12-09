@@ -8,24 +8,24 @@ import com.agentclientprotocol.client.ClientSession
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.transport.StdioTransport
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
 import net.dontdrinkandroot.acpagent.config.Config
-import com.agentclientprotocol.model.*
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.*
-import kotlinx.coroutines.*
-import kotlinx.serialization.json.*
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The variable the harness plants in the agent's own environment to pin the MCP child env
@@ -152,13 +152,19 @@ abstract class E2eAgentTest {
          * assertion holds trivially.
          */
         workingDir: File? = null,
+        /**
+         * An existing config home to use instead of a fresh one. A scenario that must name the
+         * agent's config directory (e.g. a tier around it) creates it first; everything inside
+         * is still written here, so the harness keeps configuring `config.json` only.
+         */
+        configHome: File? = null,
     ): Process {
         // An isolated config home: no host config.json, no host key may leak in. The agent
         // resolves `$XDG_CONFIG_HOME/ddr-acp-agent`; the key sits at its default location
         // there as a 0600 file (issue #50). One directory per launched agent, removed at JVM
         // exit (a scenario restarts the agent, so each start gets its own).
-        val configHome = Files.createTempDirectory("acp-e2e-config").toFile()
-        val configDir = configHome.resolve(Config.APP_CONFIG_DIR).apply { mkdirs() }
+        val ownConfigHome = configHome ?: Files.createTempDirectory("acp-e2e-config").toFile()
+        val configDir = ownConfigHome.resolve(Config.APP_CONFIG_DIR).apply { mkdirs() }
         val keyFile = configDir.resolve(Config.DEFAULT_API_KEY_FILE_NAME)
         keyFile.writeText("sk-test-phase4\n")
         Files.setPosixFilePermissions(
@@ -168,14 +174,14 @@ abstract class E2eAgentTest {
         configDir.resolve(Config.CONFIG_FILE_NAME).writeText(
             harnessConfig(llmPort, configJson?.let { Json.parseToJsonElement(it).jsonObject })
         )
-        configHome.deleteOnExitRecursively()
-        return ProcessBuilder(binaryPath)
+        ownConfigHome.deleteOnExitRecursively()
+        return ProcessBuilder(listOf(binaryPath) + agentArguments())
             .apply {
                 workingDir?.let { directory(it) }
                 // The agent's settings are file-only; the family is stripped so a leaked
                 // ambient value cannot masquerade as configuration (it is inert anyway).
                 environment().keys.removeIf { it.startsWith("DDR_ACP_AGENT_") }
-                environment()["XDG_CONFIG_HOME"] = configHome.absolutePath
+                environment()["XDG_CONFIG_HOME"] = ownConfigHome.absolutePath
                 if (xdgStateHome != null) environment()["XDG_STATE_HOME"] = xdgStateHome.absolutePath
                 environment()[AGENT_ENV_SENTINEL] = "secret-sentinel"
                 // A leaked key location would fail Config.load loudly at agent startup, hanging the
@@ -192,6 +198,13 @@ abstract class E2eAgentTest {
             }
             .start()
     }
+
+    /**
+     * The agent arguments every harness launch carries: the suite tests the agent, not the
+     * host's namespace permissions, so the inner sandbox is disabled here. A dedicated class
+     * ([E2eInnerSandboxTest]) exercises the enabled layer and skips on an unusable host.
+     */
+    internal open fun agentArguments(): List<String> = listOf("--no-inner-sandbox")
 
     /**
      * Registers this file/directory and every descendant for deletion at JVM exit. Children are
@@ -233,7 +246,8 @@ abstract class E2eAgentTest {
         xdgStateHome: File,
         configJson: String? = null,
         workingDir: File? = null,
-    ): AgentConnection = connectProcess(startAgent(llmPort, xdgStateHome, configJson, workingDir))
+        configHome: File? = null,
+    ): AgentConnection = connectProcess(startAgent(llmPort, xdgStateHome, configJson, workingDir, configHome))
 
     /**
      * Wraps an already started agent [process] in the real ACP client. Split out

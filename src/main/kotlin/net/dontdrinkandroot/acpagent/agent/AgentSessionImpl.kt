@@ -39,6 +39,19 @@ internal class AgentSessionImpl(
      * (`prepareScratchDirectory`), not the configured one.
      */
     private val scratchDir: String? = null,
+    /**
+     * The process-scoped inner sandbox ([CommandSandbox]): its state is what `/info` reports
+     * and what decides the spawn path. Defaults to the disabled state, so a construction path
+     * that never runs commands (unit tests) needs no helper.
+     */
+    private val commandSandbox: CommandSandbox = CommandSandbox.disabled(),
+    /**
+     * The session's `/tmp` directory (`<scratch>/tmp/<sessionId>`), prepared at assembly and
+     * removed best-effort when the session ends while no turn runs.
+     */
+    private val sessionTempDir: String? = null,
+    /** `<state dir>/empty-mask`, the source of every file mask of the command view. */
+    private val emptyMaskFile: String? = null,
     private val llm: LlmClient,
     private val providerRouting: ProviderRouting? = null,
     private val initialProviderOptions: List<ProviderOption>? = null,
@@ -114,11 +127,24 @@ internal class AgentSessionImpl(
         unlistedPaths = config.unlistedPaths,
     )
 
+    /** The spawn path of `bash`/`run`, bound to this session and the process-scoped sandbox. */
+    private val commandRunner = commandSandbox.commandRunner(
+        cwd = cwd,
+        scratchDir = scratchDir,
+        tempDir = sessionTempDir,
+        emptyMaskFile = emptyMaskFile,
+        timeoutSeconds = config.bashTimeoutSeconds.toLong(),
+    )
+
+    /** True while a turn runs: the session temp directory may only be removed when it is false. */
+    private val turnRunning = AtomicBoolean(false)
+
     private val systemPrompt = SystemPromptBuilder(
         cwd,
         todayProvider,
         runConfigsProvider = { loadRunConfigs(cwd) },
         permissionPolicy = permissionPolicy,
+        commandViewActive = commandSandbox.enabled,
     )
 
     private fun modelInfo(): OpenRouterModel? = models.forModel(state.currentModel)
@@ -279,8 +305,12 @@ internal class AgentSessionImpl(
         emit(Event.PromptResponseEvent(PromptResponse(stopReason = StopReason.END_TURN)))
     }
 
-    /** Captures the values `/info` reports; the session-scoped ones are the live selections. */
-    private fun infoSnapshot(discardedText: String): InfoSnapshot {
+    /**
+     * Captures the values `/info` reports; the session-scoped ones are the live selections.
+     * Answering resolves the inner sandbox's state, because `/info` is the observation surface:
+     * it is never answered with an unknown state.
+     */
+    private suspend fun infoSnapshot(discardedText: String): InfoSnapshot {
         val mode = state.mode.currentMode
         return InfoSnapshot(
             config = config,
@@ -294,6 +324,7 @@ internal class AgentSessionImpl(
             reasoning = sessionConfigOptions.reasoningStatus(),
             provider = sessionConfigOptions.providerStatus(),
             scratchDir = scratchDir ?: config.scratchDir,
+            innerSandbox = commandSandbox.resolveState().infoLine(),
             discardedText = discardedText,
         )
     }
@@ -351,12 +382,14 @@ internal class AgentSessionImpl(
             fileStore = selectFileStore(client, clientCapabilities, config.fsProxyEnabled),
             fileExclusions = fileExclusions,
             bashTimeoutSeconds = config.bashTimeoutSeconds,
+            commandRunner = commandRunner,
             webFetchAllowPrivate = config.webFetchAllowPrivate,
             agentsMdBudget = config.agentsMdBudget,
             modeStatusText = { state.modeStatusTextForCurrent() },
         )
 
         state.mode.setPromptActive(true)
+        turnRunning.set(true)
         var turnCompleted = false
         try {
             promptRunner.run(this, mode, instructions, toolContext)
@@ -379,6 +412,7 @@ internal class AgentSessionImpl(
             // and clear the active flag even when the flow is cancelled.
             state.mode.cancelPrompt()
             state.mode.setPromptActive(false)
+            turnRunning.set(false)
             if (!turnCompleted) {
                 // An interrupted turn (session/cancel, a closing client) still
                 // did work the record must keep: the user message, the streamed
@@ -410,6 +444,9 @@ internal class AgentSessionImpl(
         // so the in-flight history is flushed here before the resources go away.
         withContext(NonCancellable) { state.persist() }
         state.close()
+        // Cleanup is hygiene, not part of the boundary: remove the session's /tmp content only
+        // when no turn can still be running in it (a busy session's directory is left behind).
+        if (!turnRunning.get()) removeSessionTempDirectory(sessionTempDir)
         release()
         return CloseSessionResponse()
     }
@@ -418,6 +455,7 @@ internal class AgentSessionImpl(
         try {
             state.delete()
         } finally {
+            if (!turnRunning.get()) removeSessionTempDirectory(sessionTempDir)
             release()
         }
     }

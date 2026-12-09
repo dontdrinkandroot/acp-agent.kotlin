@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.sandbox
 
 import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.mounts.HostFacts
 
 /**
  * The fixed image tag. Deliberately a Kotlin constant rather than a `sandbox.image` config
@@ -15,47 +16,6 @@ const val CONTAINER_HOME = "/home/dev"
 const val CONTAINER_STATE_DIR = "$CONTAINER_HOME/.local/state/$APP_STATE_DIR"
 const val CONTAINER_CONFIG_DIR = "$CONTAINER_HOME/.config/${Config.APP_CONFIG_DIR}"
 const val CONTAINER_GRADLE_HOME = "$CONTAINER_HOME/.gradle"
-
-/** The host git identity forwarded into the container, so commits made there belong to the host user. */
-data class GitIdentity(val name: String, val email: String)
-
-/**
- * Host-side facts the sandbox composition reads. Every value is a plain input so the
- * composition can be pinned with fixture facts (`uid=1001`, fixture paths) instead of the
- * ambient host - the supervisor fills this from the running system.
- */
-data class HostFacts(
-    /**
-     * The host user's *real* ids: the container runs as `--user uid:gid` and its files belong
-     * to them (`UnixSystem`). A normally launched JVM coincides with the effective ones the
-     * old shell launcher used (`id -u`/`id -g`).
-     */
-    val uid: Int,
-    val gid: Int,
-    /** The session cwd and the launch cwd - identical by assumption (see the docs). */
-    val cwd: String,
-    val home: String,
-    val xdgCacheHome: String = "$home/.cache",
-    val xdgDataHome: String = "$home/.local/share",
-    val xdgStateHome: String = "$home/.local/state",
-    /**
-     * The agent's config directory. Filled from the agent's own `Config.configDir` resolver,
-     * so the directory the supervisor mounts and the one the containerized agent reads can
-     * never diverge.
-     */
-    val configDir: String = "$home/.config/${Config.APP_CONFIG_DIR}",
-    /** `TERM` forwarded verbatim (may be empty, as the shell launcher did). */
-    val term: String = "",
-    /** `TZ` forwarded verbatim when set - the container wall clock must follow the host zone. */
-    val timeZone: String? = null,
-    val gitIdentity: GitIdentity? = null,
-    /**
-     * Tool-owned environment (`UV_CACHE_DIR`, `GRADLE_USER_HOME`, `ANDROID_HOME`, ...) - the
-     * tools' own configuration and host facts, never agent config. `DOCKER_BIN` is not among
-     * them: docker comes from `PATH`.
-     */
-    val toolEnv: Map<String, String> = emptyMap(),
-)
 
 /**
  * The `sandbox` group of `config.json` (parsed as [net.dontdrinkandroot.acpagent.config.ConfigFile.Sandbox],
@@ -76,26 +36,53 @@ data class SandboxSettings(
     val rwRootfs: Boolean = false,
 )
 
+/** One entry the exclusion policy hides from the container and how it is masked. */
+data class ExcludedEntry(
+    val path: String,
+    val kind: ExcludedEntryKind,
+    val axis: ExcludedEntryAxis,
+)
+
+/** The entry kind a mask renders for: a file gets the empty mask file, a directory the empty mask directory. */
+enum class ExcludedEntryKind { FILE, DIRECTORY }
+
+/** `READ` is masked (empty), `WRITE` only is a read-only bind of the entry itself. */
+enum class ExcludedEntryAxis { READ, WRITE }
+
 /**
  * Everything the sandbox composition reads: the config values the supervisor parses (the
  * `sandbox` group plus the permission tiers it must mount) and the host facts. `agentArgs`
  * are the arguments forwarded verbatim into the container (e.g. the shared `--profile <name>`
- * flag). The agent's `scratchDir` is deliberately absent: it is a container path that the
- * agent reads from the mounted `config.json` itself, so the supervisor never mounts it.
+ * flag). The agent's `scratchDir` is deliberately absent: it is a container path the agent
+ * reads from the mounted `config.json` itself, so the supervisor never mounts it.
  */
 data class SandboxSpec(
     val hostFacts: HostFacts,
+    /** The launch directory - also the session cwd by assumption. */
+    val cwd: String,
     val settings: SandboxSettings = SandboxSettings(),
     val readableDirectories: List<String> = emptyList(),
     val writableDirectories: List<String> = emptyList(),
     val agentArgs: List<String> = emptyList(),
     /**
-     * The empty file mounted over `<cwd>/.env.local` when the project has one. A per-run
-     * artifact (the supervisor creates the temp file and deletes it on exit), deliberately
-     * *not* a host fact: resolution only reads the path, so the plan stays free of file
-     * creation.
+     * The exclusion walk's finding: the project and tier entries the container must not show.
+     * Computed by the supervisor (it needs the real tree), rendered here; only entries that
+     * existed at container start can be listed.
      */
-    val envLocalMaskFile: String? = null,
+    val excludedEntries: List<ExcludedEntry> = emptyList(),
+    /**
+     * The empty regular file mounted over a read-axis *file* entry. A per-run artifact (the
+     * supervisor creates it and deletes it on exit), deliberately *not* a host fact: resolution
+     * only reads the path, so the plan stays free of file creation.
+     */
+    val maskFile: String? = null,
+    /** The empty directory mounted over a read-axis *directory* entry, a per-run artifact like [maskFile]. */
+    val maskDirectory: String? = null,
+    /**
+     * The supervisor-made private config copy mounted read-write at the container's config path
+     * (design decision 19). Null when the host config directory does not exist.
+     */
+    val configCopyDir: String? = null,
 )
 
 /** A mount in the `docker run` vocabulary - typed parts, rendered once by the composer. */
@@ -139,7 +126,8 @@ data class SandboxPlan(
     val permissionMounts: List<BindMount>,
     val cwd: String,
     val projectMount: BindMount,
-    val envLocalMask: BindMount?,
+    /** The exclusion masks, composed last so a mask always wins over the bind below it. */
+    val masks: List<BindMount>,
     val homeMount: SandboxMount,
     val gradleTmpfs: List<TmpfsMount>,
     val gradleVersionTmpfs: List<TmpfsMount>,

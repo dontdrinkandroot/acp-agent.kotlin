@@ -1,10 +1,11 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.mounts.HostProbes
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The fail-loudly contract of the plan resolution: an input the host cannot honor refuses the
@@ -22,11 +23,14 @@ class SandboxFailLoudlyTest {
         toolEnv: Map<String, String> = emptyMap(),
         readable: List<String> = emptyList(),
         writable: List<String> = emptyList(),
+        configCopyDir: String? = null,
     ) = SandboxSpec(
         hostFacts = fixtureFacts(toolEnv = toolEnv),
+        cwd = FIXTURE_PROJECT,
         settings = settings,
         readableDirectories = readable,
         writableDirectories = writable,
+        configCopyDir = configCopyDir,
     )
 
     private fun probes(vararg directories: String, creatable: Boolean = true) =
@@ -161,10 +165,50 @@ class SandboxFailLoudlyTest {
     fun `a root launch directory is refused`() {
         // A root cwd would compose an empty `--workdir`/project bind and treat every permission
         // path as "inside the project"; fail loudly instead of handing docker an empty source.
-        val spec = SandboxSpec(hostFacts = fixtureFacts(cwd = "/"))
+        val spec = SandboxSpec(hostFacts = fixtureFacts(), cwd = "/")
         assertEquals(
             "the launch directory must not be the filesystem root, got '/'",
             refusal(spec),
+        )
+    }
+
+    @Test
+    fun `a relative GRADLE_USER_HOME is refused in both modes`() {
+        // The shared cache validation made the container fatal too: one table, one behavior.
+        assertEquals(
+            "GRADLE_USER_HOME: relative/gradle is not an absolute host path",
+            refusal(spec(toolEnv = mapOf("GRADLE_USER_HOME" to "relative/gradle"))),
+        )
+        assertEquals(
+            "GRADLE_USER_HOME: / cannot be used as the Gradle home",
+            refusal(spec(toolEnv = mapOf("GRADLE_USER_HOME" to "/"))),
+        )
+    }
+
+    @Test
+    fun `a missing config copy is refused`() {
+        assertEquals(
+            "the config copy '/fixtures/does-not-exist' does not exist",
+            refusal(spec(configCopyDir = "/fixtures/does-not-exist")),
+        )
+    }
+
+    @Test
+    fun `a mask entry without a prepared mask source is refused`() {
+        // A read-axis entry of an existing kind needs its artifact; without one the composer
+        // must not run with a silently unmasked destination.
+        assertEquals(
+            "no mask file was prepared for '$FIXTURE_PROJECT/.env.local'",
+            refusal(
+                SandboxSpec(
+                    hostFacts = fixtureFacts(),
+                    cwd = FIXTURE_PROJECT,
+                    excludedEntries = listOf(
+                        ExcludedEntry("$FIXTURE_PROJECT/.env.local", ExcludedEntryKind.FILE, ExcludedEntryAxis.READ),
+                    ),
+                ),
+                FixtureProbes(emptyList(), listOf("$FIXTURE_PROJECT/.env.local")),
+            ),
         )
     }
 }

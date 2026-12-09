@@ -1,5 +1,7 @@
 package net.dontdrinkandroot.acpagent.e2e
 
+import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
@@ -8,8 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The process-level startup contract (issue #84): the agent's argument parser is strict, and
@@ -55,7 +55,47 @@ class E2eStartupArgumentsTest {
             output.contains("acp-agent: unknown argument '--profil'"),
             "the error must name the offending argument: $output",
         )
-        assertTrue(output.contains("only --profile <name>"), "the error must state the accepted form: $output")
+        assertTrue(
+            output.contains("--profile <name>, --no-inner-sandbox and --consume-api-key"),
+            "the error must state the accepted forms: $output",
+        )
+    }
+
+    @Test
+    fun `the two startup switches are accepted and repeatable`() {
+        val configHome = isolatedConfigHome("{}")
+        val (exit, output) = runAgent(
+            listOf("--no-inner-sandbox", "--no-inner-sandbox", "--consume-api-key"),
+            configHome,
+        )
+        // The process starts and then waits for the transport; killing it after the config was
+        // read is enough to prove the arguments parsed (a refused parse exits 2 immediately).
+        assertTrue(exit != 2, "the switches must parse: $output")
+        assertTrue(!output.contains("unknown argument"), output)
+        assertTrue(!output.contains("only together with"), output)
+    }
+
+    @Test
+    fun `the consumed key file is gone after startup`() {
+        val configHome = isolatedConfigHome("{}")
+        val keyFile = configHome.resolve(Config.APP_CONFIG_DIR).resolve(Config.DEFAULT_API_KEY_FILE_NAME)
+        assertTrue(keyFile.isFile, "the fixture key must exist before the start")
+        val (exit, output) = runAgent(listOf("--no-inner-sandbox", "--consume-api-key"), configHome)
+        assertTrue(exit != 2, "consumption is valid with the disabled inner sandbox: $output")
+        assertTrue(!keyFile.exists(), "the resolved key file must be deleted after loading it")
+    }
+
+    @Test
+    fun `a lone consume-api-key exits 2 without touching the file`() {
+        val configHome = isolatedConfigHome("{}")
+        val keyFile = configHome.resolve(Config.APP_CONFIG_DIR).resolve(Config.DEFAULT_API_KEY_FILE_NAME)
+        val (exit, output) = runAgent(listOf("--consume-api-key"), configHome)
+        assertEquals(2, exit, "the pairing rule must refuse the lone flag: $output")
+        assertTrue(
+            output.contains("--consume-api-key") && output.contains("--no-inner-sandbox"),
+            "the refusal must name both flags: $output",
+        )
+        assertTrue(keyFile.isFile, "a refused startup must never delete the key")
     }
 
     @Test

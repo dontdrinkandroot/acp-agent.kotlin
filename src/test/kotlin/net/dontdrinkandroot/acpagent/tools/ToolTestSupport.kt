@@ -35,6 +35,8 @@ internal fun testContext(
     cwd: String,
     fileStore: FileStore = LocalFileStore(),
     fileExclusions: FileAccessExclusions = testExclusions(cwd),
+    bashTimeoutSeconds: Int = 600,
+    commandRunner: CommandRunner = DirectCommandRunner(cwd, bashTimeoutSeconds.toLong()),
 ) = ToolContext(
     cwd = cwd,
     client = null,
@@ -42,6 +44,8 @@ internal fun testContext(
     sessionId = SessionId("sess_test"),
     fileStore = fileStore,
     fileExclusions = fileExclusions,
+    bashTimeoutSeconds = bashTimeoutSeconds,
+    commandRunner = commandRunner,
 )
 
 /**

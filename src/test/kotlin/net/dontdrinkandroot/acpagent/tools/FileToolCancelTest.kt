@@ -74,6 +74,7 @@ class FileToolCancelTest {
         sessionId = SessionId("sess_test"),
         fileStore = store,
         fileExclusions = testExclusions(cwd),
+        commandRunner = DirectCommandRunner(cwd, 600),
     )
 
     private fun runCancelled(store: SuspendingStore, block: suspend () -> Unit) = runBlocking {

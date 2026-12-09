@@ -239,6 +239,7 @@ class PromptRunnerTest {
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = SessionId("sess_prompttest0001"),
         fileExclusions = net.dontdrinkandroot.acpagent.tools.testExclusions("/project"),
+        commandRunner = net.dontdrinkandroot.acpagent.tools.DirectCommandRunner("/project", 600),
     )
 
     private fun runner(

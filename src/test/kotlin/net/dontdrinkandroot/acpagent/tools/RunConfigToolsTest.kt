@@ -45,6 +45,7 @@ class RunConfigToolsTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
         fileExclusions = testExclusions(cwd),
+        commandRunner = DirectCommandRunner(cwd, 600),
     )
 
     @Test

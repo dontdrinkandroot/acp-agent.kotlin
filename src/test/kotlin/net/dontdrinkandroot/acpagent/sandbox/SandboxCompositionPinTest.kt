@@ -1,8 +1,8 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The `docker run` composition pin: every [SandboxPins] row is resolved (fixture host facts,
@@ -30,7 +30,14 @@ class SandboxCompositionPinTest {
                 pin.checks(
                     ArgvExpectations(
                         composeDockerInvocation(
-                            resolveSandboxPlan(pin.spec, FixtureProbes(pin.fixtureDirectories, pin.fixtureFiles)),
+                            resolveSandboxPlan(
+                                pin.spec,
+                                FixtureProbes(
+                                    pin.fixtureDirectories,
+                                    pin.fixtureFiles,
+                                    symbolicLinks = pin.fixtureSymbolicLinks
+                                ),
+                            ),
                         ),
                     ),
                 )

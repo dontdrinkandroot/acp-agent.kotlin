@@ -23,6 +23,7 @@ class GetCurrentModeToolTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_getmode0000001"),
         fileExclusions = testExclusions("/tmp"),
+        commandRunner = DirectCommandRunner("/tmp", 600),
         modeStatusText = modeStatusText,
     )
 

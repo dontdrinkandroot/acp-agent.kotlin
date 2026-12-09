@@ -1,0 +1,103 @@
+package net.dontdrinkandroot.acpagent.tools
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.Path as NioPath
+
+/**
+ * The enumeration bound of one exclusion walk ([design] decision 11): a runaway guard for a
+ * configured tier that covers a huge tree, not a performance limit - `$HOME` needs 52,435
+ * directories, this repository 1,194.
+ */
+internal const val MAX_EXCLUDED_DIRECTORIES: Int = 100_000
+
+/**
+ * The walk could not justify its masks: a directory it could not read, or a tree beyond the
+ * enumeration bound. It is an exception rather than a skipped subtree, because the walk *is* the
+ * justification for the masks - a silently skipped subtree would leave a hole in the view while
+ * the prompt still states the boundary.
+ */
+internal class ExclusionWalkException(message: String) : Exception(message)
+
+/** One entry of the walk's finding, with the axis that decides its mask. */
+internal data class ExcludedPath(val path: String, val kind: GlobEntryKind, val axis: AccessAxis)
+
+/**
+ * Walks the working directory and the trusted tiers and returns every entry the exclusion policy
+ * hides, with the axis that decides how it is masked. Symlinks are never followed (a mask would
+ * land on its target) and `.git` is never entered, like the search walker; every depth is
+ * covered; an excluded directory is reported once and not descended into. The walk builds its
+ * own policy instance ([FileAccessExclusions]), so the caller decides its cadence - the command
+ * view walks per command, the supervisor once per container start.
+ *
+ * @param unwalkedPaths directories the walk must not enter although they lie under a root (the
+ *   agent's scratch directory: its content was written by the agent or by a command, not by the
+ *   user whose secrets this protects).
+ * @throws ExclusionWalkException when a directory cannot be read or the bound is exceeded.
+ */
+internal fun walkExcludedPaths(
+    roots: List<String>,
+    exclusions: FileAccessExclusions,
+    unwalkedPaths: List<String> = emptyList(),
+): List<ExcludedPath> {
+    val unwalked = unwalkedPaths.map { NioPath.of(it).toAbsolutePath().normalize() }.toSet()
+    val found = mutableListOf<ExcludedPath>()
+    var directories = 0
+    for (root in roots.distinct()) {
+        val start = NioPath.of(root).toAbsolutePath().normalize()
+        if (!Files.isDirectory(start)) continue
+        val pending = ArrayDeque<NioPath>()
+        pending.addLast(start)
+        while (pending.isNotEmpty()) {
+            val directory = pending.removeFirst()
+            directories++
+            if (directories > MAX_EXCLUDED_DIRECTORIES) {
+                throw ExclusionWalkException(
+                    "the exclusion walk of '$root' exceeded its bound of $MAX_EXCLUDED_DIRECTORIES " +
+                            "directories; narrow the tier or exclude the tree with an .aiignore rule"
+                )
+            }
+            for (entry in listDirectory(directory)) {
+                if (Files.isSymbolicLink(entry)) continue
+                // `.git` is never entered: its object store is VCS metadata, not user content,
+                // and it would flood both the walk and the resulting mask list.
+                if (entry.fileName.toString() == GIT_DIR) continue
+                val attributes = attributesOf(entry)
+                val kind = if (attributes.isDirectory) GlobEntryKind.DIRECTORY else GlobEntryKind.FILE
+                if (exclusions.verdict(entry.toString(), kind, AccessAxis.READ) is ExclusionVerdict.Excluded) {
+                    found += ExcludedPath(entry.toString(), kind, AccessAxis.READ)
+                    continue
+                }
+                if (exclusions.verdict(entry.toString(), kind, AccessAxis.WRITE) is ExclusionVerdict.Excluded) {
+                    found += ExcludedPath(entry.toString(), kind, AccessAxis.WRITE)
+                }
+                if (kind == GlobEntryKind.DIRECTORY && entry.normalize() !in unwalked) {
+                    pending.addLast(entry)
+                }
+            }
+        }
+    }
+    return found
+}
+
+private fun listDirectory(directory: NioPath): List<NioPath> =
+    try {
+        Files.newDirectoryStream(directory).use { stream -> stream.toList() }
+            .sortedBy { it.fileName.toString() }
+    } catch (e: IOException) {
+        throw ExclusionWalkException(
+            "the exclusion walk cannot read directory '$directory': ${e.message ?: e.javaClass.simpleName}; " +
+                    "a subtree left unwalked would leave a hole in the masked view"
+        )
+    }
+
+private fun attributesOf(entry: NioPath): BasicFileAttributes =
+    try {
+        Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (e: IOException) {
+        throw ExclusionWalkException(
+            "the exclusion walk cannot judge '$entry': ${e.message ?: e.javaClass.simpleName}"
+        )
+    }

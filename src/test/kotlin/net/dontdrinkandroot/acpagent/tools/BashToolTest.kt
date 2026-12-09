@@ -29,6 +29,7 @@ class BashToolTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
         fileExclusions = testExclusions("/tmp"),
+        commandRunner = DirectCommandRunner("/tmp", 600),
     )
 
     @Test
@@ -110,6 +111,7 @@ class BashToolTest {
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 2),
             bashTimeoutSeconds = 2,
         )
         val start = System.currentTimeMillis()
@@ -128,6 +130,7 @@ class BashToolTest {
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
             fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 2),
             bashTimeoutSeconds = 2,
         )
         // The shell exits immediately but the backgrounded child keeps the
@@ -158,10 +161,9 @@ class BashToolTest {
         // re-interpreted by the shell (no splitting, quoting, globbing or
         // substitution of the element contents).
         val result = ProcessRunner.run(
-            "printf '[%s]' \"\$@\"",
+            shellArgv("printf '[%s]' \"\$@\"", listOf("a b", "c\"d", "e;f", "\$HOME", "*")),
             null,
             600,
-            listOf("a b", "c\"d", "e;f", "\$HOME", "*"),
         )
         assertEquals(0, result.exitCode, result.stderr)
         assertEquals("""[a b][c"d][e;f][${'$'}HOME][*]""", result.stdout)
@@ -172,7 +174,7 @@ class BashToolTest {
         val dir = Files.createTempDirectory("acp-bash-cancel").toString()
         val pidFile = "$dir/pid"
         val job = launch(Dispatchers.IO) {
-            ProcessRunner.run("echo \$\$ > $pidFile; sleep 30", null, 600)
+            ProcessRunner.run(shellArgv("echo \$\$ > $pidFile; sleep 30", emptyList()), null, 600)
         }
         val pid = awaitPid(pidFile)
         val start = System.currentTimeMillis()
@@ -196,6 +198,7 @@ class BashToolTest {
             clientCapabilities = ClientCapabilities(),
             sessionId = SessionId("sess_test"),
             fileExclusions = testExclusions(dir),
+            commandRunner = DirectCommandRunner(dir, 600),
         )
         // Regression (issue #1): the tool used to swallow the CancellationException
         // into a bogus "Command failed" ToolResult; it must propagate instead.

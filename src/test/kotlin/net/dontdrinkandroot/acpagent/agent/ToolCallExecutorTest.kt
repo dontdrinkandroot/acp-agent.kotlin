@@ -90,6 +90,7 @@ class ToolCallExecutorTest {
         clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
         sessionId = SessionId("sess_tooltest000001"),
         fileExclusions = net.dontdrinkandroot.acpagent.tools.testExclusions("/project"),
+        commandRunner = net.dontdrinkandroot.acpagent.tools.DirectCommandRunner("/project", 600),
     )
 
     private suspend fun execute(

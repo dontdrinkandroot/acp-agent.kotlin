@@ -3,17 +3,20 @@ package net.dontdrinkandroot.acpagent.tools
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.ToolKind
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.io.path.createDirectory
-import kotlin.io.path.writeBytes
-import kotlin.io.path.writeText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import net.dontdrinkandroot.acpagent.config.AgentsMdBudget
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
-import kotlin.test.*
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createDirectory
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Pins the budget tool: it measures `<cwd>/AGENTS.md` on disk (never the
@@ -38,6 +41,7 @@ class CheckAgentsMdBudgetToolTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_budget0000001"),
         fileExclusions = testExclusions(cwd.toString()),
+        commandRunner = DirectCommandRunner(cwd.toString(), 600),
         agentsMdBudget = budget,
     )
 

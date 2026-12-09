@@ -1,6 +1,8 @@
 #!/bin/bash
-# Direct entry point (no sandbox): build the JVM distribution from this checkout and exec the
-# agent. The embedded Gradle output goes to stderr - stdout is the ACP NDJSON stream.
+# Direct entry point: build the JVM distribution from this checkout and exec the agent. Its
+# `bash`/`run` commands execute inside the inner sandbox unless `--no-inner-sandbox` is passed;
+# everything else comes from the selected config.json. The embedded Gradle output goes to stderr -
+# stdout is the ACP NDJSON stream.
 set -euo pipefail
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

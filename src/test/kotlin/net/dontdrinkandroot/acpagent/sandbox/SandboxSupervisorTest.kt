@@ -1,5 +1,6 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -7,7 +8,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 /**
  * The supervisor's process-level contract, exercised through the **installed** entry point
@@ -206,7 +206,119 @@ class SandboxSupervisorTest {
                 .filter { it.startsWith("type=bind,src=") && it.contains("dst=${project}/.env.local,ro") }
             assertEquals(1, masks.size, "expected exactly one .env.local mask mount, argv: $masks")
             val maskSource = masks.single().removePrefix("type=bind,src=").substringBefore(',')
-            assertTrue(!Files.exists(Path.of(maskSource)), "the mask temp file must be removed on exit")
+            assertTrue(!Files.exists(Path.of(maskSource)), "the mask artifact must be removed on exit")
+        } finally {
+            fixture.workspace.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the exclusion walk masks a rule file target and a policy file stays read-only`() {
+        val fixture = fixture("walk-mask")
+        try {
+            val project = fixture.workspace.resolve("project").also { Files.createDirectories(it) }
+            project.resolve(".aiignore").toFile().writeText("secrets.txt\n")
+            project.resolve("secrets.txt").toFile().writeText("TOKEN=1\n")
+            project.resolve("visible.txt").toFile().writeText("ok\n")
+            val run = run(fixture, stdin = "")
+            assertEquals(0, run.exitCode, "stderr: ${run.stderr}")
+            val mounts = FakeDocker.runInvocations(fixture.log).single().filter { it.startsWith("type=bind,src=") }
+            val masked = mounts.filter { it.endsWith("dst=$project/secrets.txt,ro") }
+            assertEquals(1, masked.size, "the rule's target must be masked, mounts: $mounts")
+            val policy = mounts.filter { it.endsWith("dst=$project/.aiignore,ro") }
+            assertEquals(1, policy.size, "the policy file stays readable but read-only, mounts: $mounts")
+            assertTrue(
+                policy.single().startsWith("type=bind,src=$project/.aiignore,"),
+                "a write-axis entry is a read-only bind of itself, was ${policy.single()}",
+            )
+            assertTrue(mounts.none { it.contains("dst=$project/visible.txt") }, "a permitted file is not masked")
+        } finally {
+            fixture.workspace.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the private config copy carries only the selected file and the key`() {
+        val fixture = fixture("config-copy")
+        try {
+            val configDir = fixture.configHome.resolve("ddr-acp-agent")
+            Files.createDirectories(configDir)
+            configDir.resolve("config.json").toFile().writeText("{}")
+            configDir.resolve("work.json").toFile().writeText("{}")
+            configDir.resolve("other.json").toFile().writeText("{}")
+            val keyFile = configDir.resolve("openrouter.key")
+            keyFile.toFile().writeText("sk-test\n")
+            Files.setPosixFilePermissions(
+                keyFile,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+            )
+            val run = run(fixture, args = listOf("--profile", "work"))
+            assertEquals(0, run.exitCode, "stderr: ${run.stderr}")
+            val argv = FakeDocker.runInvocations(fixture.log).single()
+            val configMount = argv.filter { it.contains(",dst=$CONTAINER_CONFIG_DIR") }
+            assertEquals(1, configMount.size, "expected exactly one config mount, argv: $argv")
+            assertTrue(!configMount.single().endsWith(",ro"), "the copy is mounted read-write: $configMount")
+            assertTrue(
+                argv.none { it.contains("src=$configDir,") },
+                "the host config directory itself must never be mounted, argv: $argv",
+            )
+            val copyDir = Path.of(configMount.single().removePrefix("type=bind,src=").substringBefore(','))
+            assertTrue(!Files.exists(copyDir), "the copy is removed after the run")
+            assertTrue(
+                copyDir.toString() != configDir.toString(),
+                "the mount source is a copy, never the host config directory",
+            )
+        } finally {
+            fixture.workspace.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the containerized agent receives the supervisor's own flags`() {
+        val fixture = fixture("inner-off")
+        try {
+            val run = run(fixture)
+            assertEquals(0, run.exitCode, "stderr: ${run.stderr}")
+            val argv = FakeDocker.runInvocations(fixture.log).single()
+            assertTrue(argv.contains("--no-inner-sandbox"), "the container must disable the inner sandbox: $argv")
+            assertTrue(argv.contains("--consume-api-key"), "the containerized agent must consume the key: $argv")
+        } finally {
+            fixture.workspace.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a forwarded inner-sandbox flag does not double up fatally`() {
+        val fixture = fixture("inner-off-twice")
+        try {
+            val run = run(fixture, args = listOf("--no-inner-sandbox", "--no-inner-sandbox"))
+            assertEquals(0, run.exitCode, "the repeated flag must parse: ${run.stderr}")
+            val argv = FakeDocker.runInvocations(fixture.log).single()
+            assertEquals(
+                3,
+                argv.count { it == "--no-inner-sandbox" },
+                "the supervisor adds its own occurrence on top of the forwarded two, argv: $argv",
+            )
+        } finally {
+            fixture.workspace.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a lone consume-api-key is refused without deleting anything`() {
+        val fixture = fixture("consume-alone")
+        try {
+            val configDir = fixture.configHome.resolve("ddr-acp-agent").also { Files.createDirectories(it) }
+            val keyFile = configDir.resolve("openrouter.key")
+            keyFile.toFile().writeText("sk-test\n")
+            val run = run(fixture, args = listOf("--consume-api-key"))
+            assertEquals(2, run.exitCode, "the pairing rule must refuse the flag: ${run.stderr}")
+            assertTrue(
+                run.stderr.contains("--consume-api-key") && run.stderr.contains("--no-inner-sandbox"),
+                "the refusal must name both flags: ${run.stderr}",
+            )
+            assertTrue(Files.exists(keyFile), "a refused startup must never delete the key")
+            assertTrue(!Files.exists(fixture.log), "a refused startup must never compose a docker run")
         } finally {
             fixture.workspace.toFile().deleteRecursively()
         }
@@ -293,7 +405,11 @@ class SandboxSupervisorTest {
             val run = run(fixture, args = listOf("--profile", "work"))
             assertEquals(0, run.exitCode, "stderr: ${run.stderr}")
             val argv = FakeDocker.runInvocations(fixture.log).single()
-            assertEquals(listOf(SANDBOX_IMAGE, "--profile", "work"), argv.takeLast(3))
+            // The supervisor appends its own flags behind the forwarded arguments.
+            assertTrue(
+                argv.windowed(3).any { it == listOf(SANDBOX_IMAGE, "--profile", "work") },
+                "the forwarded profile must follow the image, argv: $argv",
+            )
         } finally {
             fixture.workspace.toFile().deleteRecursively()
         }

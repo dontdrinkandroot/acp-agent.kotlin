@@ -1,5 +1,7 @@
 package net.dontdrinkandroot.acpagent.sandbox
 
+import net.dontdrinkandroot.acpagent.mounts.HostProbes
+
 /**
  * A [HostProbes] answering from a declared fixture tree instead of the machine running the
  * tests: [fixtureDirectories] exist, [fixtureFiles] exist, and `createDirectories` succeeds
@@ -11,6 +13,7 @@ class FixtureProbes(
     directories: List<String>,
     files: List<String>,
     private val creatable: Boolean = true,
+    private val symbolicLinks: Map<String, String> = emptyMap(),
 ) : HostProbes {
 
     private val directories = mutableSetOf<String>()
@@ -41,6 +44,8 @@ class FixtureProbes(
             .filter { parentOf(it) == parent }
             .map { it.substringAfterLast('/') }
             .sorted()
+
+    override fun symbolicLinkTarget(path: String): String? = symbolicLinks[path]
 
     private fun addWithParents(path: String) {
         var current: String? = path.trimEnd('/')

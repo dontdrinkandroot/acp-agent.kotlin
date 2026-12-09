@@ -161,8 +161,9 @@ disables cache sharing gets it in both modes.
 
 #### Scenario: A cache persists between commands
 
-- **WHEN** a command writes into a tool cache
-- **THEN** the next command of the session sees the written content
+- **WHEN** a command writes into a tool cache that exists at the host's default location
+- **THEN** the next command of the session sees the written content, because the view mounts it
+  where it lies and pins the tool's variable to that path
 
 #### Scenario: The cache switch disables sharing
 

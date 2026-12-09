@@ -25,6 +25,7 @@ class CalcToolTest {
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_calc0000000001"),
         fileExclusions = testExclusions("/tmp"),
+        commandRunner = DirectCommandRunner("/tmp", 600),
     )
 
     @Test
