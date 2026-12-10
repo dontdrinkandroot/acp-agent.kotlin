@@ -62,6 +62,11 @@ object SandboxPins {
         noAndroidMountWithoutAnSdk(),
         androidMountHonorsMountCachesZero(),
         androidSdkInsideTheProjectDirPinsTheHostPath(),
+        explicitAndroidUserHomeIsIdentityMountedAndForwarded(),
+        defaultAndroidUserHomeIsRelocatedToTheContainerHome(),
+        relocatedAndroidUserHomeKeepsAdbsOwnHome(),
+        androidUserHomeInsideTheProjectIsForwardedWithoutAMount(),
+        androidUserHomeHonorsMountCachesZero(),
         gradleContentAddressedLeavesAreSharedRw(),
         gradleLeavesAreNotSharedWhenMountCachesZero(),
         gradleNoMountWithoutAHostGradleHome(),
@@ -534,6 +539,65 @@ private fun androidSdkInsideTheProjectDirPinsTheHostPath() = pin(
     envValue("ANDROID_SDK_ROOT", "$FIXTURE_PROJECT/android-sdk")
 }
 
+private const val ANDROID_USER_HOME_FIXTURE = "/fixtures/android-user-home"
+
+private fun explicitAndroidUserHomeIsIdentityMountedAndForwarded() = pin(
+    "explicit android user home is identity mounted and forwarded",
+    hostFacts = fixtureFacts(toolEnv = mapOf("ANDROID_USER_HOME" to ANDROID_USER_HOME_FIXTURE)),
+    fixtureDirectories = listOf(ANDROID_USER_HOME_FIXTURE),
+) {
+    // The preference directory (debug keystore) follows the explicit-cache policy: identity
+    // bound, value forwarded verbatim - no relocation to the container home.
+    mount("type=bind,src=$ANDROID_USER_HOME_FIXTURE,dst=$ANDROID_USER_HOME_FIXTURE")
+    envValue("ANDROID_USER_HOME", ANDROID_USER_HOME_FIXTURE)
+    noMountContaining("dst=$CONTAINER_HOME/.android")
+}
+
+private fun defaultAndroidUserHomeIsRelocatedToTheContainerHome() = pin(
+    "default android user home is relocated to the container home",
+    hostFacts = fixtureFacts(home = "/fixtures/android-user-home"),
+    fixtureDirectories = listOf("/fixtures/android-user-home/.android"),
+) {
+    // Without config the existing default is shared (never created) at the container home and
+    // the variable is pinned there, so the SDK tools and adb read one directory.
+    mount("type=bind,src=/fixtures/android-user-home/.android,dst=$CONTAINER_HOME/.android")
+    envValue("ANDROID_USER_HOME", "$CONTAINER_HOME/.android")
+}
+
+private fun relocatedAndroidUserHomeKeepsAdbsOwnHome() = pin(
+    "relocated android user home keeps adb's own home",
+    hostFacts = fixtureFacts(toolEnv = mapOf("ANDROID_USER_HOME" to "/fixtures/android-prefs")),
+    fixtureDirectories = listOf("/fixtures/android-prefs", "$FIXTURE_HOME/.android"),
+) {
+    // adb reads only $HOME/.android (it ignores ANDROID_USER_HOME), so a relocated preference
+    // directory must not hide the host's adb keys: both land in the container.
+    mount("type=bind,src=/fixtures/android-prefs,dst=/fixtures/android-prefs")
+    mount("type=bind,src=$FIXTURE_HOME/.android,dst=$CONTAINER_HOME/.android")
+    envValue("ANDROID_USER_HOME", "/fixtures/android-prefs")
+}
+
+private fun androidUserHomeInsideTheProjectIsForwardedWithoutAMount() = pin(
+    "android user home inside the project is forwarded without a mount",
+    hostFacts = fixtureFacts(toolEnv = mapOf("ANDROID_USER_HOME" to "$FIXTURE_PROJECT/android-prefs")),
+    fixtureDirectories = listOf("$FIXTURE_PROJECT/android-prefs"),
+) {
+    // The project bind covers it at the identical path; the configured value still travels so
+    // the tools do not fall back to the empty container home.
+    noMountContaining("android-prefs")
+    envValue("ANDROID_USER_HOME", "$FIXTURE_PROJECT/android-prefs")
+}
+
+private fun androidUserHomeHonorsMountCachesZero() = pin(
+    "android user home honors mount caches zero",
+    settings = SandboxSettings(mountCaches = false),
+    hostFacts = fixtureFacts(toolEnv = mapOf("ANDROID_USER_HOME" to ANDROID_USER_HOME_FIXTURE)),
+    fixtureDirectories = listOf(ANDROID_USER_HOME_FIXTURE),
+) {
+    noMountContaining(ANDROID_USER_HOME_FIXTURE)
+    noMountContaining("dst=$CONTAINER_HOME/.android")
+    envAbsent("ANDROID_USER_HOME")
+}
+
 private const val GRADLE_HOME_FIXTURE = "/fixtures/gradle-home"
 private const val CONTAINER_GRADLE_HOME = "$CONTAINER_HOME/.gradle"
 
@@ -806,7 +870,7 @@ private fun profileIsForwardedAsAgentArguments() = pin(
  * Only tool- and host-fact variables survive, plus the container pins.
  */
 internal val ALLOWED_ENV_KEYS = setOf(
-    "ANDROID_HOME", "ANDROID_SDK_ROOT", "CARGO_HOME", "COMPOSER_CACHE_DIR",
+    "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_USER_HOME", "CARGO_HOME", "COMPOSER_CACHE_DIR",
     "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_NAME",
     "GOMODCACHE", "GRADLE_USER_HOME", "HF_HOME", "HOME", "KONAN_DATA_DIR",
     "NPM_CONFIG_CACHE", "NUGET_PACKAGES", "PIP_CACHE_DIR", "PNPM_CONFIG_CACHE_DIR",

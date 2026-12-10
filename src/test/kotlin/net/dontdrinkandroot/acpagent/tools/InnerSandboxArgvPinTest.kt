@@ -8,10 +8,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /**
  * The argv pin of the command view, in the shape the `docker run` pin table uses: rows per
@@ -22,6 +19,7 @@ import kotlin.test.assertTrue
 @Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
 @Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
 @Pins("inner-sandbox", "A command receives a rebuilt environment")
+@Pins("inner-sandbox", "The Android user home persists between commands")
 @Pins("inner-sandbox", "A command keeps the host network")
 class InnerSandboxArgvPinTest {
 
@@ -195,6 +193,63 @@ class InnerSandboxArgvPinTest {
         val environment = view().environment
         assertFalse(environment.keys.any { it.startsWith("ACP_") || it.contains("SANDBOX") }, environment.toString())
         assertFalse(environment.keys.any { it.startsWith("DDR_ACP_AGENT_") }, environment.toString())
+    }
+
+    @Test
+    fun `the android user home is bound where it lies and pinned`() {
+        val probes = HostProbesDouble.fixture(
+            directories = HostProbesDouble.fixtureDirectories + listOf("/fixtures/home/.android"),
+        )
+        val view = view(probes = probes)
+        assertTrue(
+            Triple("--bind", "/fixtures/home/.android", "/fixtures/home/.android") in mounts(argv(view)),
+            "the default Android user home must be bound where it lies, was ${mounts(argv(view))}",
+        )
+        assertEquals("/fixtures/home/.android", view.environment["ANDROID_USER_HOME"])
+    }
+
+    @Test
+    fun `a relocated android user home keeps adb's own home`() {
+        val probes = HostProbesDouble.fixture(
+            directories = HostProbesDouble.fixtureDirectories + listOf(
+                "/fixtures/android-prefs",
+                "/fixtures/home/.android"
+            ),
+        )
+        val view = view(
+            probes = probes,
+            base = base(hostFacts = facts(toolEnv = mapOf("ANDROID_USER_HOME" to "/fixtures/android-prefs/"))),
+        )
+        val mounts = mounts(argv(view))
+        assertTrue(
+            Triple("--bind", "/fixtures/android-prefs", "/fixtures/android-prefs") in mounts,
+            "the configured preference directory must be bound at its path, was $mounts",
+        )
+        assertTrue(
+            Triple("--bind", "/fixtures/home/.android", "/fixtures/home/.android") in mounts,
+            "adb reads only \$HOME/.android, was $mounts",
+        )
+        assertEquals("/fixtures/android-prefs/", view.environment["ANDROID_USER_HOME"])
+    }
+
+    @Test
+    fun `the cache switch disables the android user home too`() {
+        val probes = HostProbesDouble.fixture(
+            directories = HostProbesDouble.fixtureDirectories + listOf("/fixtures/home/.android"),
+        )
+        val view = view(probes = probes, base = base(mountCaches = false))
+        assertTrue(mounts(argv(view)).none { it.third.endsWith("/.android") }, "no Android mount expected")
+        assertFalse("ANDROID_USER_HOME" in view.environment)
+    }
+
+    @Test
+    fun `an unusable android user home fails the command`() {
+        val failure = assertFailsWith<InnerSandboxException> {
+            view(
+                base = base(hostFacts = facts(toolEnv = mapOf("ANDROID_USER_HOME" to "relative/home"))),
+            )
+        }
+        assertEquals("ANDROID_USER_HOME: relative/home is not an absolute host path", failure.message)
     }
 
     @Test

@@ -19,6 +19,7 @@ import kotlin.test.*
 @Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
 @Pins("inner-sandbox", "The credentials stay out of the view")
 @Pins("inner-sandbox", "The view holds the caches, with a private Gradle home")
+@Pins("inner-sandbox", "The Android user home persists between commands")
 @Pins("inner-sandbox", "Exclusions bound the command view")
 @Pins("inner-sandbox", "A command receives a rebuilt environment")
 @Pins("inner-sandbox", "The view is composed per command without writing to the host")
@@ -523,6 +524,42 @@ class InnerSandboxViewTest {
             "the default candidate is bound where it lies, argv: ${view.tokens()}",
         )
         assertEquals(cache.toString(), view.environment["UV_CACHE_DIR"], "the variable must name the mount")
+    }
+
+    @Test
+    fun `the android user home is shared where it lies, so the debug keystore survives`() {
+        // The keystore and adb's key must be the host's own files: a key generated under the
+        // private home would be new for every command and differ from the IDE build.
+        val androidHome = home.resolve(".android").createDirectories()
+        androidHome.resolve("debug.keystore").writeText("keystore")
+        val view = compose()
+        assertEquals(
+            listOf("--bind", androidHome.toString(), androidHome.toString()),
+            view.bind(androidHome.toString())
+        )
+        assertEquals(androidHome.toString(), view.environment["ANDROID_USER_HOME"])
+    }
+
+    @Test
+    fun `a relocated android user home keeps adbs own home and a missing one is reported, not created`() {
+        val adbHome = home.resolve(".android").createDirectories()
+        val prefs = root.resolve("android-prefs").createDirectories()
+        val view = compose(base(cwdHomeAware = facts(toolEnv = mapOf("ANDROID_USER_HOME" to prefs.toString()))))
+        assertEquals(listOf("--bind", prefs.toString(), prefs.toString()), view.bind(prefs.toString()))
+        assertEquals(
+            listOf("--bind", adbHome.toString(), adbHome.toString()),
+            view.bind(adbHome.toString()),
+            "adb ignores ANDROID_USER_HOME and reads only \$HOME/.android",
+        )
+        assertEquals(prefs.toString(), view.environment["ANDROID_USER_HOME"])
+
+        val missing = root.resolve("no-android").createDirectories()
+        val bare = compose(
+            base(cwdHomeAware = facts(home = missing.toString()), apiKeyFile = null),
+            session = session(cwd = project.toString()),
+        )
+        assertTrue(bare.findings.any { it.contains("Android user home not found") }, bare.findings.toString())
+        assertFalse(missing.resolve(".android").toFile().exists(), "a missing default is never created")
     }
 
     @Test

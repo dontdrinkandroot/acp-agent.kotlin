@@ -7,14 +7,15 @@ import java.nio.file.Path
 
 /**
  * The environment variables that are a *tool's* own configuration (or a host fact), not agent
- * config (`DDR_ACP_AGENT_*` is dead, issue #84). Caches and the Android SDK are shared from
- * these; nothing else is read.
+ * config (`DDR_ACP_AGENT_*` is dead, issue #84). Caches, the Android SDK and the Android user
+ * home are shared from these; nothing else is read.
  */
 internal val TOOL_ENV_NAMES: List<String> = listOf(
     "UV_CACHE_DIR", "PIP_CACHE_DIR", "COMPOSER_CACHE_DIR", "YARN_CACHE_FOLDER", "HF_HOME",
     "NPM_CONFIG_CACHE", "CARGO_HOME", "GOMODCACHE", "NUGET_PACKAGES", "PUB_CACHE",
     "PNPM_CONFIG_STORE_DIR", "PNPM_CONFIG_CACHE_DIR", "PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE",
     "KONAN_DATA_DIR", "GRADLE_USER_HOME", "UV_LINK_MODE", "ANDROID_HOME", "ANDROID_SDK_ROOT",
+    "ANDROID_USER_HOME",
 )
 
 /**

@@ -363,6 +363,27 @@ private fun appendToolCaches(
     } catch (e: CacheConfigurationException) {
         throw InnerSandboxException(e.message ?: "unusable Android SDK configuration")
     }
+
+    try {
+        // adb ignores ANDROID_USER_HOME and reads only $HOME/.android, so a relocated
+        // preference directory keeps adb's own home bound beside it.
+        val userHome = resolveAndroidUserHome(facts, probes)
+        if (userHome == null) {
+            findings += "Android user home not found at ${facts.home}/.android; no mount composed for it"
+        } else {
+            listOfNotNull(userHome.preferencesDir, userHome.adbDir).forEach { dir ->
+                boundHostPaths += dir
+                if (dir != cwd && !dir.startsWith("$cwd/") && destinations.add(dir)) {
+                    hostBinds += HostBind(RwBind(dir, dir), dir, RANK_CACHE)
+                }
+            }
+            // Pinned even when the mount is skipped (a directory inside the cwd is covered by
+            // the cwd's own mount): the variable must name the host path, never the private home.
+            cacheEnvironment += "ANDROID_USER_HOME" to (userHome.configuredValue ?: userHome.preferencesDir)
+        }
+    } catch (e: CacheConfigurationException) {
+        throw InnerSandboxException(e.message ?: "unusable Android user home configuration")
+    }
 }
 
 /**

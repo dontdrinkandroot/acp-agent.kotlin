@@ -382,3 +382,43 @@ running long.
 
 - **WHEN** the composition exceeds its directory bound for a walked root
 - **THEN** the command fails naming that root and the bound
+
+### Requirement: The Android user home persists between commands
+
+With `sandbox.mountCaches` enabled, the host's Android user home SHALL be mounted read-write at its
+own path and `ANDROID_USER_HOME` SHALL be pinned to it. An explicit `ANDROID_USER_HOME` SHALL be an
+existing absolute directory; a missing default `$HOME/.android` SHALL compose no mount, be reported
+once per process and keep the command running. The directory is tool-owned state, not covered by the
+exclusion walk.
+
+#### Scenario: A keystore written by one command is seen by the next
+
+- **WHEN** a command writes into the Android user home at its host default location
+- **THEN** the next command of the session sees the written file at the same path, where
+  `ANDROID_USER_HOME` names it, as does a host build
+
+#### Scenario: An explicit Android user home is bound where it lies
+
+- **WHEN** `ANDROID_USER_HOME` names an existing host directory
+- **THEN** the view binds it at that path and a command reads the variable with that value
+
+#### Scenario: A relocated preference directory keeps adb's home
+
+- **WHEN** `ANDROID_USER_HOME` names a directory other than `$HOME/.android` and the host has both
+- **THEN** a command can read the preferences at their path and adb's key at `$HOME/.android`
+
+#### Scenario: A missing default is reported, not created
+
+- **WHEN** `ANDROID_USER_HOME` is unset and `$HOME/.android` does not exist on the host
+- **THEN** no mount is composed for it, the condition is reported once per process, and the command
+  still runs
+
+#### Scenario: An explicit unusable value fails the command
+
+- **WHEN** `ANDROID_USER_HOME` is relative, `/`, or names a directory that does not exist
+- **THEN** the command fails with a message naming the variable
+
+#### Scenario: The cache switch disables the sharing
+
+- **WHEN** `sandbox.mountCaches` is false
+- **THEN** no Android user home mount is composed and no Android user home variable is forwarded

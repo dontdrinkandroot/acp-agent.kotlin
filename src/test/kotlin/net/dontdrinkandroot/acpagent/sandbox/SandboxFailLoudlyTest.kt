@@ -125,6 +125,22 @@ class SandboxFailLoudlyTest {
     }
 
     @Test
+    fun `an unusable Android user home is refused naming the set variable`() {
+        assertEquals(
+            "ANDROID_USER_HOME: relative/home is not an absolute host path",
+            refusal(spec(toolEnv = mapOf("ANDROID_USER_HOME" to "relative/home"))),
+        )
+        assertEquals(
+            "ANDROID_USER_HOME: / cannot be the Android user home",
+            refusal(spec(toolEnv = mapOf("ANDROID_USER_HOME" to "/"))),
+        )
+        assertEquals(
+            "ANDROID_USER_HOME: /fixtures/does-not-exist is not a directory on the host",
+            refusal(spec(toolEnv = mapOf("ANDROID_USER_HOME" to "/fixtures/does-not-exist"))),
+        )
+    }
+
+    @Test
     fun `an uncreatable state dir is refused`() {
         assertEquals(
             "sandbox.stateDir: '/fixtures/state' could not be created on the host",
@@ -144,6 +160,7 @@ class SandboxFailLoudlyTest {
                 toolEnv = mapOf(
                     "UV_CACHE_DIR" to "relative/cache",
                     "ANDROID_HOME" to "relative/sdk",
+                    "ANDROID_USER_HOME" to "relative/home",
                     "PNPM_CONFIG_STORE_DIR" to "relative/store",
                 ),
             ),

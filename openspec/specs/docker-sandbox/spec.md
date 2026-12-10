@@ -306,3 +306,37 @@ inside that directory can be carried into the copy.
 
 - **WHEN** the container exits
 - **THEN** the private copy is deleted
+
+### Requirement: The Android user home is shared only when it is real
+
+With cache sharing enabled, the host's Android user home SHALL be shared read-write. An explicit
+`ANDROID_USER_HOME` SHALL be an existing absolute directory, be identity-mounted and forwarded;
+otherwise an existing `$HOME/.android` SHALL be mounted at the container's home with the variable
+pinned. adb's fixed `$HOME/.android` lookup SHALL keep working when the variable names another
+directory. An unusable value SHALL fail before the container starts.
+
+#### Scenario: An explicit Android user home is identity-mounted
+
+- **WHEN** `ANDROID_USER_HOME` names an existing host directory
+- **THEN** it is mounted at that identical path and the container receives the variable with that value
+
+#### Scenario: The default Android user home is relocated
+
+- **WHEN** `ANDROID_USER_HOME` is unset and `$HOME/.android` exists on the host
+- **THEN** it is mounted at the container home's `.android` and the variable is pinned to that container path
+
+#### Scenario: A relocated preference directory keeps adb's home
+
+- **WHEN** `ANDROID_USER_HOME` names a directory other than `$HOME/.android` and the host has both
+- **THEN** both are mounted - the preferences at their path with the variable forwarded, `$HOME/.android`
+  at the container home's `.android`
+
+#### Scenario: An unusable Android user home fails loudly
+
+- **WHEN** `ANDROID_USER_HOME` is relative, `/`, or names a missing directory
+- **THEN** the supervisor fails before starting the container, naming the variable
+
+#### Scenario: The toggle disables the sharing
+
+- **WHEN** `sandbox.mountCaches` is false
+- **THEN** no Android user home mount and no Android user home variable is composed

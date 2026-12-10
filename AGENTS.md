@@ -178,7 +178,11 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   system prompt, permission policy, replay, `/info`.
 - `mcp/` - MCP consumption (stdio, streamable HTTP, classic SSE) and tool bridging.
 - `mounts/` - the mode-neutral mount inputs both sandboxes render (host facts, host probes, the
-  tool-cache table + validation, Gradle leaf resolution, Android SDK).
+  tool-cache table + validation, Gradle leaf resolution, Android SDK and Android user home).
+  The Android user home (`ANDROID_USER_HOME`, default `$HOME/.android`) holds the debug keystore
+  and `adbkey`; a sandbox run would otherwise mint a new key each time. adb ignores
+  `ANDROID_USER_HOME` and reads only `$HOME/.android` (AOSP issue 264750809), so a relocated
+  preference directory keeps `$HOME/.android` mounted too.
 - `sandbox/` - the container supervisor: plan input -> typed plan -> `docker run` argv, the
   exclusion masks and the private config copy.
 - `tools/` - the tool set + `ToolRegistry`/`ToolCatalog`, `FileStore`, walkers, caps, exclusion

@@ -260,6 +260,7 @@ private fun resolveSharedCaches(
 
     val gradle = resolveGradleCaches(spec, probes, mounts, mountedDestinations, isInsideProject)
     resolveAndroidSdkMount(spec, probes, warnings, mounts, env, mountedDestinations, isInsideProject)
+    resolveAndroidUserHomeMount(spec, probes, warnings, mounts, env, mountedDestinations, isInsideProject)
 
     PASS_THROUGH_TOOL_ENV_NAMES.forEach { name ->
         facts.toolEnv[name]?.takeIf { it.isNotEmpty() }?.let { env += EnvEntry(name, it) }
@@ -355,6 +356,67 @@ private fun resolveAndroidSdkMount(
     mountedDestinations += destination
     env += EnvEntry("ANDROID_HOME", destination)
     env += EnvEntry("ANDROID_SDK_ROOT", destination)
+}
+
+/**
+ * The host Android user home (debug keystore, adb keys). An explicit `ANDROID_USER_HOME` is
+ * identity-bound and forwarded verbatim; a default candidate is relocated to the container home
+ * and pinned there. adb ignores the variable and reads only `$HOME/.android`, so a relocated
+ * preference directory keeps the host's `$HOME/.android` mounted at the container home.
+ */
+private fun resolveAndroidUserHomeMount(
+    spec: SandboxSpec,
+    probes: HostProbes,
+    warnings: MutableList<SandboxWarning>,
+    mounts: MutableList<BindMount>,
+    env: MutableList<EnvEntry>,
+    mountedDestinations: MutableSet<String>,
+    isInsideProject: (String) -> Boolean,
+) {
+    val home = try {
+        resolveAndroidUserHome(spec.hostFacts, probes)
+    } catch (e: CacheConfigurationException) {
+        throw SandboxException(e.message ?: "unusable Android user home configuration", e)
+    } ?: return
+    val destination = "$CONTAINER_HOME/.android"
+
+    if (home.configuredValue != null) {
+        if (!isInsideProject(home.preferencesDir) && home.preferencesDir !in mountedDestinations) {
+            mounts += BindMount(home.preferencesDir, home.preferencesDir)
+            mountedDestinations += home.preferencesDir
+        }
+        // The configured path is pinned even when the mount is skipped: pointing at the empty
+        // container default would recreate the very key the sharing exists to preserve.
+        env += EnvEntry("ANDROID_USER_HOME", home.configuredValue)
+    } else if (isInsideProject(home.preferencesDir)) {
+        warnings += SandboxWarning(
+            "skipping the default Android user home at ${home.preferencesDir} - inside the project directory, " +
+                    "which is always mounted rw",
+        )
+    } else if (destination in mountedDestinations) {
+        warnings += SandboxWarning("skipping the default Android user home at ${home.preferencesDir} - $destination is already mounted")
+    } else {
+        mounts += BindMount(home.preferencesDir, destination)
+        mountedDestinations += destination
+        env += EnvEntry("ANDROID_USER_HOME", destination)
+    }
+
+    home.adbDir?.let { adbDir ->
+        when {
+            // The project bind covers it at the host path, but the container home's .android
+            // would stay empty, so adb would generate a new host key there.
+            isInsideProject(adbDir) -> warnings += SandboxWarning(
+                "skipping adb's Android home at $adbDir - inside the project directory; " +
+                        "$destination stays empty and adb generates a new host key",
+            )
+
+            !mountedDestinations.add(destination) -> warnings += SandboxWarning(
+                "skipping adb's Android home at $adbDir - $destination is already mounted",
+            )
+
+            else -> mounts += BindMount(adbDir, destination)
+        }
+    }
 }
 
 /**

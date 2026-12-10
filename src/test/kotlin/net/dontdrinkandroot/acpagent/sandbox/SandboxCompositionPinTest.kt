@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 @Pins("docker-sandbox", "Session state is shared read-write")
 @Pins("docker-sandbox", "The configuration reaches the container as a private copy")
 @Pins("docker-sandbox", "The Android SDK is mounted only when it is real")
+@Pins("docker-sandbox", "The Android user home is shared only when it is real")
 @Pins("docker-sandbox", "The container home is a private overlay")
 @Pins("docker-sandbox", "The container is hardened")
 @Pins("docker-sandbox", "The permission lists are the mount list")

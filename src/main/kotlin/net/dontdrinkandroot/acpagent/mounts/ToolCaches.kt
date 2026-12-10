@@ -241,3 +241,47 @@ fun resolveAndroidSdk(facts: HostFacts, probes: HostProbes): AndroidSdkResolutio
     if (!probes.isDirectory(candidate)) return null
     return AndroidSdkResolution(envValue = candidate, hostDir = candidate, defaultCandidate = true)
 }
+
+/** The Android user home: the directory the SDK tools read, plus adb's own key directory. */
+data class AndroidUserHomeResolution(
+    /** The host directory `ANDROID_USER_HOME` names (the default candidate when unset). */
+    val preferencesDir: String,
+    /** The configured spelling forwarded verbatim; null for a default candidate, whose renderer pins it. */
+    val configuredValue: String?,
+    /**
+     * adb's `$HOME/.android` when it exists and differs from [preferencesDir]: adb reads only
+     * that path and ignores `ANDROID_USER_HOME` (AOSP issue 264750809).
+     */
+    val adbDir: String?,
+)
+
+/**
+ * Resolves the Android user home that holds the debug keystore and adb's key: an explicit
+ * `ANDROID_USER_HOME` (validated fatally, like `ANDROID_HOME`) or the existing `$HOME/.android`.
+ * Null when there is nothing to share - a missing default is never created. adb ignores the
+ * variable, so its own `$HOME/.android` is reported as [AndroidUserHomeResolution.adbDir] when an
+ * explicit value names another directory.
+ */
+fun resolveAndroidUserHome(facts: HostFacts, probes: HostProbes): AndroidUserHomeResolution? {
+    val defaultDir = "${facts.home}/.android".takeIf { probes.isDirectory(it) }
+    val configured = facts.toolEnv["ANDROID_USER_HOME"]?.takeIf(String::isNotEmpty)
+    if (configured != null) {
+        if (!configured.startsWith("/")) {
+            throw CacheConfigurationException("ANDROID_USER_HOME: $configured is not an absolute host path")
+        }
+        val normalized = configured.trimEnd('/')
+        if (normalized.isEmpty()) {
+            throw CacheConfigurationException("ANDROID_USER_HOME: / cannot be the Android user home")
+        }
+        if (!probes.isDirectory(normalized)) {
+            throw CacheConfigurationException("ANDROID_USER_HOME: $configured is not a directory on the host")
+        }
+        return AndroidUserHomeResolution(
+            preferencesDir = normalized,
+            configuredValue = configured,
+            adbDir = defaultDir?.takeIf { it != normalized },
+        )
+    }
+    val preferences = defaultDir ?: return null
+    return AndroidUserHomeResolution(preferencesDir = preferences, configuredValue = null, adbDir = null)
+}
