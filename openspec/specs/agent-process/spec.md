@@ -55,13 +55,22 @@ argument SHALL end startup with exit code 2 and a one-line message naming it.
 - **THEN** startup ends with exit code 2 and a message naming both flags, and no file is deleted
 
 ### Requirement: A broken configuration ends startup with a readable error
-A configuration file that cannot be parsed or validated SHALL end startup with exit code 2 and
-one `acp-agent: <message>` line naming the file and the failing JSON path, without a stack
-trace.
+
+`config.json` or the selected profile file that cannot be parsed or validated SHALL end startup
+with exit code 2 and one `acp-agent: <message>` line naming the file and the failing JSON path,
+without a stack trace. A project overlay that cannot be parsed SHALL NOT end startup: it fails the
+session opened on that project, naming the file.
 
 #### Scenario: An invalid value fails startup
+
 - **WHEN** the configuration holds an out-of-range or wrongly typed value
 - **THEN** the agent exits 2 with a message naming the key
+
+#### Scenario: A broken project file leaves the agent running
+
+- **WHEN** the project overlay of the opened project cannot be parsed
+- **THEN** startup succeeds, `session/new` for that project fails naming the file, and a session
+  opened on another project is unaffected
 
 ### Requirement: initialize advertises the agent's capabilities
 `initialize` SHALL advertise session load, list, resume, delete and close, prompt support for

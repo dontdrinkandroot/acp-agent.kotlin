@@ -204,10 +204,13 @@ internal class CommandSandbox private constructor(
      * The runner of one session: the direct spawn when the layer is disabled, the per-command
      * view otherwise. There is no unsandboxed fallback - an unusable helper fails every command.
      * The session facts are required by the enabled branch only; a session without a prepared
-     * scratch and temp directory cannot compose a view.
+     * scratch and temp directory cannot compose a view. The permission tiers are session facts
+     * too: each session layers its own project overlay over the process configuration.
      */
     fun commandRunner(
         cwd: String,
+        readableDirectories: List<String>,
+        writableDirectories: List<String>,
         scratchDir: String?,
         tempDir: String?,
         emptyMaskFile: String?,
@@ -216,6 +219,8 @@ internal class CommandSandbox private constructor(
         val base = base ?: return DirectCommandRunner(cwd, timeoutSeconds)
         val session = InnerSandboxSession(
             cwd = cwd,
+            readableDirectories = readableDirectories,
+            writableDirectories = writableDirectories,
             scratchDir = scratchDir ?: throw InnerSandboxException("the session has no prepared scratch directory"),
             tempDir = tempDir ?: throw InnerSandboxException("the session has no prepared temp directory"),
             emptyMaskFile = emptyMaskFile ?: throw InnerSandboxException("the empty mask file was not prepared"),

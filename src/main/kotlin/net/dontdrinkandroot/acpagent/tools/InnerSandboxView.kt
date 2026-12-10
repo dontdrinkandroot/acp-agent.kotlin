@@ -21,13 +21,12 @@ internal class InnerSandboxException(message: String) : Exception(message)
 
 /**
  * The startup facts of a command view - resolved once per process from the agent's config and
- * the host. The working directory is deliberately absent: it belongs to the session
- * ([InnerSandboxSession]).
+ * the host. The working directory and the permission tiers are deliberately absent: both belong
+ * to the session ([InnerSandboxSession]), because each session layers its own project overlay
+ * over the process configuration.
  */
 internal class InnerSandboxBase(
     val hostFacts: HostFacts,
-    val readableDirectories: List<String>,
-    val writableDirectories: List<String>,
     /** The agent's state directory (`<XDG_STATE_HOME>/ddr-acp-agent`), masked wherever a bind contains it. */
     val stateDir: String,
     /** The resolved API key file, masked by its own path wherever a bind contains it. */
@@ -36,9 +35,13 @@ internal class InnerSandboxBase(
     val mountCaches: Boolean,
 )
 
-/** The per-session facts: the session cwd, the verified scratch directory, its `/tmp` directory. */
+/** The per-session facts: the session cwd, its tiers, the verified scratch directory, its `/tmp` directory. */
 internal class InnerSandboxSession(
     val cwd: String,
+    /** The session's effective readable tier (`permissions.readableDirectories` plus its project overlay). */
+    val readableDirectories: List<String>,
+    /** The session's effective writable tier, which the overlay may extend as well. */
+    val writableDirectories: List<String>,
     val scratchDir: String,
     /** The session's temp directory (`<scratch>/tmp/<sessionId>`), bound at `/tmp`. */
     val tempDir: String,
@@ -183,7 +186,7 @@ internal fun composeInnerSandboxView(
     }
     operations += RwBind(tempDir, "/tmp")
 
-    val tiers = resolveTiers(base, cwd, probes, findings)
+    val tiers = resolveTiers(session, cwd, probes, findings)
     val hostBinds = mutableListOf<HostBind>()
 
     tiers.forEach { tier ->
@@ -277,7 +280,7 @@ private class Tier(val path: String, val readOnly: Boolean)
  * deeper cwd mount keeps it writable.
  */
 private fun resolveTiers(
-    base: InnerSandboxBase,
+    session: InnerSandboxSession,
     cwd: String,
     probes: HostProbes,
     findings: MutableList<String>,
@@ -307,8 +310,8 @@ private fun resolveTiers(
         }
     }
 
-    collect(base.readableDirectories, "permissions.readableDirectories", readOnly = true)
-    collect(base.writableDirectories, "permissions.writableDirectories", readOnly = false)
+    collect(session.readableDirectories, "permissions.readableDirectories", readOnly = true)
+    collect(session.writableDirectories, "permissions.writableDirectories", readOnly = false)
     return entries
 }
 
@@ -456,8 +459,8 @@ private fun appendMasks(
             cwd = cwd,
             // The scratch directory is a read-trust root as well (the file tools receive it in
             // their read tier), so a rule file above a project rooted inside it applies here too.
-            readableDirectories = base.readableDirectories + session.scratchDir,
-            writableDirectories = base.writableDirectories,
+            readableDirectories = session.readableDirectories + session.scratchDir,
+            writableDirectories = session.writableDirectories,
         ),
         unwalkedPaths = listOf(session.scratchDir, session.tempDir),
     )

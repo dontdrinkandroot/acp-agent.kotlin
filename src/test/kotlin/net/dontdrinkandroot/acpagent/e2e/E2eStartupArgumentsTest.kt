@@ -8,7 +8,6 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -28,14 +27,12 @@ class E2eStartupArgumentsTest {
         get() = System.getProperty("acp.agent.binary") ?: error("acp.agent.binary system property not set")
 
     /**
-     * Runs the installed agent and returns its exit code plus the merged stderr/stdout.
-     * [workingDir] is the launch directory - the project overlay is read from it, and the
+     * Runs the installed agent and returns its exit code plus the merged stderr/stdout. The
      * process exits before `initialize`, so these cases cannot go through the ACP client.
      */
-    private fun runAgent(args: List<String>, configHome: File? = null, workingDir: File? = null): Pair<Int, String> {
+    private fun runAgent(args: List<String>, configHome: File? = null): Pair<Int, String> {
         val process = ProcessBuilder(listOf(binaryPath) + args)
             .apply {
-                workingDir?.let { directory(it) }
                 environment().keys.removeIf { it.startsWith("DDR_ACP_AGENT_") }
                 if (configHome != null) environment()["XDG_CONFIG_HOME"] = configHome.absolutePath
             }
@@ -133,29 +130,6 @@ class E2eStartupArgumentsTest {
         assertTrue(
             output.contains("work.json") && output.contains("tools.maxTurnRequests must be at least 1"),
             "the failure must name the selected profile and the broken key: $output",
-        )
-    }
-
-    @Test
-    fun `a broken project overlay aborts startup with a one-line error`() {
-        // Issue #85: the overlay is a checked-in startup input, so a broken one must refuse the
-        // start with the file and JSON path named - never a stack trace, never a silent run
-        // with fewer permissions. The config home is isolated and valid, so the overlay is the
-        // only thing that can fail.
-        val projectDir = Files.createTempDirectory("acp-e2e-overlay-broken").toFile().apply { deleteOnExit() }
-        val overlay = projectDir.resolve(".ai").apply { mkdirs() }.resolve("ddr-acp-agent.json")
-        overlay.writeText("""{"permissions": {"readableDirectories": ["relative/path"]}}""")
-
-        val (exit, output) = runAgent(emptyList(), configHome = isolatedConfigHome(), workingDir = projectDir)
-        assertEquals(2, exit, "a broken overlay must refuse startup: $output")
-        assertTrue(
-            output.contains("acp-agent: project file '$overlay': permissions.readableDirectories entries " +
-                    "must be absolute paths, got 'relative/path'"),
-            "the failure must name the file and the JSON path in one line: $output",
-        )
-        assertFalse(
-            output.contains("at net.dontdrinkandroot"),
-            "the error must not surface a stack trace: $output",
         )
     }
 }

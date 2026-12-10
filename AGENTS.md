@@ -46,6 +46,10 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   delegating to the client's terminal and keeps ignoring the `terminal` capability.
 - **Permissions are decided by path, never by trust** - cwd, the matching directory tier or (for
   reads) the scratch dir; `unlistedPaths = deny` refuses instead of prompting (`permissions`).
+- **A project's grants belong to the session, not to the process.** `config.json` is read once at
+  startup; the overlay (`.ai/ddr-acp-agent.json`) is resolved per session from the **session cwd**,
+  because a client may launch the process anywhere (JetBrains: its cache tree). The launch
+  directory is no configuration input; a broken overlay fails that session, never the process (`configuration`).
 - **Exclusions are a second, independent layer** - a path a tier permits can still be excluded
   by the `.aiignore` chain or the code floor, and the chain never changes what runs prompt-free (`file-tools`). The
   prompt states the mechanism and names no rule; only the refusal does.
@@ -363,6 +367,14 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile`, `openspec/**` and `schemas/**` do).
+- **The launch directory is not the project.** JetBrains runs every local ACP agent inside
+  `~/.cache/JetBrains/<IDE>/air/acp-process/acp_<agent>`, so anything project-scoped must come from
+  the session cwd (`session/new`, or the record's cwd on load/resume). `Config.load` therefore
+  never reads the overlay; `Config.withProjectOverlay(cwd)` does, in session assembly. Two
+  consequences to keep: a broken overlay fails `session/new` (`-32603`, naming the file) and not
+  the process, and the inner sandbox's tiers are per-session facts (`InnerSandboxSession`), not
+  `InnerSandboxBase` ones. The docker supervisor still composes from the launch directory - it
+  never sees a session.
 - **The inner sandbox composes per command, never per turn.** `composeInnerSandboxView`
   (`tools/InnerSandboxView.kt`) is pure and must stay free of host writes; the walk builds its *own*
   `FileAccessExclusions` (a per-turn instance would replay the turn's cached verdicts and

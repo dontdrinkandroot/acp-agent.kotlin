@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.e2e
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.model.*
+import com.agentclientprotocol.protocol.JsonRpcException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
@@ -10,22 +11,20 @@ import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /**
- * The project permission overlay end to end (issue #85): `<launch cwd>/.ai/ddr-acp-agent.json`
- * adds project directories on top of the selected base configuration. The overlay is read
- * once at startup from the launch directory - the harness launches the agent in the scenario's
- * project dir by default, like an IDE launching it in the opened project.
+ * The project permission overlay end to end (issues #85, #97): `<session cwd>/.ai/ddr-acp-agent.json`
+ * adds project directories on top of the selected base configuration. The overlay is resolved per
+ * session from the session cwd, so it applies wherever the client launched the agent process - a
+ * launch directory's overlay grants nothing to another project, and the launch directory is no
+ * configuration input at all.
  *
  * The sandbox side of the same file (its directories becoming the mount list) is pinned at
  * the process level by `SandboxSupervisorTest`; here the agent's decision is the subject.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
-@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
+@Pins("configuration", "The project overlay is resolved from the session's project")
 class E2eProjectConfigTest : E2eAgentTest() {
 
     private fun overlay(readable: File): String =
@@ -201,17 +200,17 @@ class E2eProjectConfigTest : E2eAgentTest() {
     }
 
     @Test
-    fun `an overlay in the session cwd is not consulted when the launch cwd differs`() = runBlocking {
-        // The documented residual (issue #85): the overlay is read once from the launch
-        // directory, because the sandbox composes its mounts from that same directory. A
-        // session opened elsewhere therefore runs under the launch directory's overlay.
+    fun `the session directory decides, not the launch directory`() = runBlocking {
+        // Issue #97: a client (JetBrains among them) launches the agent outside the project, so
+        // the session cwd is the only project the agent knows. Its overlay must apply even though
+        // the launch directory has none.
         val sessionTier = Files.createTempDirectory("acp-e2e-overlay-session-tier").toFile()
         val sessionDir = Files.createTempDirectory("acp-e2e-overlay-session").toFile()
         try {
             sessionDir.writeOverlay(overlay(sessionTier))
             val target = sessionTier.resolve("notes.txt").apply { writeText("session overlay content") }
             withE2eAgent(
-                "project-overlay-residual",
+                "project-overlay-per-session",
                 MockOpenAiServer("unused", toolCall = MockToolCall("read_file", readFileArgs(target.absolutePath))),
             ) {
                 // The launch directory has no overlay; the session directory has one.
@@ -224,13 +223,13 @@ class E2eProjectConfigTest : E2eAgentTest() {
                     assertEndTurn(events)
 
                     assertEquals(
-                        1,
+                        0,
                         ops.permissionRequests.size,
-                        "the session directory's overlay must not be consulted - the launch directory decides",
+                        "the session directory's overlay must grant access - the launch directory is no config input",
                     )
-                    assertTrue(llmMock.requestBodies.first().contains(sessionDir.absolutePath))
-                    assertFalse(llmMock.requestBodies.first().contains(sessionTier.absolutePath))
-                    println("[ok] the session directory's overlay was ignored")
+                    assertEquals(ToolCallStatus.COMPLETED, toolCallResult(events, toolCall(events).toolCallId).status)
+                    assertTrue(llmMock.requestBodies.first().contains(sessionTier.absolutePath))
+                    println("[ok] the session directory's overlay applied although the launch directory has none")
                 } finally {
                     connection.close()
                 }
@@ -238,6 +237,69 @@ class E2eProjectConfigTest : E2eAgentTest() {
         } finally {
             sessionTier.deleteRecursively()
             sessionDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an overlay in the launch directory grants nothing to another project`() = runBlocking {
+        // The mirror of the regression: grants belong to the project that asked for them, so a
+        // launch directory's overlay must not leak into a session opened elsewhere.
+        val launchTier = Files.createTempDirectory("acp-e2e-overlay-launch-tier").toFile()
+        val sessionDir = Files.createTempDirectory("acp-e2e-overlay-other-session").toFile()
+        try {
+            val target = launchTier.resolve("notes.txt").apply { writeText("launch overlay content") }
+            withE2eAgent("project-overlay-launch-only", { projectDir ->
+                projectDir.writeOverlay(overlay(launchTier))
+                MockOpenAiServer("unused", toolCall = MockToolCall("read_file", readFileArgs(target.absolutePath)))
+            }) {
+                val connection = connect(workingDir = projectDir)
+                try {
+                    connection.client.initialize(testClientInfo())
+                    val ops = TestClientOperations()
+                    val session = newSession(connection.client, sessionDir, ops)
+                    val events = collectPrompt(session, listOf(ContentBlock.Text("Read the file")))
+                    assertEndTurn(events)
+
+                    assertEquals(
+                        1,
+                        ops.permissionRequests.size,
+                        "the launch directory's overlay must not grant anything to another project",
+                    )
+                    assertFalse(
+                        llmMock.requestBodies.first().contains(launchTier.absolutePath),
+                        "the launch directory's tier must not reach the prompt",
+                    )
+                    println("[ok] the launch directory's overlay was ignored for another project")
+                } finally {
+                    connection.close()
+                }
+            }
+        } finally {
+            launchTier.deleteRecursively()
+            sessionDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a broken overlay fails the session instead of the process`() = runBlocking {
+        // Issue #97: the overlay is resolved per session, so a broken one must fail *that*
+        // session naming the file - never the whole agent, which serves other projects too.
+        withE2eAgent("project-overlay-broken", { projectDir ->
+            projectDir.writeOverlay("""{"permissions": {"readableDirectories": ["relative/path"]}}""")
+            MockOpenAiServer("unused")
+        }) {
+            val connection = connect(workingDir = projectDir)
+            try {
+                connection.client.initialize(testClientInfo())
+                val failure = assertFailsWith<JsonRpcException>("a broken overlay must refuse the session") {
+                    newSession(connection.client, projectDir, TestClientOperations())
+                }
+                assertTrue(failure.message.contains("project file"), failure.message)
+                assertTrue(failure.message.contains("relative/path"), failure.message)
+                println("[ok] a broken overlay failed the session, naming the file")
+            } finally {
+                connection.close()
+            }
         }
     }
 

@@ -1,5 +1,8 @@
 package net.dontdrinkandroot.acpagent.config
 
+import kotlinx.serialization.json.*
+import net.dontdrinkandroot.acpagent.sandbox.SandboxSettings
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -9,9 +12,6 @@ import kotlin.io.path.writeText
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.full.declaredMemberProperties
-import kotlinx.serialization.json.*
-import net.dontdrinkandroot.acpagent.sandbox.SandboxSettings
-import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 /** The published schema of the global configuration file (`$XDG_CONFIG_HOME/ddr-acp-agent/config.json`). */
@@ -374,7 +374,7 @@ class ConfigSchemasTest {
         val configDir = home.resolve(".config").resolve(Config.APP_CONFIG_DIR).apply { createDirectories() }
         val keyFile = configDir.resolve(Config.DEFAULT_API_KEY_FILE_NAME).apply { writeText("sk-default") }
         Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-------"))
-        return Config.load(env = emptyMap(), home = home, cwd = cwd)
+        return Config.load(env = emptyMap(), home = home)
     }
 
     /** Resolves a property path from a document's root, following references across files. */

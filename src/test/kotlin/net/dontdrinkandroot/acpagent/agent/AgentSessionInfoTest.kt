@@ -1,9 +1,9 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
-import java.nio.file.Files
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import net.dontdrinkandroot.acpagent.config.Config
@@ -14,7 +14,7 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.CommandSandbox
 import net.dontdrinkandroot.acpagent.tools.InnerSandboxBase
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
-import com.agentclientprotocol.model.*
+import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.*
 
@@ -100,8 +100,6 @@ class AgentSessionInfoTest {
                 commandSandbox = CommandSandbox.enabled(
                     base = InnerSandboxBase(
                         hostFacts = HostFacts(uid = 1001, gid = 1001, home = "/home/test"),
-                        readableDirectories = emptyList(),
-                        writableDirectories = emptyList(),
                         stateDir = "/state",
                         apiKeyFile = null,
                         mountCaches = true,

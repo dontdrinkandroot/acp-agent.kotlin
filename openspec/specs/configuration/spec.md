@@ -131,65 +131,6 @@ as a warning in a direct run. `permissions.unlistedPaths` SHALL accept `prompt` 
 - **WHEN** a configured directory does not exist in a direct run
 - **THEN** a warning is logged and the agent starts
 
-### Requirement: The project overlay may extend permissions and the AGENTS.md budget
-
-`<launch cwd>/.ai/ddr-acp-agent.json` SHALL be read at startup and MAY contain only
-`permissions.*`, `tools.agentsMdBudget` and the editor directive `$schema`. Any other key SHALL
-fail startup with a message saying where it belongs, and an unknown key SHALL fail as well. The
-directory lists SHALL be unioned with the global lists; `unlistedPaths` SHALL replace the global
-value. Every named directory SHALL be absolute, shall not be `/`, and SHALL exist, or startup
-fails.
-
-#### Scenario: The overlay adds a directory
-
-- **WHEN** the project file lists an extra readable directory
-- **THEN** that directory is trusted for the session without changing the global file
-
-#### Scenario: A non-permission key is refused
-
-- **WHEN** the project file sets a tool or model setting outside its `tools.agentsMdBudget` group
-- **THEN** startup fails naming the key and its home
-
-#### Scenario: An unknown key is refused
-
-- **WHEN** the project file carries a key the overlay does not define
-- **THEN** startup fails
-
-#### Scenario: An editor directive is accepted
-
-- **WHEN** the project file carries a top-level `$schema` string
-- **THEN** startup succeeds and the directive changes no configuration
-
-#### Scenario: A malformed editor directive is refused
-
-- **WHEN** the project file carries a `$schema` that is not a string
-- **THEN** startup fails naming that key
-
-#### Scenario: A missing directory fails
-
-- **WHEN** the project file names a directory that does not exist
-- **THEN** startup fails naming the path, because the file belongs to this checkout
-
-#### Scenario: The overlay is read from the launch directory only
-
-- **WHEN** a session is opened on a different directory than the agent was launched in
-- **THEN** the launch directory's overlay applies and the session directory's is not read
-
-#### Scenario: The overlay is a file-tool exclusion
-
-- **WHEN** the model tries to write, delete or move the overlay file
-- **THEN** the file tools refuse it, so a grant cannot be re-applied or withdrawn without the user
-
-#### Scenario: The overlay file is readable
-
-- **WHEN** the model reads the overlay file
-- **THEN** its content is returned, because reading a grant file bypasses no prompt
-
-#### Scenario: A widened tier can pull in a chain root
-
-- **WHEN** the overlay adds a readable directory that contains the session cwd
-- **THEN** that directory's `.aiignore` joins the cwd's exclusion chain, because widening trust widens the chain
-
 ### Requirement: The sandbox group is not agent configuration
 The `sandbox` group of `config.json` SHALL be read only by the sandbox supervisor; the agent
 SHALL ignore it and the project overlay SHALL NOT set it.
@@ -249,3 +190,69 @@ unknown keys, while the overlay schema is closed to exactly the keys the overlay
 
 - **WHEN** the overlay schema is applied to a project file
 - **THEN** it accepts `permissions.*`, `tools.agentsMdBudget` and `$schema` and rejects every other key, exactly as the parser does
+
+### Requirement: The project overlay is resolved from the session's project
+
+`.ai/ddr-acp-agent.json` in the session's cwd SHALL be resolved at session creation, load and
+resume; the launch directory SHALL NOT be consulted. The file MAY contain only `permissions.*`,
+`tools.agentsMdBudget` and `$schema`; any other or unknown key SHALL fail that session, naming
+where the key belongs. Directory lists SHALL union with the global lists, `unlistedPaths` SHALL
+replace the global value, and a named directory SHALL be absolute, not `/`, and exist, or the
+session fails.
+
+#### Scenario: The overlay adds a directory
+
+- **WHEN** the project file lists an extra readable directory
+- **THEN** that directory is trusted for the session without changing the global file
+
+#### Scenario: The overlay follows the session
+
+- **WHEN** the agent was launched in one directory and a session is opened on a project that
+  carries an overlay
+- **THEN** that project's grants apply to the session, whatever the launch directory holds
+
+#### Scenario: The launch directory is not a configuration input
+
+- **WHEN** the launch directory carries an overlay that the session's directory does not
+- **THEN** it changes nothing for the session, so a client that launches the agent in a cache
+  directory configures nothing by accident
+
+#### Scenario: A non-permission key is refused
+
+- **WHEN** the project file sets a tool or model setting outside its `tools.agentsMdBudget` group
+- **THEN** the session fails naming the key and its home
+
+#### Scenario: An unknown key is refused
+
+- **WHEN** the project file carries a key the overlay does not define
+- **THEN** the session fails
+
+#### Scenario: An editor directive is accepted
+
+- **WHEN** the project file carries a top-level `$schema` string
+- **THEN** the session is created and the directive changes no configuration
+
+#### Scenario: A malformed editor directive is refused
+
+- **WHEN** the project file carries a `$schema` that is not a string
+- **THEN** the session fails naming that key
+
+#### Scenario: A missing directory fails
+
+- **WHEN** the project file names a directory that does not exist
+- **THEN** the session fails naming the path, because the file belongs to this checkout
+
+#### Scenario: The overlay is a file-tool exclusion
+
+- **WHEN** the model tries to write, delete or move the overlay file
+- **THEN** the file tools refuse it, so a grant cannot be re-applied or withdrawn without the user
+
+#### Scenario: The overlay file is readable
+
+- **WHEN** the model reads the overlay file
+- **THEN** its content is returned, because reading a grant file bypasses no prompt
+
+#### Scenario: A widened tier can pull in a chain root
+
+- **WHEN** the overlay adds a readable directory that contains the session cwd
+- **THEN** that directory's `.aiignore` joins the cwd's exclusion chain, because widening trust widens the chain

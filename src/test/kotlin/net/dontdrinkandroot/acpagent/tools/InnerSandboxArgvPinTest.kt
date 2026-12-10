@@ -50,21 +50,17 @@ class InnerSandboxArgvPinTest {
         readable: List<String> = emptyList(),
         writable: List<String> = emptyList(),
         probes: net.dontdrinkandroot.acpagent.mounts.HostProbes = HostProbesDouble.fixture(),
-        base: InnerSandboxBase = base(readable = readable, writable = writable),
-        session: InnerSandboxSession = session(),
+        base: InnerSandboxBase = base(),
+        session: InnerSandboxSession = session(readable = readable, writable = writable),
     ): InnerSandboxView = composeInnerSandboxView(base, session, probes)
 
     private fun base(
         hostFacts: HostFacts = facts(),
-        readable: List<String> = emptyList(),
-        writable: List<String> = emptyList(),
         apiKeyFile: String? = null,
         mountCaches: Boolean = true,
         stateDir: String = "/fixtures/state/ddr-acp-agent",
     ) = InnerSandboxBase(
         hostFacts = hostFacts,
-        readableDirectories = readable,
-        writableDirectories = writable,
         stateDir = stateDir,
         apiKeyFile = apiKeyFile,
         mountCaches = mountCaches,
@@ -72,10 +68,12 @@ class InnerSandboxArgvPinTest {
 
     private fun session(
         cwd: String = "/fixtures/project",
+        readable: List<String> = emptyList(),
+        writable: List<String> = emptyList(),
         scratchDir: String = "/fixtures/scratch",
         tempDir: String = "/fixtures/scratch/tmp/sess",
         emptyMaskFile: String = "/fixtures/state/ddr-acp-agent/empty-mask",
-    ) = InnerSandboxSession(cwd, scratchDir, tempDir, emptyMaskFile)
+    ) = InnerSandboxSession(cwd, readable, writable, scratchDir, tempDir, emptyMaskFile)
 
     private fun argv(view: InnerSandboxView): List<String> =
         renderInnerSandboxArgv("/fixtures/bin/bwrap", view, "echo hi", emptyList())
@@ -233,17 +231,17 @@ class InnerSandboxArgvPinTest {
                 probes = net.dontdrinkandroot.acpagent.mounts.RealHostProbes(),
                 base = InnerSandboxBase(
                     hostFacts = anchors,
-                    readableDirectories = listOf(tier.toString()),
-                    writableDirectories = emptyList(),
                     stateDir = state.toString(),
                     apiKeyFile = key.toString(),
                     mountCaches = false,
                 ),
                 session = InnerSandboxSession(
-                    project.toString(),
-                    scratch.toString(),
-                    temp.toString(),
-                    emptyMask.toString()
+                    cwd = project.toString(),
+                    readableDirectories = listOf(tier.toString()),
+                    writableDirectories = emptyList(),
+                    scratchDir = scratch.toString(),
+                    tempDir = temp.toString(),
+                    emptyMaskFile = emptyMask.toString(),
                 ),
             )
             val argv = renderInnerSandboxArgv("/fixtures/bin/bwrap", anchorsView, "true", emptyList())

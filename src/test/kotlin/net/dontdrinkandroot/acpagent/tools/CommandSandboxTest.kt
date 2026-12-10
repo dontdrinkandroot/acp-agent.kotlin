@@ -50,8 +50,6 @@ class CommandSandboxTest {
 
     private fun base() = InnerSandboxBase(
         hostFacts = HostFacts(uid = 1001, gid = 1001, home = root.resolve("home").toString()),
-        readableDirectories = emptyList(),
-        writableDirectories = emptyList(),
         stateDir = stateDir.toString(),
         apiKeyFile = null,
         mountCaches = true,

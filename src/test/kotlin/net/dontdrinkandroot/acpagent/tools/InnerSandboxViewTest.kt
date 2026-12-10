@@ -68,24 +68,29 @@ class InnerSandboxViewTest {
 
     private fun base(
         cwdHomeAware: HostFacts = facts(),
-        readable: List<String> = emptyList(),
-        writable: List<String> = emptyList(),
         apiKeyFile: String? = configDir.resolve("openrouter.key").toString(),
         mountCaches: Boolean = true,
     ) = InnerSandboxBase(
         hostFacts = cwdHomeAware,
-        readableDirectories = readable,
-        writableDirectories = writable,
         stateDir = stateDir.toString(),
         apiKeyFile = apiKeyFile,
         mountCaches = mountCaches,
     )
 
-    private fun session(cwd: String = project.toString()) = InnerSandboxSession(
+    private fun session(
+        cwd: String = project.toString(),
+        readable: List<String> = emptyList(),
+        writable: List<String> = emptyList(),
+        scratchDir: String = scratch.toString(),
+        tempDir: String = sessionTemp.toString(),
+        emptyMaskFile: String = emptyMask.toString(),
+    ) = InnerSandboxSession(
         cwd = cwd,
-        scratchDir = scratch.toString(),
-        tempDir = sessionTemp.toString(),
-        emptyMaskFile = emptyMask.toString(),
+        readableDirectories = readable,
+        writableDirectories = writable,
+        scratchDir = scratchDir,
+        tempDir = tempDir,
+        emptyMaskFile = emptyMaskFile,
     )
 
     private fun compose(
@@ -121,13 +126,13 @@ class InnerSandboxViewTest {
 
     @Test
     fun `tiers keep their mode and a tier containing the cwd leaves it writable`() {
-        val view = compose(base(readable = listOf(tier.toString()), writable = listOf(tier.toString())))
+        val view = compose(session = session(readable = listOf(tier.toString()), writable = listOf(tier.toString())))
         assertEquals(listOf("--bind", tier.toString(), tier.toString()), view.bind(tier.toString()))
-        val writableOnly = compose(base(writable = listOf(tier.toString())))
+        val writableOnly = compose(session = session(writable = listOf(tier.toString())))
         assertEquals(listOf("--bind", tier.toString(), tier.toString()), writableOnly.bind(tier.toString()))
         // A read-only tier containing the narrower cwd: the cwd's own mount lands after it.
         val containing = root.toString()
-        val view2 = compose(base(readable = listOf(containing)))
+        val view2 = compose(session = session(readable = listOf(containing)))
         val rendered = view2.tokens()
         assertTrue(
             rendered.indexOf(project.toString()) > rendered.indexOf("--ro-bind"),
@@ -138,14 +143,14 @@ class InnerSandboxViewTest {
 
     @Test
     fun `a missing tier composes no mount`() {
-        val view = compose(base(readable = listOf(root.resolve("gone").toString())))
+        val view = compose(session = session(readable = listOf(root.resolve("gone").toString())))
         assertTrue(view.bind(root.resolve("gone").toString()) == null)
     }
 
     @Test
     fun `a tier inside the cwd emits no narrower mount and states the skip`() {
         val inner = project.resolve("inner").createDirectories()
-        val view = compose(base(readable = listOf(inner.toString())))
+        val view = compose(session = session(readable = listOf(inner.toString())))
         assertTrue(view.bind(inner.toString()) == null, "the cwd's mount already covers it")
         assertTrue(view.findings.any { it.contains("inside the project directory") }, view.findings.toString())
     }
@@ -179,7 +184,7 @@ class InnerSandboxViewTest {
     @Test
     fun `a tier naming the home is mounted like any other tier`() {
         val wideTier = root.toString()
-        val view = compose(base(readable = listOf(wideTier)))
+        val view = compose(session = session(readable = listOf(wideTier)))
         assertEquals(listOf("--ro-bind", wideTier, wideTier), view.bind(wideTier))
     }
 
@@ -210,7 +215,7 @@ class InnerSandboxViewTest {
     fun `a secret in a tier and in a subdirectory is masked at any depth`() {
         tier.resolve(".env.local").writeText("SECRET=1\n")
         project.resolve("sub/deep").createDirectories().resolve(".env.local").writeText("SECRET=2\n")
-        val view = compose(base(readable = listOf(tier.toString())))
+        val view = compose(session = session(readable = listOf(tier.toString())))
         val tokens = view.tokens()
         assertTrue(tokens.containsAll(listOf("--ro-bind", emptyMask.toString(), tier.resolve(".env.local").toString())))
         assertTrue(
@@ -287,14 +292,13 @@ class InnerSandboxViewTest {
             it.writeText("sk-test\n")
         }
         val wideView = compose(
-            InnerSandboxBase(
+            base = InnerSandboxBase(
                 hostFacts = facts(configDir = wideConfig.toString()),
-                readableDirectories = listOf(wideTier.toString()),
-                writableDirectories = emptyList(),
                 stateDir = wideState.toString(),
                 apiKeyFile = customKey.toString(),
                 mountCaches = true,
             ),
+            session = session(readable = listOf(wideTier.toString())),
         )
         assertTrue(wideView.masksAt(wideConfig.toString()).isNotEmpty(), "the config directory must be masked")
         assertTrue(wideView.masksAt(wideState.toString()).isNotEmpty(), "the state directory must be masked")
@@ -323,11 +327,10 @@ class InnerSandboxViewTest {
         val outsideScratch = outside.parent.parent
         val outsideView = compose(
             base(),
-            InnerSandboxSession(
+            session = session(
                 cwd = project.toString(),
                 scratchDir = outsideScratch.toString(),
                 tempDir = outside.toString(),
-                emptyMaskFile = emptyMask.toString(),
             ),
         )
         assertEquals(
@@ -341,8 +344,8 @@ class InnerSandboxViewTest {
         val secondTemp = prepareSessionTempDirectory(scratch.toString(), "sess_view0000000002")
         val first = compose()
         val second = compose(
-            base(),
-            InnerSandboxSession(project.toString(), scratch.toString(), secondTemp, emptyMask.toString())
+            base = base(),
+            session = session(cwd = project.toString(), tempDir = secondTemp),
         )
         assertTrue(first.tokens().containsAll(listOf("--bind", sessionTemp.toString(), "/tmp")))
         assertTrue(second.tokens().containsAll(listOf("--bind", secondTemp, "/tmp")))
@@ -354,8 +357,8 @@ class InnerSandboxViewTest {
         val gone = scratch.resolve("tmp/gone")
         val failure = assertFailsWith<InnerSandboxException> {
             compose(
-                base(),
-                InnerSandboxSession(project.toString(), scratch.toString(), gone.toString(), emptyMask.toString())
+                base = base(),
+                session = session(cwd = project.toString(), tempDir = gone.toString()),
             )
         }
         assertTrue(failure.message!!.contains(gone.toString()), failure.message)
@@ -380,10 +383,8 @@ class InnerSandboxViewTest {
             it.writeText("sk-test\n")
         }
         val view = compose(
-            InnerSandboxBase(
+            base = InnerSandboxBase(
                 hostFacts = facts(configDir = cacheConfig.toString()),
-                readableDirectories = emptyList(),
-                writableDirectories = emptyList(),
                 stateDir = stateDir.toString(),
                 apiKeyFile = customKey.toString(),
                 mountCaches = true,
@@ -406,10 +407,8 @@ class InnerSandboxViewTest {
         val cacheConfig = m2.resolve("ddr-acp-agent").createDirectories()
         val defaultKey = cacheConfig.resolve("openrouter.key").also { it.writeText("sk-test\n") }
         val view = compose(
-            InnerSandboxBase(
+            base = InnerSandboxBase(
                 hostFacts = facts(configDir = cacheConfig.toString()),
-                readableDirectories = emptyList(),
-                writableDirectories = emptyList(),
                 stateDir = stateDir.toString(),
                 apiKeyFile = defaultKey.toString(),
                 mountCaches = true,
@@ -428,10 +427,8 @@ class InnerSandboxViewTest {
         val gradle = home.resolve(".gradle").createDirectories()
         val gradleConfig = gradle.resolve("ddr-acp-agent").createDirectories()
         val view = compose(
-            InnerSandboxBase(
+            base = InnerSandboxBase(
                 hostFacts = facts(configDir = gradleConfig.toString()),
-                readableDirectories = emptyList(),
-                writableDirectories = emptyList(),
                 stateDir = stateDir.toString(),
                 apiKeyFile = null,
                 mountCaches = true,
@@ -584,7 +581,7 @@ class InnerSandboxViewTest {
         project.resolve("sub").createDirectories().resolve("a.txt").writeText("x")
         tier.resolve("b.txt").writeText("y")
         val before = snapshotTree(root)
-        compose(base(readable = listOf(tier.toString())))
+        compose(session = session(readable = listOf(tier.toString())))
         assertEquals(before, snapshotTree(root), "the composition must not create, delete or modify anything")
     }
 

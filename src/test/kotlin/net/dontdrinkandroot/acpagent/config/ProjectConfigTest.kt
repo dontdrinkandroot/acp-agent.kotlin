@@ -1,10 +1,10 @@
 package net.dontdrinkandroot.acpagent.config
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 /**
@@ -14,7 +14,7 @@ import kotlin.test.*
  * and to pin the one budget a checkout sets for itself, and a silently ignored key would look
  * like a grant that is not there.
  */
-@Pins("configuration", "The project overlay may extend permissions and the AGENTS.md budget")
+@Pins("configuration", "The project overlay is resolved from the session's project")
 @Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
 @Pins("configuration", "The sandbox group is not agent configuration")
 class ProjectConfigTest {

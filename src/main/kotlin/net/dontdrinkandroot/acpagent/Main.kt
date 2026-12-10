@@ -64,9 +64,6 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
     val config = try {
         Config.load(
             profile = arguments.profile,
-            // The launch directory, which is also the session cwd by assumption (the
-            // sandbox binds the project at this identical path and pins it as --workdir).
-            cwd = Path.of("").toAbsolutePath(),
             warnings = { logger.warn { it } },
         )
     } catch (e: IllegalArgumentException) {
@@ -103,8 +100,6 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         CommandSandbox.enabled(
             base = InnerSandboxBase(
                 hostFacts = resolveHostFacts(environment, home),
-                readableDirectories = config.readableDirectories,
-                writableDirectories = config.writableDirectories,
                 stateDir = stateHome(environment, home).resolve(APP_STATE_DIR).toString(),
                 apiKeyFile = config.openRouterApiKeyFile,
                 mountCaches = config.mountCaches,
@@ -122,10 +117,23 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         parameters: SessionCreationParameters,
         replay: Boolean,
     ): AgentSessionImpl {
+        // The session's workspace: the base for every path-scoped tool, the
+        // working directory of `bash`/`run` and of stdio MCP servers (issue #74).
+        val sessionCwd = restored?.cwd ?: parameters.cwd
+        // The project overlay belongs to the *session's* directory, never to the
+        // directory the client happened to launch the process in - JetBrains launches
+        // every local agent inside its cache tree, where no project overlay exists.
+        // Resolved before any host write, so a broken overlay fails the session
+        // without leaving prepared artifacts behind (issue #97).
+        val sessionConfig = config.withProjectOverlay(Path.of(sessionCwd))
+        logger.info {
+            sessionConfig.projectConfigFile?.let { "Project overlay '$it' applied to session $sessionId" }
+                ?: "No project overlay in '$sessionCwd' (session $sessionId)"
+        }
         // Prepare (create + verify) the read-trusted scratch directory before
-        // anything else: a scratch directory that cannot be created or verified
-        // refuses the session (issue #10), so the trust domain is never widened
-        // silently and never silently narrowed.
+        // any other host write: a scratch directory that cannot be created or
+        // verified refuses the session (issue #10), so the trust domain is never
+        // widened silently and never silently narrowed.
         val scratchDir = prepareScratchDirectory(config.scratchDir)
         // The session's own /tmp directory and the process-wide mask source: both are prepared
         // here (assembly owns the host write), never by a composition - and only when the layer
@@ -136,9 +144,6 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             null
         }
         val emptyMaskFile = commandSandbox.prepareEmptyMask()
-        // The session's workspace: the base for every path-scoped tool, the
-        // working directory of `bash`/`run` and of stdio MCP servers (issue #74).
-        val sessionCwd = restored?.cwd ?: parameters.cwd
         val registry = ToolRegistry().apply {
             registerAll(localRegistry.all())
             registerAll(sessionTools(sessionCwd))
@@ -195,7 +200,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             sessionId = sessionId,
             cwd = sessionCwd,
             toolRegistry = registry,
-            config = config,
+            config = sessionConfig,
             scratchDir = scratchDir,
             commandSandbox = commandSandbox,
             sessionTempDir = sessionTempDir,

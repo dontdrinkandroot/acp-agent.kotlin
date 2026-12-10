@@ -1,11 +1,11 @@
 package net.dontdrinkandroot.acpagent.config
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
-import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 @Pins("agent-process", "A broken configuration ends startup with a readable error")
@@ -24,12 +24,17 @@ class ConfigTest {
     private val home: Path = Files.createTempDirectory("acp-home")
 
     /**
-     * The launch directory. Isolated per test: the project overlay is read from it, so a
-     * test must never pick up this repository's own `.ai/ddr-acp-agent.json`.
+     * A directory that stands in for a session's project. Isolated per test: the overlay is
+     * read from it when a test asks for one, so a test must never pick up this repository's own
+     * `.ai/ddr-acp-agent.json`.
      */
     private val cwd: Path = Files.createTempDirectory("acp-cwd")
 
-    /** A `Config.load` call with an isolated HOME and a key file in the config dir. */
+    /**
+     * A `Config.load` call with an isolated HOME and a key file in the config dir. A
+     * [projectJson] is layered on top the way session assembly does it: the overlay belongs to
+     * the session, so it is applied by [Config.withProjectOverlay], never by the load.
+     */
     private fun load(
         env: Map<String, String> = emptyMap(),
         configJson: String? = null,
@@ -44,10 +49,11 @@ class ConfigTest {
         }
         if (projectJson != null) writeProjectConfig(projectJson)
         writeKeyFile(configDir.resolve(Config.DEFAULT_API_KEY_FILE_NAME), "sk-default")
-        return Config.load(env = env, home = home, profile = profile, cwd = cwd, warnings = { warnings += it })
+        val config = Config.load(env = env, home = home, profile = profile, warnings = { warnings += it })
+        return if (projectJson == null) config else config.withProjectOverlay(cwd)
     }
 
-    /** Writes the project overlay into this test's isolated launch directory. */
+    /** Writes the project overlay into this test's session directory. */
     private fun writeProjectConfig(json: String): Path {
         val directory = cwd.resolve(PROJECT_CONFIG_DIR).apply { createDirectories() }
         return directory.resolve(PROJECT_CONFIG_FILE).apply { writeText(json) }
@@ -70,7 +76,7 @@ class ConfigTest {
         val configDir = home.resolve(".config").resolve(Config.APP_CONFIG_DIR)
         configDir.createDirectories()
         val e = assertFailsWith<IllegalArgumentException> {
-            Config.load(env = emptyMap(), home = home, cwd = cwd)
+            Config.load(env = emptyMap(), home = home)
         }
         assertEquals(
             "No OpenRouter API key configured. Set openRouter.apiKeyFile in config.json, " +
@@ -126,7 +132,7 @@ class ConfigTest {
         keyFile.writeText("sk-leaky")
         Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("rw-r--r--"))
         val e = assertFailsWith<IllegalArgumentException> {
-            Config.load(env = emptyMap(), home = home, cwd = cwd)
+            Config.load(env = emptyMap(), home = home)
         }
         assertTrue(e.message!!.startsWith("API key file '$keyFile' (default location '$keyFile') must be owner-only"))
     }
@@ -224,7 +230,7 @@ class ConfigTest {
         assertEquals(
             "config file '${configDir.resolve("work.json")}' is not a regular file",
             assertFailsWith<IllegalArgumentException> {
-                Config.load(env = emptyMap(), home = home, profile = "work", cwd = cwd)
+                Config.load(env = emptyMap(), home = home, profile = "work")
             }.message,
         )
 
@@ -232,7 +238,7 @@ class ConfigTest {
         assertEquals(
             "config file '${configDir.resolve("work.json")}': tools.maxTurnRequests must be at least 1, got 0",
             assertFailsWith<IllegalArgumentException> {
-                Config.load(env = emptyMap(), home = home, profile = "work", cwd = cwd)
+                Config.load(env = emptyMap(), home = home, profile = "work")
             }.message,
         )
     }
@@ -348,7 +354,7 @@ class ConfigTest {
         writeKeyFile(configDir.resolve(Config.DEFAULT_API_KEY_FILE_NAME), "sk-xdg")
         assertEquals(
             "sk-xdg",
-            Config.load(env = mapOf("XDG_CONFIG_HOME" to xdg.toString()), home = home, cwd = cwd)
+            Config.load(env = mapOf("XDG_CONFIG_HOME" to xdg.toString()), home = home)
                 .openRouterApiKey.value,
         )
     }
@@ -406,17 +412,25 @@ class ConfigTest {
     @Test
     fun `the applied project overlay is recorded by path`() {
         val file = writeProjectConfig("""{"permissions": {"unlistedPaths": "deny"}}""")
-        assertEquals(file.toString(), load().projectConfigFile)
+        assertEquals(file.toString(), load().withProjectOverlay(cwd).projectConfigFile)
     }
 
     @Test
-    fun `a broken project overlay is reported before the missing key`() {
-        // Both start-up failures are pending (no key is configured). The overlay wins: its
-        // error is about a checked-in file, which the user can only fix knowing about it.
+    fun `the process configuration does not read the project overlay`() {
+        // Issue #97: a client may launch the agent anywhere (JetBrains launches it in its cache
+        // tree), so the process configuration must never depend on that directory.
+        writeProjectConfig("""{"permissions": {"unlistedPaths": "deny"}}""")
+        val config = load()
+        assertEquals(UnlistedPaths.PROMPT, config.unlistedPaths)
+        assertNull(config.projectConfigFile, "only a session resolves an overlay")
+    }
+
+    @Test
+    fun `a broken project overlay fails the session derivation naming the file`() {
         writeProjectConfig("""{"mcp": {"trustAnnotations": false}}""")
         val file = cwd.resolve(PROJECT_CONFIG_DIR).resolve(PROJECT_CONFIG_FILE)
         val message = assertFailsWith<IllegalArgumentException> {
-            Config.load(env = emptyMap(), home = home, cwd = cwd)
+            load().withProjectOverlay(cwd)
         }.message
         assertTrue(message!!.startsWith("project file '$file'"), "expected the overlay to be named, was: $message")
         assertTrue(message.contains("'mcp' cannot be set in a project file"), message)

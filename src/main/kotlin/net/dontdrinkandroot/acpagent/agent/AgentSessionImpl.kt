@@ -130,6 +130,8 @@ internal class AgentSessionImpl(
     /** The spawn path of `bash`/`run`, bound to this session and the process-scoped sandbox. */
     private val commandRunner = commandSandbox.commandRunner(
         cwd = cwd,
+        readableDirectories = config.readableDirectories,
+        writableDirectories = config.writableDirectories,
         scratchDir = scratchDir,
         tempDir = sessionTempDir,
         emptyMaskFile = emptyMaskFile,

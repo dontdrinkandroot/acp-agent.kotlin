@@ -12,6 +12,11 @@ import java.nio.file.attribute.PosixFilePermission
  * <name>` is the only startup input. The value is immutable and resolved once at
  * startup ([load]); there is no live reload.
  *
+ * A session layers its project's overlay on top ([withProjectOverlay], issue #97):
+ * the process instance stays the process-wide configuration, and the session runs
+ * on the derived copy. The project overlay is deliberately *not* read at startup -
+ * the launch directory belongs to the client, not to the project.
+ *
  * The instance is safe to log: [openRouterApiKey] is a [Secret], so the
  * generated `toString()` (and every other implicit rendering) prints `***`
  * instead of the key (issue #78).
@@ -68,10 +73,12 @@ public data class Config(
      */
     val openRouterApiKeyFile: String? = null,
     /**
-     * The project-local overlay that was applied - the *path*, or null when the
-     * launch directory has none (issue #85). `/info` names it so a project grant
-     * can be told apart from a global one without annotating the tiers the model
-     * sees.
+     * The session's project-local overlay that was applied - the *path*, or null
+     * when the session's directory has none (issue #85). Set by
+     * [withProjectOverlay], so it names the file the *session* was granted, never
+     * a file the launch directory happened to carry. `/info` names it so a project
+     * grant can be told apart from a global one without annotating the tiers the
+     * model sees.
      */
     val projectConfigFile: String? = null,
     /**
@@ -89,6 +96,35 @@ public data class Config(
      */
     val mountCaches: Boolean = true,
 ) {
+
+    /**
+     * The effective configuration of one session: this process configuration with the
+     * project overlay of [cwd] layered on top ([PROJECT_CONFIG_RELATIVE_PATH]).
+     *
+     * A missing overlay means "no change" and returns this instance; a broken or
+     * unusable one throws [IllegalArgumentException] naming the file, which fails the
+     * session that asked for it - a checkout's grant file must never be half applied,
+     * and must never take the whole agent down either (other projects share it).
+     *
+     * The result is resolved once per session and immutable: its tiers are part of
+     * the cached prompt prefix, so an overlay edit applies to the **next** session,
+     * the same cadence `AGENTS.md` has.
+     */
+    public fun withProjectOverlay(cwd: Path): Config {
+        val overlay = readProjectConfig(cwd) ?: return this
+        val tiers = mergePermissionTiers(
+            PermissionTiers(readableDirectories, writableDirectories, unlistedPaths),
+            overlay.config.permissions,
+        )
+        return copy(
+            readableDirectories = tiers.readableDirectories,
+            writableDirectories = tiers.writableDirectories,
+            unlistedPaths = tiers.unlistedPaths,
+            agentsMdBudget = agentsMdBudget.overriddenBy(overlay.config.agentsMdBudget),
+            projectConfigFile = overlay.file.toString(),
+        )
+    }
+
     public companion object {
         private const val DEFAULT_MODEL = "openrouter/auto"
         private const val DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
@@ -106,9 +142,8 @@ public data class Config(
         public const val DEFAULT_API_KEY_FILE_NAME: String = "openrouter.key"
 
         /**
-         * Resolves the configuration: built-in defaults, overridden by the selected
-         * `config.json` and then by the project overlay
-         * ([PROJECT_CONFIG_RELATIVE_PATH] in [cwd]).
+         * Resolves the **process-wide** configuration from the built-in defaults and
+         * the selected `config.json`.
          *
          * The config file is `$XDG_CONFIG_HOME/ddr-acp-agent/config.json`
          * (fallback `~/.config`). [profile] selects `<profile>.json` *inside that
@@ -116,34 +151,29 @@ public data class Config(
          * the host and inside the docker container. An absent default file means
          * "all defaults"; a selected profile must exist.
          *
-         * [cwd] is the launch directory, which is also the session cwd by
-         * assumption (the sandbox binds the project at the identical path and pins
-         * it as `--workdir`). It is read exactly once, here: a session opened on a
-         * different directory runs under the launch directory's overlay. Deliberately
-         * required - a default bound to the process directory would make the overlay
-         * read implicit at every call site, tests included.
+         * The project overlay is deliberately **not** read here: it belongs to a
+         * project, and the process directory is not one - a client may launch the
+         * agent anywhere (JetBrains does, inside its cache directory). Each session
+         * layers its own overlay on top ([withProjectOverlay]), so today's grants
+         * come from the project the client named, whatever the launch directory
+         * holds.
          *
          * Only `XDG_CONFIG_HOME` is read from [env] - the agent's settings are
          * file-only, and a `DDR_ACP_AGENT_*` variable is deliberately inert
          * (issue #84).
          *
          * [warnings] receives non-fatal findings (a configured directory that
-         * does not exist); they never fail the startup. A broken *project* file is
-         * fatal instead: it belongs to the checkout, and silently running with
-         * fewer permissions is exactly the failure it must not have.
+         * does not exist); they never fail the startup.
          */
         public fun load(
             env: Map<String, String> = platformEnv(),
             home: Path = Path.of(System.getProperty("user.home")),
             profile: String? = null,
-            cwd: Path,
             warnings: (String) -> Unit = {},
         ): Config {
-            // The sources are read before the key: a broken project file must be reported
-            // even when no key is configured, or the user would fix the key first and hit
-            // the same wall again.
-            val sources = readConfigSources(env, home, profile?.let { profileFileName(it) }, cwd)
-            val tiers = mergePermissionTiers(sources.base.permissions, sources.project?.config?.permissions)
+            val sources = readBaseConfigSources(env, home, profile?.let { profileFileName(it) })
+            // No overlay here: the process configuration is what every session starts from.
+            val tiers = mergePermissionTiers(base = sources.base.permissions, project = null)
             val apiKey = resolveApiKey(sources.base.openRouter?.apiKeyFile, sources.configDir)
 
             return Config(
@@ -160,11 +190,8 @@ public data class Config(
                 writableDirectories = tiers.writableDirectories,
                 unlistedPaths = tiers.unlistedPaths,
                 scratchDir = sources.base.scratchDir ?: DEFAULT_SCRATCH_DIR,
-                agentsMdBudget = AgentsMdBudget()
-                    .overriddenBy(sources.base.tools?.agentsMdBudget)
-                    .overriddenBy(sources.project?.config?.agentsMdBudget),
+                agentsMdBudget = AgentsMdBudget().overriddenBy(sources.base.tools?.agentsMdBudget),
                 openRouterApiKeyFile = apiKey.path.toString(),
-                projectConfigFile = sources.project?.file?.toString(),
                 mountCaches = sources.base.sandbox?.mountCaches ?: true,
             ).also { config -> config.directoryWarnings().forEach(warnings) }
         }
@@ -312,11 +339,14 @@ public data class Config(
 internal data class ResolvedApiKey(val secret: Secret, val path: Path)
 
 /**
- * The configuration sources of one process, read once (issue #85): the selected base
- * file plus the project overlay. This is the **single** place that decides which files
- * are read and in which order - both entry points project from it, the agent
- * ([Config.load]) and the sandbox supervisor (`loadSandboxSpec`), so the trust domain
- * the agent applies and the mount list the supervisor composes cannot diverge.
+ * The configuration sources of one entry point: the selected base file plus, for the
+ * docker supervisor, the project overlay of the launch directory. [readBaseConfigSources]
+ * is what the agent's process configuration is built from; [readConfigSources] adds the
+ * overlay the supervisor composes its mounts from. Both project from the same base read,
+ * so the two sides cannot disagree about which file is selected.
+ *
+ * The agent layers its overlay per session ([Config.withProjectOverlay]) instead, because
+ * the launch directory is the client's choice, not the project.
  *
  * Deliberately key-free: the supervisor must be able to read the same sources without
  * an API key, which is why this step does not resolve one.
@@ -324,28 +354,42 @@ internal data class ResolvedApiKey(val secret: Secret, val path: Path)
 internal data class ConfigSources(
     val configDir: Path,
     val base: ConfigFile,
-    /** The project overlay that was found, or null when the launch directory has none. */
+    /** The project overlay of the launch directory, or null when it has none (supervisor only). */
     val project: ProjectConfigSource?,
 )
+
+/**
+ * Reads the base config file (which may be absent). The agent's process configuration
+ * ends here - the project overlay needs a project, which only a session names
+ * ([Config.withProjectOverlay]).
+ */
+internal fun readBaseConfigSources(
+    env: Map<String, String>,
+    home: Path,
+    configFileName: String?,
+): ConfigSources {
+    val directory = Config.configDir(env, home)
+    return ConfigSources(
+        configDir = directory,
+        base = Config.readConfigFile(configFileName, directory),
+        project = null,
+    )
+}
 
 /**
  * Reads the base config file (which may be absent) and then the project overlay of
  * [cwd]. The order is load-bearing: a broken base file is reported before a broken
  * overlay, and a profile selected with `--profile` must exist on both sides anyway.
+ *
+ * Used by the docker supervisor, which composes the container's mounts from the
+ * **launch** directory; the agent resolves the overlay per session instead.
  */
 internal fun readConfigSources(
     env: Map<String, String>,
     home: Path,
     configFileName: String?,
     cwd: Path,
-): ConfigSources {
-    val directory = Config.configDir(env, home)
-    return ConfigSources(
-        configDir = directory,
-        base = Config.readConfigFile(configFileName, directory),
-        project = readProjectConfig(cwd),
-    )
-}
+): ConfigSources = readBaseConfigSources(env, home, configFileName).copy(project = readProjectConfig(cwd))
 
 /** The resolved `permissions` tiers after the layering: defaults < base file < project overlay. */
 internal data class PermissionTiers(
@@ -368,10 +412,23 @@ internal data class PermissionTiers(
 internal fun mergePermissionTiers(
     base: ConfigFile.Permissions?,
     project: ConfigFile.Permissions?,
+): PermissionTiers = mergePermissionTiers(
+    PermissionTiers(
+        readableDirectories = base?.readableDirectories.orEmpty(),
+        writableDirectories = base?.writableDirectories.orEmpty(),
+        unlistedPaths = base?.unlistedPaths ?: UnlistedPaths.PROMPT,
+    ),
+    project,
+)
+
+/** The same layering with the base side already resolved into its tiers. */
+internal fun mergePermissionTiers(
+    base: PermissionTiers,
+    project: ConfigFile.Permissions?,
 ): PermissionTiers = PermissionTiers(
-    readableDirectories = unionDirectories(base?.readableDirectories, project?.readableDirectories),
-    writableDirectories = unionDirectories(base?.writableDirectories, project?.writableDirectories),
-    unlistedPaths = project?.unlistedPaths ?: base?.unlistedPaths ?: UnlistedPaths.PROMPT,
+    readableDirectories = unionDirectories(base.readableDirectories, project?.readableDirectories),
+    writableDirectories = unionDirectories(base.writableDirectories, project?.writableDirectories),
+    unlistedPaths = project?.unlistedPaths ?: base.unlistedPaths,
 )
 
 /** Base entries first, project additions appended; `distinct()` keeps the first occurrence. */
