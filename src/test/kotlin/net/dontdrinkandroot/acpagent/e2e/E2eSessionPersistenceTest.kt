@@ -4,11 +4,11 @@ import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.AcpExpectedError
 import com.agentclientprotocol.protocol.JsonRpcException
+import com.agentclientprotocol.protocol.sendRequest
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
-import java.nio.file.Files
-import java.time.OffsetDateTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -17,7 +17,8 @@ import kotlinx.serialization.json.buildJsonObject
 import net.dontdrinkandroot.acpagent.agent.ACTIVE_SESSION_META
 import net.dontdrinkandroot.acpagent.agent.SessionStore
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import java.nio.file.Files
+import java.time.OffsetDateTime
 import kotlin.test.*
 
 /**
@@ -117,7 +118,7 @@ class E2eSessionPersistenceTest : E2eAgentTest() {
                     SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
                     loadOps,
                 )
-                assertEquals(SessionModeId("build"), loaded.currentMode.value)
+                assertEquals(SessionModeId("build"), loaded.currentModeSnapshot)
                 assertEquals(
                     requestsAfterPrompt,
                     llmMock.requestCount.get(),
@@ -160,13 +161,21 @@ class E2eSessionPersistenceTest : E2eAgentTest() {
             val third = connect()
             try {
                 third.client.initialize(testClientInfo())
+                // Before the id is open in this client: the agent refuses the cwd mismatch.
+                assertFailsWith<AcpExpectedError>("cwd mismatch must fail") {
+                    third.client.loadSession(
+                        sessionId,
+                        SessionCreationParameters(cwd = projectDir.parent.toString(), mcpServers = emptyList()),
+                        ClientOperationsFactory { _, _ -> TestClientOperations() },
+                    )
+                }
                 val resumeOps = TestClientOperations()
                 val resumed = third.client.resumeSession(
                     sessionId,
                     SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
                     ClientOperationsFactory { _, _ -> resumeOps },
                 )
-                assertEquals(SessionModeId("build"), resumed.currentMode.value)
+                assertEquals(SessionModeId("build"), resumed.currentModeSnapshot)
                 assertEquals(
                     requestsAfterContinuation,
                     llmMock.requestCount.get(),
@@ -180,21 +189,18 @@ class E2eSessionPersistenceTest : E2eAgentTest() {
                 )
                 println("[ok] session/resume restores mode without replay")
 
-                assertFailsWith<AcpExpectedError>("cwd mismatch must fail") {
-                    third.client.loadSession(
-                        sessionId,
-                        SessionCreationParameters(cwd = projectDir.parent.toString(), mcpServers = emptyList()),
-                        ClientOperationsFactory { _, _ -> TestClientOperations() },
-                    )
-                }
-                assertFailsWith<AcpExpectedError>("double load must fail") {
+                // Since acp 0.36.0 the client refuses a second opening of an id that is
+                // already open in this Client before sending anything (the agent would
+                // answer -32602, but the client would not know whether the id belongs to
+                // the session it holds).
+                assertFailsWith<IllegalStateException>("double load must fail") {
                     third.client.loadSession(
                         sessionId,
                         SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
                         ClientOperationsFactory { _, _ -> TestClientOperations() },
                     )
                 }
-                println("[ok] session/load rejected for cwd mismatch and already-active session")
+                println("[ok] session/load rejected for cwd mismatch and already-open session")
 
                 third.client.deleteSession(sessionId)
                 assertTrue(!Files.exists(sessionsStoreDir.resolve("${sessionId.value}.json")))
@@ -537,6 +543,53 @@ class E2eSessionPersistenceTest : E2eAgentTest() {
                     "a refused cwd must not leave a session record",
                 )
                 println("[ok] an unusable session cwd is refused with invalid params")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    /**
+     * Pins the idempotent `session/close` shape: an id this process never minted and an
+     * already closed id both succeed with an empty response (the SDK answers both without
+     * calling into the agent), instead of failing with `-32602`.
+     */
+    @Test
+    fun `e2e session close is idempotent for unknown and already closed ids`() = runBlocking {
+        val llmMock = MockOpenAiServer("unused", textOnly = true)
+        withE2eAgent("close-idempotent", llmMock) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val unknownId = SessionId("sess_0000000000000000")
+                assertEquals(
+                    CloseSessionResponse(),
+                    connection.client.protocol.sendRequest(
+                        AcpMethod.AgentMethods.V1.SessionClose,
+                        CloseSessionRequest(unknownId),
+                    ),
+                )
+                assertTrue(
+                    !Files.exists(sessionsStoreDir.resolve("${unknownId.value}.json")),
+                    "closing an unknown id must not create a record",
+                )
+                val session = newSession(connection.client, projectDir, TestClientOperations())
+                session.close()
+                val recordFile = sessionsStoreDir.resolve("${session.sessionId.value}.json")
+                val recordAfterClose = Files.readString(recordFile)
+                assertEquals(
+                    CloseSessionResponse(),
+                    connection.client.protocol.sendRequest(
+                        AcpMethod.AgentMethods.V1.SessionClose,
+                        CloseSessionRequest(session.sessionId),
+                    ),
+                )
+                assertEquals(
+                    recordAfterClose,
+                    Files.readString(recordFile),
+                    "closing an already closed id must not change its record",
+                )
+                println("[ok] session/close is idempotent for unknown and already closed ids")
             } finally {
                 connection.close()
             }

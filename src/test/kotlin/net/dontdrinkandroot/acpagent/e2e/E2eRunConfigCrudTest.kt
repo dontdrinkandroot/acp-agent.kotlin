@@ -2,17 +2,17 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.model.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import net.dontdrinkandroot.acpagent.llm.llmWireJson
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.runBlocking
-import net.dontdrinkandroot.acpagent.llm.llmWireJson
-import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
-import kotlinx.serialization.json.*
 
 /**
  * Black-box run-configuration management: `create_run_config` is mutating and
@@ -170,7 +170,7 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
                 connection.client.initialize(testClientInfo())
                 val ops = TestClientOperations()
                 val session = newSession(connection.client, projectDir, ops)
-                assertEquals(SessionModeId("plan"), session.currentMode.value)
+                assertEquals(SessionModeId("plan"), session.currentModeSnapshot)
                 val events = collectPrompt(session, listOf(ContentBlock.Text("List run configs")))
                 assertEndTurn(events)
 

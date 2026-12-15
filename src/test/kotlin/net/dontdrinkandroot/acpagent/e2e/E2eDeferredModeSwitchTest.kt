@@ -2,19 +2,18 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.model.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
-import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
 
 /**
  * Black-box deferred mode switching wire contract: a mode switch requested
@@ -141,7 +140,7 @@ class E2eDeferredModeSwitchTest : E2eAgentTest() {
                     promptJob.await()
                     assertEquals(
                         "build",
-                        session.configOptions.value
+                        session.configOptionsSnapshot
                             .filterIsInstance<SessionConfigOption.Select>()
                             .first { it.id.value == "mode" }.currentValue.value,
                     )
@@ -155,7 +154,7 @@ class E2eDeferredModeSwitchTest : E2eAgentTest() {
                     )
                     assertEquals(
                         "build",
-                        session.configOptions.value
+                        session.configOptionsSnapshot
                             .filterIsInstance<SessionConfigOption.Select>()
                             .first { it.id.value == "mode" }.currentValue.value,
                         "the follow-up turn must still run and end in build mode",

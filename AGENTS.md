@@ -21,7 +21,7 @@ what actually resolves).
 |------------------|-----------------------------------------------------------------------------------------|------------------------------|
 | Kotlin / plugins | `kotlin("jvm")`, `kotlin("plugin.serialization")`, `application` (JDK 25, Gradle 9.8.2) | 2.4.21                       |
 | Dep update check | `io.github.ben-manes.versions` (project plugin via catalog; `dependencyUpdates`)        | 0.67.0                       |
-| ACP              | `com.agentclientprotocol:acp`                                                           | 0.34.0                       |
+| ACP              | `com.agentclientprotocol:acp`                                                           | 0.36.0                       |
 | MCP              | `io.modelcontextprotocol:kotlin-sdk-client`                                             | 0.16.0                       |
 | HTTP             | ktor client (CIO engine), ktor-client-encoding (gzip/deflate for `web_fetch`)           | 3.6.1                        |
 | HTML parsing     | jsoup (HTML -> line-based text for `web_fetch`; zero runtime deps)                      | 1.23.2                       |
@@ -306,16 +306,18 @@ daemon costs.
 
 **ACP SDK upgrade checklist** (`com.agentclientprotocol:acp`): read the release notes and
 re-verify against the resolved sources (`sources` unpacks `acp-jvm-<version>/`): (1)
-`model/SessionUpdate.kt` - the v1 `SessionUpdate.ToolCall` has no programmatic `name` member, so
-that absence is pinned on the raw wire only (issue #64); once the model carries it, emit it
-(`ToolCallExecutor`, `ReplayUpdates`), drop the rule from `tool-call-presentation` and close #64;
-(2) cancellation (`agent/Agent.kt` `SessionWrapper.prompt`) - a cancelled turn must answer
-`PromptResponse(StopReason.CANCELLED)` (`E2eCancelTest`); watch `protocol/Exceptions.kt`
-(`AcpRequestCancelledException` is deliberately *not* a `CancellationException`); (3)
-`AgentSupport` - `deleteSession` must keep succeeding for unknown ids (`AgentSupportImplTest`),
-`session/list` paging over our `Sequence` (10 + `nextCursor`, unexercised); (4) symbol stability
-of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
-`jsonRpcInvalidParams`, `ACPJson`).
+`model/SessionUpdate.kt` - the v1 `SessionUpdate.ToolCall` still has no programmatic `name`
+member (checked at 0.36.0), so that absence is pinned on the raw wire only (issue #64); once
+the model carries it, emit it (`ToolCallExecutor`, `ReplayUpdates`), drop the rule from
+`tool-call-presentation` and close #64; (2) v1 prompt/cancel (since 0.35.0: one turn at a time
+per session, overlapping prompt `-32603`, cancel targets its own turn, cancelled turn answers
+`CANCELLED` after `AgentSession.cancel()`; `E2eCancelTest`); `AcpRequestCancelledException` is
+deliberately *not* a `CancellationException`; (3) `AgentSupport` - `deleteSession` must keep
+succeeding for unknown ids (`AgentSupportImplTest`), `session/list` paging over our `Sequence`
+(10 + `nextCursor`, unexercised); (4) JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`,
+`acpFail`, `jsonRpcInvalidParams`, `ACPJson`) stay stable; (5) since 0.36.0 `session/close` is
+stable and an unknown or already closed id answers an empty response without calling
+`AgentSession.close` (`E2eSessionPersistenceTest`).
 
 ## Pitfalls and learnings
 
@@ -418,6 +420,12 @@ of the JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`, `acpFail`,
 - **Client-side error surface**: the official SDK client rethrows JSON-RPC errors as
   `AcpExpectedError` (message only); agent-side direct calls (unit tests) see `JsonRpcException`
   for `jsonRpcInvalidParams`.
+- **SDK session events and opening rules (0.36.0)**: `ClientSessionOperations.notify` takes a
+  `SessionEvent` (`Update` or the client-only `Setup` marker); agent code calls the
+  `SessionUpdate` extension `com.agentclientprotocol.common.notify` (import it). The client
+  refuses a second `loadSession`/`resumeSession` for an open or opening id locally with
+  `IllegalStateException` (close/forget first). `ClientSession.currentMode`/`configOptions` are
+  deprecated: track `notify` or read the `setConfigOption` response.
 - **Gradle lock timeout**: `Timeout waiting to lock ...` means an OS *flock* is held; idle
   daemons keep `modules-2.lock` open without holding it and lock files keep the last owner's PID,
   so only `flock -n <lock> true` proves contention. Gradle hands a lock over only when the waiter

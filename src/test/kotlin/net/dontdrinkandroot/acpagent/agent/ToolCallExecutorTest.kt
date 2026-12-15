@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.*
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.runBlocking
@@ -39,7 +40,7 @@ private class SelectingClient(private val optionId: String = "allow_once") : Cli
         return RequestPermissionResponse(RequestPermissionOutcome.Selected(PermissionOptionId(optionId)))
     }
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 }
 
 @Pins("agent-turn", "A third raw-identical tool call with an identical result is refused")
@@ -602,7 +603,7 @@ class ToolCallExecutorTest {
                 return RequestPermissionResponse(RequestPermissionOutcome.Selected(PermissionOptionId("reject_once")))
             }
 
-            override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+            override suspend fun notify(event: SessionEvent) = Unit
         }
 
         execute(

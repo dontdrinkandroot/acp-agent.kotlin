@@ -3,10 +3,7 @@ package net.dontdrinkandroot.acpagent.e2e
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.SessionCreationParameters
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonArray
@@ -14,7 +11,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.dontdrinkandroot.acpagent.agent.SessionStore
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * Black-box `provider` config option (issue #42): the option advertises
@@ -43,7 +43,7 @@ class E2eProviderOptionTest : E2eAgentTest() {
                 connectTextOnly(connection)
                 val session = newSession(connection.client, projectDir, TestClientOperations())
 
-                val option = assertNotNull(providerOption(session.configOptions.value))
+                val option = assertNotNull(providerOption(session.configOptionsSnapshot))
                 assertEquals(
                     listOf("auto", "p1", "p2"),
                     (option.options as SessionConfigSelectOptions.Flat).options.map { it.value.value },
@@ -96,14 +96,14 @@ class E2eProviderOptionTest : E2eAgentTest() {
                 connectTextOnly(connection)
                 val session = newSession(connection.client, projectDir, TestClientOperations())
                 assertNull(
-                    providerOption(session.configOptions.value),
+                    providerOption(session.configOptionsSnapshot),
                     "an unavailable endpoints feed must hide the provider option",
                 )
                 println("[ok] endpoints failure hides the provider option (fail-open)")
 
                 // Setting a model re-reads the (still failing) feed; the session keeps working.
                 session.setConfigOption(SessionConfigId("model"), SessionConfigOptionValue.of("test-model"))
-                assertNull(providerOption(session.configOptions.value))
+                assertNull(providerOption(session.configOptionsSnapshot))
                 val events = collectPrompt(session, listOf(com.agentclientprotocol.model.ContentBlock.Text("hi")))
                 assertEndTurn(events)
                 println("[ok] session keeps working with the option hidden")
@@ -146,7 +146,7 @@ class E2eProviderOptionTest : E2eAgentTest() {
                         SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
                         ClientOperationsFactory { _, _ -> resumeOps },
                     )
-                    val option = assertNotNull(providerOption(resumed.configOptions.value))
+                    val option = assertNotNull(providerOption(resumed.configOptionsSnapshot))
                     assertEquals("p1", option.currentValue.value, "the persisted pick is still the current value")
                     val events = collectPrompt(resumed, listOf(com.agentclientprotocol.model.ContentBlock.Text("hi")))
                     assertEndTurn(events)
@@ -192,7 +192,7 @@ class E2eProviderOptionTest : E2eAgentTest() {
                     SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
                     ClientOperationsFactory { _, _ -> loadOps },
                 )
-                val option = assertNotNull(providerOption(loaded.configOptions.value))
+                val option = assertNotNull(providerOption(loaded.configOptionsSnapshot))
                 assertEquals("p2", option.currentValue.value, "load must restore the selection")
                 val events = collectPrompt(loaded, listOf(com.agentclientprotocol.model.ContentBlock.Text("again")))
                 assertEndTurn(events)

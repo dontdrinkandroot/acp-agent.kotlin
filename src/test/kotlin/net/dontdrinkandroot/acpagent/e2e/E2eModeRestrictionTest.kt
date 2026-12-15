@@ -2,10 +2,7 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
@@ -13,7 +10,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Black-box mode enforcement: a tool that is registered but disabled in the
@@ -107,7 +107,7 @@ class E2eModeRestrictionTest : E2eAgentTest() {
                 session.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"))
                 assertEquals(
                     com.agentclientprotocol.model.SessionModeId("build"),
-                    session.currentMode.value,
+                    session.currentModeSnapshot,
                 )
 
                 val events = collectPrompt(session, listOf(ContentBlock.Text("Run a shell command")))

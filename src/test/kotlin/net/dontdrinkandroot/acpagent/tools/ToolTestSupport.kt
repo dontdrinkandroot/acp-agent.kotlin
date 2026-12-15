@@ -1,6 +1,7 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.common.ClientSessionOperations
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.*
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -63,7 +64,7 @@ internal class RecordingFsClient(private val readContent: String = "proxy conten
         _meta: JsonElement?,
     ): RequestPermissionResponse = RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 
     override suspend fun fsReadTextFile(
         path: String,

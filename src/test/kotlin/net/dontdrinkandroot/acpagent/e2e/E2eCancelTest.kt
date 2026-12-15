@@ -8,8 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
-import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlinx.serialization.json.put
+import net.dontdrinkandroot.acpagent.spec.Pins
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -18,11 +18,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Black-box $/cancel_request parity: cancelling a prompt while a mutating tool
- * waits on the permission prompt dismisses the permission request on the client
- * side (the SDK propagates $/cancel_request) and cancels the turn without a
- * spurious "Permission denied" tool result; cancelling while a bash command
- * runs cancels the turn without a spurious "Command failed" tool result.
+ * Black-box cancellation parity: cancelling a prompt while a mutating tool
+ * waits on the permission prompt answers the pending permission request with
+ * `cancelled` on the client side (since acp 0.35 the SDK client does this on
+ * `session/cancel`, no $/cancel_request round-trip needed) and cancels the turn
+ * without a spurious "Permission denied" tool result; cancelling while a bash
+ * command runs cancels the turn without a spurious "Command failed" tool result.
  * Both scenarios pin the spec MUST: the cancelled turn is answered with a
  * PromptResponse carrying StopReason.CANCELLED (fixes #62).
  */
@@ -69,7 +70,7 @@ class E2eCancelTest : E2eAgentTest() {
                         failedUpdates.isEmpty(),
                         "no spurious permission-denied update expected, got $failedUpdates",
                     )
-                    println("[ok] session/cancel dismissed the permission prompt ($/cancel_request) and cancelled the turn")
+                    println("[ok] session/cancel answered the permission prompt cancelled and cancelled the turn")
                 } finally {
                     connection.close()
                 }

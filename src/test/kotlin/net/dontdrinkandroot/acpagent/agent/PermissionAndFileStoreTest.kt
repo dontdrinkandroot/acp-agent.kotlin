@@ -1,14 +1,15 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.common.ClientSessionOperations
-import java.nio.file.Files
+import com.agentclientprotocol.common.SessionEvent
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.config.UnlistedPaths
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
-import kotlin.test.*
-import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.tools.*
+import java.nio.file.Files
+import kotlin.test.*
 
 @Pins("file-tools", "Client proxy reads never claim a completeness they cannot know")
 @Pins("file-tools", "File access uses the client proxy when the client offers it")
@@ -617,7 +618,7 @@ private class FailingProbeFsClient(private val content: String) : ClientSessionO
         _meta: JsonElement?,
     ): RequestPermissionResponse = RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 
     override suspend fun fsReadTextFile(
         path: String,
@@ -642,7 +643,7 @@ private class ConfigurableFsClient(private val content: String) : ClientSessionO
         _meta: JsonElement?,
     ): RequestPermissionResponse = RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 
     override suspend fun fsReadTextFile(
         path: String,
@@ -669,7 +670,7 @@ private class SlicingFsClient(private val content: String) : ClientSessionOperat
         _meta: JsonElement?,
     ): RequestPermissionResponse = RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 
     override suspend fun fsReadTextFile(
         path: String,
@@ -700,7 +701,7 @@ private class RecordingClient : ClientSessionOperations {
         return RequestPermissionResponse(RequestPermissionOutcome.Cancelled)
     }
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 
     override suspend fun fsReadTextFile(
         path: String,

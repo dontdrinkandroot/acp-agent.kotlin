@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.common.notify
 import com.agentclientprotocol.model.*
 import com.github.f4b6a3.uuid.UuidCreator
 import io.github.oshai.kotlinlogging.KotlinLogging

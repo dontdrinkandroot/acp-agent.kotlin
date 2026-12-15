@@ -1,6 +1,7 @@
 package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.common.ClientSessionOperations
+import com.agentclientprotocol.common.SessionEvent
 import com.agentclientprotocol.model.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -9,7 +10,7 @@ import java.io.File
 
 /**
  * Client operations whose permission request never resolves on its own; used to
- * pin the $/cancel_request behavior: the running prompt is cancelled while the
+ * pin the cancellation behavior: the running prompt is cancelled while the
  * permission prompt is stuck, and the request is dismissed on the client side.
  */
 internal class SuspendingPermissionOperations : ClientSessionOperations {
@@ -31,7 +32,7 @@ internal class SuspendingPermissionOperations : ClientSessionOperations {
         }
     }
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) = Unit
+    override suspend fun notify(event: SessionEvent) = Unit
 }
 
 /**
@@ -59,8 +60,11 @@ internal class TestClientOperations(
         )
     }
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) {
-        notifications += notification
+    override suspend fun notify(event: SessionEvent) {
+        when (event) {
+            is SessionEvent.Update -> notifications += event.update
+            is SessionEvent.Setup -> Unit
+        }
     }
 
     override suspend fun fsReadTextFile(
@@ -105,7 +109,10 @@ internal class RejectingClientOperations : ClientSessionOperations {
         )
     }
 
-    override suspend fun notify(notification: SessionUpdate, _meta: JsonElement?) {
-        notifications += notification
+    override suspend fun notify(event: SessionEvent) {
+        when (event) {
+            is SessionEvent.Update -> notifications += event.update
+            is SessionEvent.Setup -> Unit
+        }
     }
 }

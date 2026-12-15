@@ -306,6 +306,19 @@ abstract class E2eAgentTest {
         ClientOperationsFactory { _, _ -> operations },
     )
 
+    /**
+     * The session's opening state as the client SDK holds it. The SDK deprecates `currentMode`
+     * and `configOptions` because a replay could overwrite the opening response; the agent's
+     * replay sends no mode or config updates, so the flows still hold the response's values.
+     */
+    @Suppress("DEPRECATION")
+    internal val ClientSession.currentModeSnapshot: SessionModeId
+        get() = currentMode.value
+
+    @Suppress("DEPRECATION")
+    internal val ClientSession.configOptionsSnapshot: List<SessionConfigOption>
+        get() = configOptions.value
+
     internal suspend fun collectPrompt(
         session: ClientSession,
         content: List<ContentBlock>,

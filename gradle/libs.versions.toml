@@ -1,7 +1,7 @@
 # Version catalog: single source of truth for the versions this build owns.
 [versions]
 kotlin = "2.4.21"
-acp = "0.34.0"
+acp = "0.36.0"
 mcpKotlinSdk = "0.16.0"
 ktor = "3.6.1"
 jsoup = "1.23.2"

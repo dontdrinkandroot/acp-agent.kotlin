@@ -5,20 +5,20 @@ import com.agentclientprotocol.client.Client
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.Protocol
 import com.agentclientprotocol.transport.StdioTransport
-import java.io.File
-import java.nio.file.Files
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import java.io.File
+import java.nio.file.Files
 import java.util.*
 import kotlin.test.*
-import kotlinx.coroutines.*
-import kotlinx.serialization.json.*
 
 /**
  * Black-box wire conformance:
@@ -207,17 +207,17 @@ class E2eWireConformanceTest : E2eAgentTest() {
             println("[ok] session/new -> ${session.sessionId}")
 
             assertTrue(session.modesSupported)
-            assertEquals(SessionModeId("plan"), session.currentMode.value)
+            assertEquals(SessionModeId("plan"), session.currentModeSnapshot)
             assertEquals(
                 listOf("plan", "build", "bash"),
                 session.availableModes.map { it.id.value }) // plan->build->bash is the advertised order
             assertTrue(session.configOptionsSupported)
-            val modeOption = session.configOptions.value
+            val modeOption = session.configOptionsSnapshot
                 .filterIsInstance<SessionConfigOption.Select>()
                 .first { it.id.value == "mode" }
             assertEquals("mode", modeOption.id.value)
             assertEquals("plan", modeOption.currentValue.value)
-            val modelOption = session.configOptions.value
+            val modelOption = session.configOptionsSnapshot
                 .filterIsInstance<SessionConfigOption.Select>()
                 .first { it.id.value == "model" }
             assertEquals("test-model", modelOption.currentValue.value)
@@ -228,7 +228,7 @@ class E2eWireConformanceTest : E2eAgentTest() {
                 .filterIsInstance<SessionConfigOption.Select>()
                 .first { it.id.value == "mode" }
             assertEquals("build", switchOption.currentValue.value)
-            assertEquals(SessionModeId("build"), session.currentMode.value)
+            assertEquals(SessionModeId("build"), session.currentModeSnapshot)
             assertTrue(
                 testOps.notifications.any { it is SessionUpdate.CurrentModeUpdate && it.currentModeId.value == "build" },
                 "expected current_mode_update notification",

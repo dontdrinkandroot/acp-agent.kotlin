@@ -5,6 +5,7 @@ import com.agentclientprotocol.agent.clientInfo
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.ClientSessionOperations
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.common.notify
 import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
@@ -440,7 +441,6 @@ internal class AgentSessionImpl(
         state.persist()
     }
 
-    @OptIn(UnstableApi::class)
     override suspend fun close(_meta: JsonElement?): CloseSessionResponse {
         // A close can land while a turn is running (the SDK does not cancel it),
         // so the in-flight history is flushed here before the resources go away.

@@ -44,9 +44,9 @@ symlink folding - because it is the session's identity.
 ### Requirement: An ended session refuses further work
 After `session/delete` or `session/close`, further `session/prompt`, `session/set_mode`,
 `session/set_model` and `session/set_config_option` requests SHALL be refused with `-32002`
-(resource not found). While the process still tracks the session, `session/close` and
-`session/delete` SHALL stay callable and idempotent; for an id it no longer tracks, the ACP
-layer answers `-32602`.
+(resource not found). `session/close` SHALL succeed with an empty response for any id,
+including one the process no longer tracks (closed, deleted or never known), without touching
+session state; `session/delete` SHALL stay idempotent for any valid id.
 
 #### Scenario: Prompt after delete is refused
 - **WHEN** a client deletes an active session and then sends `session/prompt` to it
@@ -58,8 +58,7 @@ layer answers `-32602`.
 
 #### Scenario: Close of a session the process no longer tracks
 - **WHEN** `session/close` names a session id this process does not track
-- **THEN** the answer is `-32602` from the ACP layer, which is why idempotence is scoped to tracked sessions
-- **Unpinned** upstream SDK - the ACP layer answers this, not the agent
+- **THEN** the request succeeds with an empty response and no session is created or changed
 
 ### Requirement: The session record holds the conversation's durable state
 One JSON file per session SHALL hold the conversation history in the Responses wire dialect,
