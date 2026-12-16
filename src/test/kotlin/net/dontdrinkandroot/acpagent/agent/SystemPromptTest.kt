@@ -187,7 +187,10 @@ class SystemPromptTest {
         assertTrue(prompt.contains("ask the user to edit it"), prompt)
         assertTrue(prompt.contains("`.ddr-acp-agent/run.json` is managed"), prompt)
         assertTrue(prompt.contains("delete_run_config"), prompt)
-        assertTrue(prompt.contains("`.ddr-acp-agent/config.json` is edited by hand"), prompt)
+        assertTrue(
+            prompt.contains("`.ddr-acp-agent/config.json` and `.ddr-acp-agent/mcp.json` are edited by hand"),
+            prompt,
+        )
     }
 
     @Test

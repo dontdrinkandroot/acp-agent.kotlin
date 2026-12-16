@@ -20,6 +20,9 @@ private const val GLOBAL_SCHEMA = "config.schema.json"
 /** The published schema of the project overlay (`<cwd>/.ddr-acp-agent/config.json`). */
 private const val PROJECT_SCHEMA = "project-config.schema.json"
 
+/** The published schema of the project MCP declaration (`<cwd>/.ddr-acp-agent/mcp.json`). */
+private const val PROJECT_MCP_SCHEMA = "project-mcp.schema.json"
+
 /**
  * The gate over `schemas/`: a schema that promises a key the agent rejects, or hides one it
  * accepts, is worse than no schema - the editor would flag a working file or bless a broken one.
@@ -44,8 +47,8 @@ class ConfigSchemasTest {
     private val sandboxDefaults = SandboxSettings()
 
     @Test
-    fun `both schemas are draft-07 documents`() {
-        listOf(GLOBAL_SCHEMA, PROJECT_SCHEMA).forEach { name ->
+    fun `all schemas are draft-07 documents`() {
+        listOf(GLOBAL_SCHEMA, PROJECT_SCHEMA, PROJECT_MCP_SCHEMA).forEach { name ->
             val document = schemas.document(name)
             assertEquals("http://json-schema.org/draft-07/schema#", document["\$schema"]?.jsonPrimitive?.content, name)
             assertTrue(document["title"]?.jsonPrimitive?.content?.isNotBlank() == true, "$name needs a title")
@@ -141,6 +144,72 @@ class ConfigSchemasTest {
     }
 
     @Test
+    fun `the project MCP schema mirrors the parser's key policy`() {
+        val root = schemas.document(PROJECT_MCP_SCHEMA)
+        assertEquals(setOf(SCHEMA_DIRECTIVE, "mcpServers"), properties(root).keys)
+        assertEquals("string", typeOf(properties(root).getValue(SCHEMA_DIRECTIVE)))
+        assertClosed(root, "$PROJECT_MCP_SCHEMA's root")
+        assertEquals(listOf("mcpServers"), requiredOf(root))
+
+        val mcpServers = node(PROJECT_MCP_SCHEMA, "mcpServers").second
+        assertEquals("object", typeOf(mcpServers))
+        val propertyNames = mcpServers["propertyNames"] as? JsonObject ?: fail("mcpServers needs propertyNames")
+        assertEquals("string", typeOf(propertyNames))
+        assertEquals("\\S", patternOf(propertyNames), "a blank server name must be refused by the schema too")
+        val additional = mcpServers["additionalProperties"] as? JsonObject
+            ?: fail("mcpServers needs a server schema under additionalProperties")
+        val oneOf = additional["oneOf"] as? JsonArray ?: fail("mcpServers needs the three server variants")
+        val definitions = oneOf.map { branch ->
+            val branchObject = branch as? JsonObject ?: fail("a oneOf branch must be a schema object")
+            val ref = (branchObject["\$ref"] as? JsonPrimitive)?.content ?: fail("a variant must be a \$ref")
+            ref.removePrefix("#/definitions/") to schemas.resolve(PROJECT_MCP_SCHEMA, branchObject).second
+        }.toMap()
+        assertEquals(setOf("stdioServer", "httpServer", "sseServer"), definitions.keys)
+
+        val typeToDefinition = mapOf("stdio" to "stdioServer", "http" to "httpServer", "sse" to "sseServer")
+        assertEquals(PROJECT_MCP_SERVER_TYPES, typeToDefinition.keys)
+        typeToDefinition.forEach { (type, definitionName) ->
+            val definition = definitions.getValue(definitionName)
+            val label = "$PROJECT_MCP_SCHEMA.$definitionName"
+            assertClosed(definition, label)
+            val expectedKeys = if (type == "stdio") PROJECT_MCP_STDIO_KEYS else PROJECT_MCP_HTTP_KEYS
+            assertEquals(expectedKeys, properties(definition).keys, "$label must offer the parser's keys")
+            val expectedRequired = if (type == "stdio") setOf("type", "command") else setOf("type", "url")
+            assertEquals(
+                expectedRequired,
+                requiredOf(definition).toSet(),
+                "$label must require its discriminator and address"
+            )
+            assertEquals(setOf(type), enumOf(properties(definition).getValue("type")), "$label's type discriminator")
+        }
+
+        val stdio = definitions.getValue("stdioServer")
+        val args = properties(stdio).getValue("args")
+        assertEquals("array", typeOf(args))
+        assertEquals("string", typeOf(args["items"] as? JsonObject ?: fail("args needs an items schema")))
+        assertEquals("\\S", patternOf(properties(stdio).getValue("command")), "a blank command must be refused")
+        for (remote in listOf("httpServer", "sseServer")) {
+            assertEquals(
+                "\\S",
+                patternOf(properties(definitions.getValue(remote)).getValue("url")),
+                "$remote's url must not be blank",
+            )
+        }
+
+        val stringMap = schemas.resolve(PROJECT_MCP_SCHEMA, properties(stdio).getValue("env")).second
+        assertEquals("object", typeOf(stringMap))
+        assertEquals(
+            "string",
+            typeOf(stringMap["additionalProperties"] as? JsonObject ?: fail("stringMap needs a value schema")),
+        )
+        for (remote in listOf("httpServer", "sseServer")) {
+            val headers =
+                schemas.resolve(PROJECT_MCP_SCHEMA, properties(definitions.getValue(remote)).getValue("headers")).second
+            assertEquals(stringMap, headers, "headers and env must share the literal string-map rule")
+        }
+    }
+
+    @Test
     fun `the overlay schema admits exactly the keys the parser admits`() {
         assertEquals(
             setOf(SCHEMA_DIRECTIVE, "permissions", "tools"),
@@ -169,7 +238,7 @@ class ConfigSchemasTest {
 
     @Test
     fun `every ref resolves`() {
-        listOf(GLOBAL_SCHEMA, PROJECT_SCHEMA).forEach { name ->
+        listOf(GLOBAL_SCHEMA, PROJECT_SCHEMA, PROJECT_MCP_SCHEMA).forEach { name ->
             val refs = refs(schemas.document(name))
             assertTrue(refs.isNotEmpty(), "$name must describe a value rule once and reference it")
             refs.forEach { (path, ref) ->
@@ -257,6 +326,13 @@ class ConfigSchemasTest {
 
     private fun enumOf(node: JsonObject): Set<String>? =
         (node["enum"] as? JsonArray)?.map { (it as JsonPrimitive).content }?.toSet()
+
+    private fun typeOf(node: JsonObject): String? = (node["type"] as? JsonPrimitive)?.content
+
+    private fun requiredOf(node: JsonObject): List<String> =
+        (node["required"] as? JsonArray)?.map { (it as JsonPrimitive).content } ?: emptyList()
+
+    private fun patternOf(node: JsonObject): String? = (node["pattern"] as? JsonPrimitive)?.content
 
     private fun defaultOf(vararg path: String): Any? {
         val node = node(GLOBAL_SCHEMA, *path).second

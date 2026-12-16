@@ -274,7 +274,7 @@ internal class SystemPromptBuilder(
         appendLine(
             "Escape hatches: `.aiignore` is never writable - ask the user to edit it; `.ddr-acp-agent/run.json` is managed " +
                     "by the run-configuration tools (list_run_configs / create_run_config / update_run_config / " +
-                    "delete_run_config); `.ddr-acp-agent/config.json` is edited by hand."
+                    "delete_run_config); `.ddr-acp-agent/config.json` and `.ddr-acp-agent/mcp.json` are edited by hand."
         )
     }
 

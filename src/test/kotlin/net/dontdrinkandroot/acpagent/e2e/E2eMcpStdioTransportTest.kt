@@ -4,17 +4,17 @@ import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
-import java.io.File
-import java.nio.file.Files
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Black-box MCP coverage of the **stdio** transport - the one the ACP spec makes
@@ -28,7 +28,7 @@ import com.agentclientprotocol.model.*
 @Pins("mcp-consumption", "A name collision never shadows a local tool")
 @Pins("mcp-consumption", "A stdio server starts in the session cwd with a built environment")
 @Pins("mcp-consumption", "All three transports are supported")
-@Pins("mcp-consumption", "Servers come only from the client's session request")
+@Pins("mcp-consumption", "Servers come from the client's session request and the project file")
 class E2eMcpStdioTransportTest : E2eAgentTest() {
 
     /**

@@ -47,10 +47,12 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 - **Permissions are decided by path, never by trust** - cwd, the matching directory tier or (for
   reads) the scratch dir; `unlistedPaths = deny` refuses instead of prompting (`permissions`).
 - **A project's grants belong to the session, not to the process.** `config.json` is read once at
-  startup; the overlay (`.ddr-acp-agent/config.json`) is resolved per session from the **session cwd**,
+  startup; the overlay (`.ddr-acp-agent/config.json`) and the project MCP declaration (`.ddr-acp-agent/mcp.json`) are
+  resolved per session from the **session cwd**,
   because a client may launch the process anywhere (JetBrains: its cache tree). The legacy
   `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored (no fallback). The launch
-  directory is no configuration input; a broken overlay fails that session, never the process (`configuration`).
+  directory is no configuration input; a broken overlay or MCP declaration fails that session,
+  never the process (`configuration`, `mcp-consumption`).
 - **Exclusions are a second, independent layer** - a path a tier permits can still be excluded
   by the `.aiignore` chain or the code floor, and the chain never changes what runs prompt-free (`file-tools`). The
   prompt states the mechanism and names no rule; only the refusal does.
@@ -172,7 +174,8 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
 
 - `Main.kt`, `BuildInfo.kt` - logging setup + strict argument parsing, `runAgent` (transport,
   registries, session factory, shutdown flush), build hash + version.
-- `config/` - strict `config.json` parsing, `--profile`, the project overlay, key resolution, XDG.
+- `config/` - strict `config.json` parsing, `--profile`, project overlay and MCP declaration, key
+  resolution, XDG.
 - `llm/` - the Responses-API transport (hand-rolled SSE scan), owned wire models,
   `ChatCompleter`; `providerrouting/` - auto routing and its endpoints cache.
 - `agent/` - the session: record/store, state, mode machine, prompt runner, tool-call executor,
@@ -195,8 +198,8 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   `SpecPinsTest`, the gate over the OpenSpec pin index.
 - `bin/`, `build-docker`, `Dockerfile` - launch wrappers and the install helper, local image
   build, multi-stage image. Installs land in the gitignored `dist/agent/`.
-- `schemas/` - the published draft-07 JSON Schemas of `config.json` and the project overlay,
-  referenced from the files via a `$schema` directive and gated against both parsers by
+- `schemas/` - the published draft-07 JSON Schemas of `config.json`, the project overlay and
+  project MCP declaration, referenced via a `$schema` directive and gated against their parsers by
   `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
 - `.ai/run.json`, `.ai/scripts/` - run configurations and `show-test-failures.sh`.
 - `README.md` - user-facing docs; `openspec/` - the behaviour specs and in-flight changes.
@@ -240,14 +243,15 @@ archive first, then repoint.
 ## Behaviour map
 
 - **Runtime** - `agent-process` (startup, capabilities, `/info`, shutdown), `configuration`
-  (files, profiles, parser, key file, XDG, overlay), `docker-sandbox` (relay, mounts, hardening),
-  `inner-sandbox` (the per-command view in a direct run, its environment, its unavailability).
+  (files, profiles, parser, key file, XDG, overlay, project MCP declaration), `docker-sandbox`
+  (relay, mounts, hardening), `inner-sandbox` (the per-command view in a direct run, its
+  environment, its unavailability).
 - **Sessions** - `session-lifecycle` (create/cwd gate, record, replay, list, title, pairing, end),
   `agent-turn` (budget, wind-down, abnormal completions, repeat guard, cancellation),
   `system-prompt`, `prompt-content`.
 - **Models & integrations** - `model-configuration` (options), `llm-streaming` (SSE, request
   shape), `provider-routing` (auto policy), `plan-tracking`, `mcp-consumption` (transports,
-  bridging, stdio launch contract).
+  bridging, stdio launch contract, project MCP servers).
 - **Tools** - `file-tools`, `command-execution` (`bash`), `run-configurations`, `web-fetch`,
   `utility-tools` (`calc`, `get_current_mode`, `check_agents_md_budget`), `permissions`,
   `tool-call-presentation`.
@@ -379,11 +383,12 @@ stable and an unknown or already closed id answers an empty response without cal
 - **The launch directory is not the project.** JetBrains runs every local ACP agent inside
   `~/.cache/JetBrains/<IDE>/air/acp-process/acp_<agent>`, so anything project-scoped must come from
   the session cwd (`session/new`, or the record's cwd on load/resume). `Config.load` therefore
-  never reads the overlay; `Config.withProjectOverlay(cwd)` does, in session assembly. Two
-  consequences to keep: a broken overlay fails `session/new` (`-32603`, naming the file) and not
-  the process, and the inner sandbox's tiers are per-session facts (`InnerSandboxSession`), not
-  `InnerSandboxBase` ones. The docker supervisor still composes from the launch directory - it
-  never sees a session.
+  never reads the overlay; `Config.withProjectOverlay(cwd)` does, in session assembly.
+  `readProjectMcpConfig(cwd)` reads `.ddr-acp-agent/mcp.json` before any host write (strict,
+  literal-only, add-only; client servers connect first so their tools win collisions). A broken
+  overlay or MCP file fails `session/new` (`-32603`, naming the file), not the process, and the
+  inner sandbox's tiers are per-session facts (`InnerSandboxSession`), not `InnerSandboxBase`
+  ones. The docker supervisor still composes from the launch directory - it never sees a session.
 - **The inner sandbox composes per command, never per turn.** `composeInnerSandboxView`
   (`tools/InnerSandboxView.kt`) is pure and must stay free of host writes; the walk builds its *own*
   `FileAccessExclusions` (a per-turn instance would replay the turn's cached verdicts and

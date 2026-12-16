@@ -27,8 +27,9 @@ edits your project, runs commands, and talks to LLMs via
   project directory.
 - **Client fs proxy** — when the IDE supports it, file reads and writes go through
   the editor (unsaved buffers are visible, changes show up as reviewable diffs).
-- **MCP tool consumption** — tools from MCP servers configured in the IDE are
-  bridged in, with untrusted behavior annotations honored only if you opt in.
+- **MCP tool consumption** — tools from MCP servers configured in the IDE or added per
+  project in `.ddr-acp-agent/mcp.json` are bridged in, with untrusted behavior annotations
+  honored only if you opt in.
 - **Web fetch** — a built-in, prompt-free `web_fetch` tool retrieves HTTP(S) pages
   as line-numbered text (HTML converted, JSON/markdown passed through), paged like
   `read_file`. Binary payloads are refused loudly (download via `bash` instead),
@@ -326,7 +327,7 @@ invalid value fails at startup with the JSON path, e.g.
 
 ### Editor completion (JSON Schema)
 
-Both files are described by a published [JSON Schema](schemas/) (draft-07, which
+The configuration files are described by published [JSON Schemas](schemas/) (draft-07, which
 IntelliJ IDEA and VS Code both support), so the editor completes the keys, shows
 the documented default and range on hover, and flags a typo while you type
 instead of at the next startup. Add the directive as the first key — the agent
@@ -338,10 +339,11 @@ ignores it:
 }
 ```
 
-`schemas/project-config.schema.json` is the one for `.ddr-acp-agent/config.json`; it
-accepts the directive explicitly, because that file refuses every key it does not
-know. `config.json` needs no exemption — it ignores unknown keys anyway, and a
-`$schema` that never matches a key name is simply one of them. Without touching
+`schemas/project-config.schema.json` is the one for `.ddr-acp-agent/config.json` and
+`schemas/project-mcp.schema.json` the one for `.ddr-acp-agent/mcp.json`; both accept the
+directive explicitly, because those files refuse every key they do not know. `config.json`
+needs no exemption — it ignores unknown keys anyway, and a `$schema` that never matches a
+key name is simply one of them. Without touching
 the file, map the schema by hand instead: *Settings | Languages & Frameworks |
 Schemas and DTDs | JSON Schema Mappings* in IntelliJ IDEA, `json.schemas` with a
 `fileMatch` in VS Code.
@@ -458,8 +460,9 @@ directory are **readable but never writable** for the model:
 mutation around them), because whoever can write the rule file can lift an exclusion and read the
 file afterwards, and whoever can write a run configuration bypasses the dedicated tools'
 permission prompt. `.aiignore` is edited by you; `.ddr-acp-agent/run.json` is managed by the
-run-configuration tools; `.ddr-acp-agent/config.json` is edited by hand. A project rule may hide
-`.ddr-acp-agent/` entries on the read axis, but no rule can make a policy file writable.
+run-configuration tools; `.ddr-acp-agent/config.json` and `.ddr-acp-agent/mcp.json` are edited
+by hand. A project rule may hide `.ddr-acp-agent/` entries on the read axis, but no rule can
+make a policy file writable.
 
 **Docker sandbox:** the two lists *are* the mount list — a readable directory is
 mounted read-only, a writable one read-write, at the identical in-container path, so
@@ -530,6 +533,58 @@ legacy `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored - there is 
   therefore runs under *its own* overlay, and a broken overlay fails that session (`-32603`, naming the file) instead of
   the process - other projects keep working.
   An overlay edit applies to the next session, like `AGENTS.md`.
+
+### Project MCP servers
+
+A repository can add MCP servers to the ones the client declares in `session/new`:
+`<project>/.ddr-acp-agent/mcp.json`, resolved from the session's working directory (never the
+launch directory) at session creation, load and resume.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-mcp.schema.json",
+  "mcpServers": {
+    "db": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "db-mcp"
+      ],
+      "env": {
+        "PGURL": "postgres://localhost/app"
+      }
+    },
+    "docs": {
+      "type": "http",
+      "url": "https://example.test/mcp",
+      "headers": {
+        "Authorization": "Bearer literal-token"
+      }
+    }
+  }
+}
+```
+
+* **`mcpServers` is required** and maps server names to entries with a `type`: `stdio` takes
+  `command` (required), `args` (string array) and `env` (string map); `http` and `sse` take
+  `url` (required) and `headers` (string map). The optional `$schema` string points the editor
+  at [`schemas/project-mcp.schema.json`](schemas/). Values are **literal** — no `${VAR}`
+  expansion; put tokens directly in the file or use the client's MCP configuration.
+* **Strict and fail-loudly:** an unknown or missing key, wrong type, unknown `type` or invalid
+  JSON fails that session (`-32603`, naming the file and JSON path), never the process or other
+  sessions. A syntactically valid server that cannot start is skipped with a warning, like any
+  other MCP server.
+* **Add-only with client precedence:** the project file never replaces or removes a client
+  server; a project server with a client server's name is skipped with a warning. Client
+  servers connect first, so their tools win a name collision, and local tools stay
+  unshadowable.
+* **Same MCP contract:** project servers use the same transports, header forwarding, stdio
+  launch contract (session cwd and allowlisted environment), tool bridging and connection
+  lifecycle as client-declared servers. `/info` does not list them.
+* **Read once per session:** an edit applies to the next session; a live session keeps the
+  servers it started with. The file is an entry of `.ddr-acp-agent/`, so the model can read it
+  but never write, delete or move it.
 
 ### Sandbox settings (`sandbox` group)
 

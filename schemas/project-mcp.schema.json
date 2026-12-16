@@ -1,0 +1,133 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$comment": "Published at https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-mcp.schema.json - reference it as \"$schema\" in .ddr-acp-agent/mcp.json.",
+    "title": "acp-agent project MCP servers",
+    "description": "The project-local MCP server declaration of the acp-agent, read from <cwd>/.ddr-acp-agent/mcp.json in the session's working directory. Its servers are added to the ones the client declares in session/new; it never replaces a client server. Unlike config.json the file is strict at every level, so an unknown key fails the session instead of silently dropping a server.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "mcpServers"
+    ],
+    "properties": {
+        "$schema": {
+            "type": "string",
+            "default": "https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-mcp.schema.json",
+            "description": "Editor directive naming the JSON Schema of this file. Ignored by the agent."
+        },
+        "mcpServers": {
+            "type": "object",
+            "description": "Additional MCP servers keyed by server name. Each server is connected for sessions whose cwd is this project and is skipped with a warning when a client-declared server has the same name.",
+            "propertyNames": {
+                "type": "string",
+                "pattern": "\\S"
+            },
+            "additionalProperties": {
+                "oneOf": [
+                    {
+                        "$ref": "#/definitions/stdioServer"
+                    },
+                    {
+                        "$ref": "#/definitions/httpServer"
+                    },
+                    {
+                        "$ref": "#/definitions/sseServer"
+                    }
+                ]
+            }
+        }
+    },
+    "definitions": {
+        "stringMap": {
+            "type": "object",
+            "description": "A map of literal string names to literal string values; no variable interpolation is applied.",
+            "additionalProperties": {
+                "type": "string"
+            }
+        },
+        "stdioServer": {
+            "type": "object",
+            "description": "A stdio MCP server. Its process starts in the session cwd with the allowlisted environment plus the literal env entries; the declaration wins on conflicts.",
+            "additionalProperties": false,
+            "required": [
+                "type",
+                "command"
+            ],
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "stdio"
+                    ],
+                    "description": "Transport discriminator."
+                },
+                "command": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "Executable to start."
+                },
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Literal command arguments."
+                },
+                "env": {
+                    "$ref": "#/definitions/stringMap"
+                }
+            }
+        },
+        "httpServer": {
+            "type": "object",
+            "description": "A streamable HTTP MCP server. Its declared headers are forwarded on every request.",
+            "additionalProperties": false,
+            "required": [
+                "type",
+                "url"
+            ],
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "http"
+                    ],
+                    "description": "Transport discriminator."
+                },
+                "url": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "Streamable HTTP endpoint URL."
+                },
+                "headers": {
+                    "$ref": "#/definitions/stringMap"
+                }
+            }
+        },
+        "sseServer": {
+            "type": "object",
+            "description": "A classic SSE MCP server. Its declared headers are forwarded on every request.",
+            "additionalProperties": false,
+            "required": [
+                "type",
+                "url"
+            ],
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "sse"
+                    ],
+                    "description": "Transport discriminator."
+                },
+                "url": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "Classic SSE endpoint URL."
+                },
+                "headers": {
+                    "$ref": "#/definitions/stringMap"
+                }
+            }
+        }
+    }
+}

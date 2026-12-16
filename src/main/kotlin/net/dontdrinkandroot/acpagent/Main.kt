@@ -130,6 +130,13 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             sessionConfig.projectConfigFile?.let { "Project overlay '$it' applied to session $sessionId" }
                 ?: "No project overlay in '$sessionCwd' (session $sessionId)"
         }
+        // The project MCP declaration is resolved from the same session directory and before any
+        // host write, so a malformed file fails this session only, leaving no prepared artifacts.
+        val projectMcp = readProjectMcpConfig(Path.of(sessionCwd))
+        logger.info {
+            projectMcp?.let { "Project MCP file '${it.file}' applied to session $sessionId" }
+                ?: "No project MCP file in '$sessionCwd' (session $sessionId)"
+        }
         // Prepare (create + verify) the read-trusted scratch directory before
         // any other host write: a scratch directory that cannot be created or
         // verified refuses the session (issue #10), so the trust domain is never
@@ -160,7 +167,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
                         } else {
                             logger.warn {
                                 "MCP server ${server.name} tool \"${tool.name}\" collides with an existing " +
-                                        "tool and is ignored; local tools cannot be shadowed by MCP tools"
+                                        "tool and is ignored; existing tools cannot be shadowed by later MCP tools"
                             }
                         }
                     }
@@ -171,7 +178,21 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
                 }
             connections += connection
         }
-        parameters.mcpServers.forEach { server ->
+
+        val clientServerNames = parameters.mcpServers.map { it.name }.toSet()
+        val serversToConnect = buildList {
+            addAll(parameters.mcpServers)
+            projectMcp?.servers?.forEach { server ->
+                if (server.name in clientServerNames) {
+                    logger.warn {
+                        "Project MCP server ${server.name} duplicates a client-declared server and is skipped"
+                    }
+                } else {
+                    add(server)
+                }
+            }
+        }
+        serversToConnect.forEach { server ->
             runCatching {
                 connect(server)
             }.onFailure {

@@ -1,6 +1,7 @@
 package net.dontdrinkandroot.acpagent.e2e
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintStream
@@ -23,8 +24,8 @@ import java.nio.file.StandardOpenOption
  *  - `MOCK_MCP_BROKEN=1` answers every request with unparseable JSON
  *  - `MOCK_MCP_PROBE=1` records the launch context into the marker at startup
  *    (working directory, whether the agent's API key location
- *    the harness's agent-environment sentinel reached the child, and
- *    whether `PATH` did)
+ *    the harness's agent-environment sentinel reached the child, whether
+ *    `PATH` did, and the child's PID)
  *
  * Exits on stdin EOF, so an agent that gets killed never leaves the mock behind.
  */
@@ -47,6 +48,7 @@ internal object StdioMcpMockServer {
                         if (System.getenv(AGENT_ENV_SENTINEL) == null) "absent" else "present"
             )
             appendMarker("path=" + if (System.getenv("PATH") == null) "absent" else "present")
+            appendMarker("pid=" + ProcessHandle.current().pid())
         }
 
         val reader = BufferedReader(InputStreamReader(System.`in`))

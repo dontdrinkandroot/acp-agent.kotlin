@@ -43,7 +43,7 @@ out/
 ### Mac OS ###
 .DS_Store
 
-/.ai/mcp/mcp.json
+/.ddr-acp-agent/mcp.json
 /system-customizations.json
 
 # Archived OpenSpec changes stay local: what they decided is already merged into

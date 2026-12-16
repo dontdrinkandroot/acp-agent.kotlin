@@ -109,7 +109,8 @@ nearer rule re-admitting a child of it does not lift the exclusion.
 
 - **WHEN** the prompt describes the policy files
 - **THEN** it says `.aiignore` is never writable and is edited by the user, `.ddr-acp-agent/run.json`
-  is managed by the run-configuration tools, and `.ddr-acp-agent/config.json` is edited by hand
+  is managed by the run-configuration tools, and `.ddr-acp-agent/config.json` and
+  `.ddr-acp-agent/mcp.json` are edited by hand
 
 #### Scenario: No rule is named, not even a code default
 

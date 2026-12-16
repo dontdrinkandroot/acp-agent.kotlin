@@ -171,10 +171,11 @@ file's, so a value below 1 SHALL fail startup. The result SHALL be the effective
 
 ### Requirement: The configuration files are described by a published JSON Schema
 
-The repository SHALL publish a draft-07 JSON Schema for the global configuration file and for the
-project overlay at a stable URL, and each schema SHALL accept exactly the keys and value rules its
-parser applies: the global schema names every key with its default, range and enum yet permits
-unknown keys, while the overlay schema is closed to exactly the keys the overlay refuses.
+The repository SHALL publish draft-07 JSON Schema documents for the global configuration file, the
+project overlay and the project MCP declaration at stable URLs. Each schema SHALL accept exactly the
+keys and value rules its parser applies: the global schema names every key with its default, range
+and enum yet permits unknown keys, while the overlay and project MCP schemas are closed to exactly
+the keys their parsers refuse.
 
 #### Scenario: The published global schema matches the parser
 
@@ -190,6 +191,12 @@ unknown keys, while the overlay schema is closed to exactly the keys the overlay
 
 - **WHEN** the overlay schema is applied to a project file
 - **THEN** it accepts `permissions.*`, `tools.agentsMdBudget` and `$schema` and rejects every other key, exactly as the parser does
+
+#### Scenario: The project MCP schema mirrors the refusals
+
+- **WHEN** the project MCP schema is applied to an MCP declaration
+- **THEN** it requires `mcpServers`, accepts `$schema` and the three server shapes and rejects every other key or type,
+  exactly as the parser does
 
 ### Requirement: The project overlay is resolved from the session's project
 

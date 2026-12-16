@@ -99,7 +99,7 @@ internal fun parseProjectConfig(text: String): ProjectConfig {
  * Reads the `$schema` directive for its type only: a non-string is a mistake like any other
  * wrong type, while the value itself is the editor's business and never reaches [ProjectConfig].
  */
-private fun JsonObject.requireEditorDirective() {
+internal fun JsonObject.requireEditorDirective() {
     stringValue(path = "", key = SCHEMA_DIRECTIVE)
 }
 
