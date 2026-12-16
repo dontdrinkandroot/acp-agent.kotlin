@@ -16,6 +16,7 @@ import kotlin.test.*
 @Pins("run-configurations", "The delete tool removes one entry")
 @Pins("run-configurations", "The generic file tools cannot write the configuration file")
 @Pins("run-configurations", "The list tool marks mutating configurations")
+@Pins("run-configurations", "The mutating flag marks durable project state changes")
 @Pins("run-configurations", "The update tool is field-level")
 @Pins("run-configurations", "The write tools accept the mutating flag")
 class RunConfigToolsTest {
@@ -363,7 +364,7 @@ class RunConfigToolsTest {
         val command = """{"type":"string","description":"Shell command to run once the configuration is executed"}"""
         val description = """{"type":"string","description":"Optional human-readable description of the configuration"}"""
         val mutating =
-            """{"type":"boolean","description":"Mark the configuration as mutating (writes files or runs project code); when true it is available only in build and bash mode, not in plan mode"}"""
+            """{"type":"boolean","description":"Mark the configuration as mutating when running it changes durable project state (tracked files, git history, specs, installed releases); commands that only write disposable, gitignored outputs (builds, tests, reports) are not mutating. When true, it is available only in build and bash mode, not in plan mode"}"""
         assertEquals(
             """{"type":"object","properties":{"name":$name,"command":$command,"description":$description,"mutating":$mutating},"required":["name","command"]}""",
             llmWireJson.encodeToString(CreateRunConfigTool("/tmp").parameters),

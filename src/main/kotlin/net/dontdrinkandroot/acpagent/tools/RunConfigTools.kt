@@ -8,7 +8,7 @@ private val RUN_CONFIG_DESCRIPTION_PROPERTY =
     optional("description", PropType.STRING, "Optional human-readable description of the configuration")
 private const val RUN_CONFIG_COMMAND_DESCRIPTION = "Shell command to run once the configuration is executed"
 private const val RUN_CONFIG_MUTATING_DESCRIPTION =
-    "Mark the configuration as mutating (writes files or runs project code); when true it is available only in build and bash mode, not in plan mode"
+    "Mark the configuration as mutating when running it changes durable project state (tracked files, git history, specs, installed releases); commands that only write disposable, gitignored outputs (builds, tests, reports) are not mutating. When true, it is available only in build and bash mode, not in plan mode"
 private val RUN_CONFIG_MUTATING_PROPERTY = optional("mutating", PropType.BOOLEAN, RUN_CONFIG_MUTATING_DESCRIPTION)
 
 /** The create tool's schema: `command` is required. */

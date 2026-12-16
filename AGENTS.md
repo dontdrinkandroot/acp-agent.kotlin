@@ -102,11 +102,11 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 * Use Kotlin sugar to make the code more readable.
 * When fixing bugs add regression tests if reasonably possible.
 * `_meta: JsonElement?` is threaded through every ACP model type exactly as the SDK does.
-* **Never commit without the user requesting it**: the agent must not run
-  `git commit` (or otherwise write to git history, e.g. `git push`, `git tag`)
-  unless the user explicitly asks. The `git` run config is for read-only
-  inspection (`status`, `diff`, `log`) unless the user requested a mutating
-  git command.
+* **Never commit without the user requesting it**: never run `git commit`
+  (or otherwise write to git history, e.g. `git push`, `git tag`) unless the
+  user explicitly asks. The generic `git` run config is mutating (build/bash
+  only, any subcommand); read-only inspection uses the fixed non-mutating
+  `git_status`/`git_diff`/`git_diff_staged`/`git_log`/`git_show` configs.
 * **Commit messages are always a single line**: `<type>(<scope>): <summary>`,
   optionally ending in `(closes #N)` / `(fixes #N)` — no body, no trailing
   paragraphs (e.g. `fix(tools): keep .git out of tree-mutation diff evidence (fixes #79)`).

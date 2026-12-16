@@ -13,8 +13,8 @@ private val examplePermissionPolicy = PermissionPolicy(
 )
 
 private val exampleRunConfigs = listOf(
-    RunConfig("build", "./gradlew build", "Compile + run all unit and e2e tests", mutating = true),
-    RunConfig("test_class", "./gradlew test --tests [args]", "Run a single test class via [args]", mutating = true),
+    RunConfig("test_class", "./gradlew test --tests [args]", "Run a single test class via [args]"),
+    RunConfig("spec_archive", "npx openspec archive [args] -y", "Archive a validated change", mutating = true),
 )
 
 /**

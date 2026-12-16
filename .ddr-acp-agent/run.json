@@ -41,7 +41,8 @@
     },
     "git": {
         "command": "git [args]",
-        "description": "Run arbitrary git commands (read-only inspection: status, diff, log, show ...)"
+        "description": "Run arbitrary git commands (mutating: accepts any subcommand, including commits and checkouts; use the fixed read-only git_* configs for inspection)",
+        "mutating": true
     },
     "compile_test": {
         "command": "timeout 180 ./gradlew compileTestKotlin",
@@ -73,14 +74,37 @@
     },
     "spec_new_change": {
         "command": "DO_NOT_TRACK=1 timeout 120 npx --yes @fission-ai/openspec@2.2.0 new change [args]",
-        "description": "MUTATING (creates openspec/changes/<name>/), build/bash only, never plan. [args]: <name> [--goal <text>]"
+        "description": "MUTATING (creates openspec/changes/<name>/), build/bash only, never plan. [args]: <name> [--goal <text>]",
+        "mutating": true
     },
     "spec_archive": {
         "command": "DO_NOT_TRACK=1 timeout 120 npx --yes @fission-ai/openspec@2.2.0 archive [args] -y",
-        "description": "MUTATING (merges deltas into specs/, moves the folder to changes/archive/), build/bash only, never plan. [args]: change name. -y is baked; validation runs first and refuses invalid deltas."
+        "description": "MUTATING (merges deltas into specs/, moves the folder to changes/archive/), build/bash only, never plan. [args]: change name. -y is baked; validation runs first and refuses invalid deltas.",
+        "mutating": true
     },
     "install_agent": {
         "command": "timeout 300 ./bin/build-agent",
-        "description": "Build and install a new agent release into dist/agent (the launch wrappers exec the installed release; they never build)"
+        "description": "Build and install a new agent release into dist/agent (the launch wrappers exec the installed release; they never build)",
+        "mutating": true
+    },
+    "git_status": {
+        "command": "git status --short --branch",
+        "description": "Short branch and working-tree status (read-only)"
+    },
+    "git_diff": {
+        "command": "git diff -- [args]",
+        "description": "Unstaged changes; [args] are pathspecs only (after --), read-only"
+    },
+    "git_diff_staged": {
+        "command": "git diff --cached --stat",
+        "description": "Summary of staged changes against HEAD (read-only)"
+    },
+    "git_log": {
+        "command": "git log --oneline --decorate -n 20 -- [args]",
+        "description": "Recent commits on HEAD; [args] are pathspecs only (after --), read-only"
+    },
+    "git_show": {
+        "command": "git show --stat HEAD",
+        "description": "Summary of the HEAD commit (read-only)"
     }
 }

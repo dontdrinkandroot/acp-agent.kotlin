@@ -237,3 +237,23 @@ unchanged when omitted. Existing blank-command and description rules SHALL stay 
 - **WHEN** `create_run_config` or `update_run_config` receives a `mutating` value that is not a JSON boolean (including
   `null`)
 - **THEN** the call fails with an argument error and the file is unchanged
+
+### Requirement: The mutating flag marks durable project state changes
+
+A configuration SHALL be marked `mutating` when running it changes durable project state (tracked files, git history,
+specs, installed releases), not merely because it writes. A
+command whose writes stay in disposable gitignored outputs (build directories, caches,
+reports) is not mutating, so plan mode can run it. A command accepting arbitrary
+subcommands, such as generic `git [args]`, SHALL be mutating, with read-only queries as
+separate configurations.
+
+#### Scenario: The schema description states the durable-state criterion
+
+- **WHEN** the model reads the `mutating` argument description of `create_run_config` or `update_run_config`
+- **THEN** it defines mutating as changing durable project state rather than mere writing, so commands that only write
+  disposable outputs can stay non-mutating
+
+#### Scenario: A command over arbitrary subcommands is marked mutating
+
+- **WHEN** a project defines a configuration whose command accepts arbitrary subcommands, such as generic `git [args]`
+- **THEN** the entry carries `mutating: true` and read-only queries are separate non-mutating configurations
