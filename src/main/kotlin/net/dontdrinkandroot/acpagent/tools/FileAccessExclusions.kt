@@ -1,6 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import net.dontdrinkandroot.acpagent.config.PROJECT_CONFIG_RELATIVE_PATH
+import net.dontdrinkandroot.acpagent.config.PROJECT_CONFIG_DIR
 import java.nio.file.Path
 
 /** The access axis a verdict is taken for. */
@@ -199,8 +199,8 @@ private fun ancestorsOutermostFirst(path: Path): List<Path> {
  *
  * The entries keep exactly the reach the policy had before the chain existed:
  * judged against the cwd-relative path, or the basename for a path outside the
- * cwd - a bare name reaches any depth, while `.ai/run.json` guards only the
- * session project's own file.
+ * cwd for bare rules only - a bare name reaches any depth, while `.ddr-acp-agent/`
+ * guards only the session project's own directory.
  */
 internal class ExclusionFloor private constructor(private val cwd: Path, private val entries: List<Entry>) {
 
@@ -221,8 +221,14 @@ internal class ExclusionFloor private constructor(private val cwd: Path, private
 
     private fun Entry.names(path: Path, kind: GlobEntryKind): Boolean {
         val basename = path.fileName?.toString() ?: return false
-        val candidate = if (path.startsWith(cwd)) cwd.relativize(path).toString() else basename
-        return pattern.verdict(candidate, kind) == RuleVerdict.NAMED
+        val verdict = if (path.startsWith(cwd)) {
+            pattern.verdict(cwd.relativize(path).toString(), kind)
+        } else {
+            // Outside the cwd only a bare rule reaches: a rooted entry names the
+            // session project's own paths, never a same-named one in a tier.
+            pattern.verdict(emptyList(), basename, kind)
+        }
+        return verdict == RuleVerdict.NAMED
     }
 
     internal companion object {
@@ -231,17 +237,18 @@ internal class ExclusionFloor private constructor(private val cwd: Path, private
          * `.env*.local` is a secret and `.aiignore` is the rule source: both
          * are code decisions no project rule may lift, which is why
          * `.aiignore` is readable (a refusal and a broken line stay quotable)
-         * and never writable. The two `.ai/` files are privilege boundaries,
-         * writable only through their dedicated tools; a project rule may still
-         * narrow them on the read axis.
+         * and never writable. The session project's `.ddr-acp-agent/`
+         * directory is the policy namespace: the generic file tools may not
+         * write it, the run-configuration tools manage `run.json`, and the
+         * user edits `config.json` by hand; a project rule may still narrow
+         * its entries on the read axis.
          */
         fun create(cwd: Path): ExclusionFloor = ExclusionFloor(
             cwd,
             listOf(
                 entry(".env*.local", denied = setOf(AccessAxis.READ, AccessAxis.WRITE)),
                 entry(AI_IGNORE_NAME, denied = setOf(AccessAxis.WRITE), allowed = setOf(AccessAxis.READ)),
-                entry(".ai/run.json", denied = setOf(AccessAxis.WRITE)),
-                entry(PROJECT_CONFIG_RELATIVE_PATH, denied = setOf(AccessAxis.WRITE)),
+                entry("$PROJECT_CONFIG_DIR/", denied = setOf(AccessAxis.WRITE)),
             ),
         )
 

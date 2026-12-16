@@ -23,7 +23,7 @@ class RunConfigToolsTest {
     private fun tempDir(): String = Files.createTempDirectory("acp-run-cfg").toString()
 
     private fun runJsonPath(dir: String): java.nio.file.Path =
-        java.nio.file.Path.of(dir, ".ai", "run.json")
+        java.nio.file.Path.of(dir, ".ddr-acp-agent", "run.json")
 
     private fun writeRunJson(dir: String, text: String) {
         val path = runJsonPath(dir)
@@ -262,7 +262,7 @@ class RunConfigToolsTest {
 
     @Test
     fun `dedicated read and write tools keep access to the excluded run config file`() = runBlocking {
-        // Issue #70: `.ai/run.json` is excluded from the generic file tools,
+        // Issue #70: `.ddr-acp-agent/run.json` is excluded from the generic file tools,
         // the dedicated tools are the only sanctioned writers.
         val dir = tempDir()
         val create = CreateRunConfigTool(dir).execute(
@@ -293,7 +293,7 @@ class RunConfigToolsTest {
         // policy: hiding the file from the generic tools does not take the
         // supported management path away.
         val dir = tempDir()
-        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+        java.io.File(dir, ".aiignore").writeText(".ddr-acp-agent/run.json\n")
         val create = CreateRunConfigTool(dir).execute(
             buildJsonObject { put("name", "test"); put("command", "npm test") },
             context(dir),
@@ -302,6 +302,21 @@ class RunConfigToolsTest {
         val listed = ListRunConfigsTool(dir).execute(buildJsonObject {}, context(dir))
         assertFalse(listed.isError, listed.text)
         assertTrue(listed.text.contains("npm test"), listed.text)
+    }
+
+    @Test
+    fun `a legacy ai run json reads as no configurations while the tools write the new path`() {
+        val dir = tempDir()
+        val legacy = java.nio.file.Path.of(dir, ".ai", "run.json")
+        Files.createDirectories(legacy.parent)
+        val legacyText = """{"legacy":{"command":"echo legacy"}}"""
+        Files.writeString(legacy, legacyText)
+
+        assertTrue(loadRunConfigs(dir).isEmpty(), "the legacy .ai/run.json is ignored")
+
+        createRunConfig(dir, "test", "npm test", null)
+        assertTrue(runJsonPath(dir).toFile().isFile, "the tools write .ddr-acp-agent/run.json")
+        assertEquals(legacyText, Files.readString(legacy), "the legacy file is untouched")
     }
 
     @Test

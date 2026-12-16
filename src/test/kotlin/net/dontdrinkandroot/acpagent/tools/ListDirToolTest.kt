@@ -113,11 +113,11 @@ class ListDirToolTest {
         // The policy files are readable: refusing to write them is the
         // boundary, hiding them would only hide a refusal the model can quote.
         val dir = tmpDir()
-        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"echo hello"}}""")
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        java.io.File(dir, ".ddr-acp-agent/run.json").writeText("""{"test":{"command":"echo hello"}}""")
         java.io.File(dir, "readme.md").writeText("x")
 
-        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ai") }, testContext(dir))
+        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ddr-acp-agent") }, testContext(dir))
         assertFalse(list.isError, list.text)
         assertTrue(list.text.contains("run.json"), list.text)
     }
@@ -125,11 +125,11 @@ class ListDirToolTest {
     @Test
     fun `a project rule may hide the run configuration file`() = runBlocking {
         val dir = tmpDir()
-        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"echo hello"}}""")
-        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        java.io.File(dir, ".ddr-acp-agent/run.json").writeText("""{"test":{"command":"echo hello"}}""")
+        java.io.File(dir, ".aiignore").writeText(".ddr-acp-agent/run.json\n")
 
-        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ai") }, testContext(dir))
+        val list = ListDirTool().execute(buildJsonObject { put("path", "$dir/.ddr-acp-agent") }, testContext(dir))
         assertFalse(list.isError, list.text)
         assertFalse(list.text.contains("run.json"), list.text)
         assertTrue(list.text.contains("entry excluded"), list.text)

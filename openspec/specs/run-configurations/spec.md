@@ -9,7 +9,8 @@ delete entries in the project's configuration file.
 ## Requirements
 
 ### Requirement: Run configurations live in a project file
-Run configurations SHALL be read from `<cwd>/.ai/run.json`, a JSON object mapping a name to an
+
+Run configurations SHALL be read from `<cwd>/.ddr-acp-agent/run.json`, a JSON object mapping a name to an
 entry with a command and an optional description. A missing or unparseable file SHALL be
 treated as no configurations (logged), so a broken file never fails a turn.
 
@@ -20,6 +21,11 @@ treated as no configurations (logged), so a broken file never fails a turn.
 #### Scenario: A corrupt file reads as empty
 - **WHEN** the file does not parse
 - **THEN** the `run` tool reports an unknown configuration and the write tools refuse to touch the file
+
+#### Scenario: A legacy run-configuration file is ignored
+
+- **WHEN** the project holds only `.ai/run.json`
+- **THEN** the run tool reads no configurations and the run-configuration tools write `<cwd>/.ddr-acp-agent/run.json`
 
 ### Requirement: run executes a configuration prompt-free in every mode
 The `run` tool SHALL be available in plan, build and bash mode, SHALL be non-mutating and

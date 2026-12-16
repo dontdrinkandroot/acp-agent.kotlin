@@ -125,23 +125,41 @@ class DeleteDirectoryToolTest {
     }
 
     @Test
-    fun `delete_directory refuses the session project holding its own policy file`() = runBlocking {
-        // The floor guards the session project's own `.ai/run.json` (not every
-        // same-named file), so deleting the project root itself is refused -
-        // the policy file is never writable, also not as part of a tree.
+    fun `delete_directory refuses the session project holding its own policy directory`() = runBlocking {
+        // The floor guards the session project's own `.ddr-acp-agent/` (not every
+        // same-named directory), so deleting the project root itself is refused -
+        // the policy directory is never writable, also not as part of a tree.
         val dir = tmpDir()
-        SystemFileSystem.createDirectories(Path("$dir/.ai"))
+        SystemFileSystem.createDirectories(Path("$dir/.ddr-acp-agent"))
         WriteFileTool().execute(
             buildJsonObject { put("path", "$dir/a.txt"); put("content", "ay") },
             testContext(dir),
         )
-        java.io.File("$dir/.ai/run.json").writeText("""{"test":{"command":"echo hi"}}""")
+        java.io.File("$dir/.ddr-acp-agent/run.json").writeText("""{"test":{"command":"echo hi"}}""")
 
         val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", dir) }, testContext(dir))
         assertTrue(result.isError, result.text)
-        assertTrue(result.text.contains("$dir/.ai/run.json"), result.text)
-        assertTrue(result.text.contains("exclusion rule '.ai/run.json'"), result.text)
-        assertTrue(java.io.File("$dir/.ai/run.json").isFile, "the refused tree must stay untouched")
+        assertTrue(result.text.contains("$dir/.ddr-acp-agent"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.ddr-acp-agent/'"), result.text)
+        assertTrue(java.io.File("$dir/.ddr-acp-agent/run.json").isFile, "the refused tree must stay untouched")
+    }
+
+    @Test
+    fun `delete_directory refuses the policy directory itself`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File("$dir/.ddr-acp-agent").mkdirs()
+        java.io.File("$dir/.ddr-acp-agent/config.json").writeText("{}")
+
+        val result = DeleteDirectoryTool().execute(
+            buildJsonObject { put("path", "$dir/.ddr-acp-agent") },
+            testContext(dir),
+        )
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("exclusion rule '.ddr-acp-agent/'"), result.text)
+        assertTrue(
+            java.io.File("$dir/.ddr-acp-agent/config.json").isFile,
+            "the policy directory must stay untouched",
+        )
     }
 
     @Test

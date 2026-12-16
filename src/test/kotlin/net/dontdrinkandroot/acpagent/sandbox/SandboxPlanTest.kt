@@ -124,6 +124,22 @@ class SandboxPlanTest {
     }
 
     @Test
+    fun `a write-axis policy directory mask is a read-only bind of itself`() {
+        val policyDir = "$FIXTURE_PROJECT/.ddr-acp-agent"
+        val resolved = plan(
+            SandboxSpec(
+                hostFacts = fixtureFacts(),
+                cwd = FIXTURE_PROJECT,
+                excludedEntries = listOf(
+                    ExcludedEntry(policyDir, ExcludedEntryKind.DIRECTORY, ExcludedEntryAxis.WRITE),
+                ),
+            ),
+            directories = listOf(policyDir),
+        )
+        assertEquals(listOf(BindMount(policyDir, policyDir, readOnly = true)), resolved.masks)
+    }
+
+    @Test
     fun `trailing slashes normalize and dedupe permission entries`() {
         // "/fixtures/readable/" names the same mount as "/fixtures/readable" - it must not
         // become a second --mount entry (docker applies the last one, silently).

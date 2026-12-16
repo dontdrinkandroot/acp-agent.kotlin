@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
@@ -13,6 +9,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
 @Pins("file-tools", "move_file renames without overwriting")
@@ -128,7 +128,7 @@ class MoveFileToolTest {
     @Test
     fun `move_file refuses the run configuration file as source and destination`() = runBlocking {
         val dir = tmpDir()
-        val runJson = java.io.File(dir, ".ai/run.json").apply {
+        val runJson = java.io.File(dir, ".ddr-acp-agent/run.json").apply {
             parentFile.mkdirs()
             writeText("""{"test":{"command":"echo hello"}}""")
         }
@@ -139,7 +139,7 @@ class MoveFileToolTest {
             testContext(dir),
         )
         assertTrue(asSource.isError, asSource.text)
-        assertTrue(asSource.text.contains("exclusion rule '.ai/run.json'"), asSource.text)
+        assertTrue(asSource.text.contains("exclusion rule '.ddr-acp-agent/'"), asSource.text)
         assertTrue(runJson.isFile, "the run config file must not be moved away")
 
         val asDestination = MoveFileTool().execute(
@@ -147,7 +147,7 @@ class MoveFileToolTest {
             testContext(dir),
         )
         assertTrue(asDestination.isError, asDestination.text)
-        assertTrue(asDestination.text.contains("exclusion rule '.ai/run.json'"), asDestination.text)
+        assertTrue(asDestination.text.contains("exclusion rule '.ddr-acp-agent/'"), asDestination.text)
         assertEquals(
             """{"test":{"command":"echo hello"}}""",
             runJson.readText(),

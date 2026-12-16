@@ -17,7 +17,7 @@ import kotlin.test.*
 /** The published schema of the global configuration file (`$XDG_CONFIG_HOME/ddr-acp-agent/config.json`). */
 private const val GLOBAL_SCHEMA = "config.schema.json"
 
-/** The published schema of the project overlay (`<cwd>/.ai/ddr-acp-agent.json`). */
+/** The published schema of the project overlay (`<cwd>/.ddr-acp-agent/config.json`). */
 private const val PROJECT_SCHEMA = "project-config.schema.json"
 
 /**

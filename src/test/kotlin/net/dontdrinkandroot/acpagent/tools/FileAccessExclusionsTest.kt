@@ -73,14 +73,20 @@ class FileAccessExclusionsTest {
     }
 
     @Test
-    fun `floor guards the run configuration file on the write axis only`() {
+    fun `floor guards the policy directory on the write axis only`() {
         val dir = fixture()
         val policy = FileAccessExclusions.create(dir)
-        val runConfig = Path.of(dir, ".ai/run.json")
-        assertExcluded(write(policy, runConfig), ".ai/run.json")
-        assertAllowed(read(policy, runConfig))
-        assertExcluded(write(policy, Path.of(dir, ".ai/ddr-acp-agent.json")), ".ai/ddr-acp-agent.json")
-        assertAllowed(read(policy, Path.of(dir, ".ai/ddr-acp-agent.json")))
+        val policyDir = Path.of(dir, ".ddr-acp-agent")
+        assertExcluded(judged(policy, policyDir, GlobEntryKind.DIRECTORY, AccessAxis.WRITE), ".ddr-acp-agent/")
+        assertAllowed(judged(policy, policyDir, GlobEntryKind.DIRECTORY, AccessAxis.READ))
+        for (relative in listOf(
+            ".ddr-acp-agent/run.json",
+            ".ddr-acp-agent/config.json",
+            ".ddr-acp-agent/anything.txt"
+        )) {
+            assertExcluded(write(policy, Path.of(dir, relative)), ".ddr-acp-agent/")
+            assertAllowed(read(policy, Path.of(dir, relative)))
+        }
     }
 
     @Test
@@ -100,17 +106,23 @@ class FileAccessExclusionsTest {
     }
 
     @Test
-    fun `floor guards only the session project's own policy files`() {
-        // The rules are rooted: a same-named file elsewhere is not a privilege
-        // boundary (issues #70/#85) - and a configured tier's own file is a
+    fun `floor guards only the session project's own policy directory`() {
+        // The rules are rooted: a same-named directory elsewhere is not a privilege
+        // boundary (issues #70/#85) - and a configured tier's own directory is a
         // separate project's policy, not this session's.
         val dir = fixture()
         val tier = fixture()
         val policy = FileAccessExclusions.create(dir, readableDirectories = listOf(tier))
-        assertAllowed(write(policy, Path.of(dir, "sub/.ai/run.json")))
-        assertAllowed(read(policy, Path.of(dir, ".ai/run.json.bak")))
-        assertAllowed(write(policy, Path.of(tier, ".ai/run.json")))
-        assertAllowed(write(policy, Path.of(tier, ".ai/ddr-acp-agent.json")))
+        assertAllowed(
+            judged(policy, Path.of(dir, "sub/.ddr-acp-agent"), GlobEntryKind.DIRECTORY, AccessAxis.WRITE),
+        )
+        assertAllowed(write(policy, Path.of(dir, "sub/.ddr-acp-agent/config.json")))
+        assertAllowed(read(policy, Path.of(dir, ".ddr-acp-agent.bak")))
+        assertAllowed(
+            judged(policy, Path.of(tier, ".ddr-acp-agent"), GlobEntryKind.DIRECTORY, AccessAxis.WRITE),
+        )
+        assertAllowed(write(policy, Path.of(tier, ".ddr-acp-agent/config.json")))
+        assertAllowed(write(policy, Path.of(tier, ".ddr-acp-agent/run.json")))
     }
 
     @Test
@@ -155,10 +167,36 @@ class FileAccessExclusionsTest {
     @Test
     fun `no project rule makes a policy file writable`() {
         val dir = fixture()
-        writeFile(dir, ".aiignore", "!*.aiignore\n!.ai/run.json\n")
+        writeFile(dir, ".aiignore", "!*.aiignore\n!.ddr-acp-agent/run.json\n")
         val policy = FileAccessExclusions.create(dir)
         assertExcluded(write(policy, Path.of(dir, ".aiignore")), ".aiignore")
-        assertExcluded(write(policy, Path.of(dir, ".ai/run.json")), ".ai/run.json")
+        assertExcluded(write(policy, Path.of(dir, ".ddr-acp-agent/run.json")), ".ddr-acp-agent/")
+    }
+
+    @Test
+    fun `a project rule may hide a policy directory entry on the read axis`() {
+        val dir = fixture()
+        writeFile(dir, ".ddr-acp-agent/run.json", "{}")
+        writeFile(dir, ".ddr-acp-agent/config.json", "{}")
+        writeFile(dir, ".aiignore", ".ddr-acp-agent/run.json\n")
+        val policy = FileAccessExclusions.create(dir)
+        assertExcluded(read(policy, Path.of(dir, ".ddr-acp-agent/run.json")), ".ddr-acp-agent/run.json")
+        assertAllowed(read(policy, Path.of(dir, ".ddr-acp-agent/config.json")))
+        assertExcluded(write(policy, Path.of(dir, ".ddr-acp-agent/run.json")), ".ddr-acp-agent/")
+    }
+
+    @Test
+    fun `a project rule may hide the whole policy directory on the read axis`() {
+        val dir = fixture()
+        writeFile(dir, ".ddr-acp-agent/config.json", "{}")
+        writeFile(dir, ".aiignore", ".ddr-acp-agent/\n")
+        val policy = FileAccessExclusions.create(dir)
+        assertExcluded(
+            judged(policy, Path.of(dir, ".ddr-acp-agent"), GlobEntryKind.DIRECTORY, AccessAxis.READ),
+            ".ddr-acp-agent/",
+        )
+        assertExcluded(read(policy, Path.of(dir, ".ddr-acp-agent/config.json")), ".ddr-acp-agent/")
+        assertExcluded(write(policy, Path.of(dir, ".ddr-acp-agent/config.json")), ".ddr-acp-agent/")
     }
 
     // --- Chain root ---------------------------------------------------------

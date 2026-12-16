@@ -2,9 +2,7 @@ package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.common.Event
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.add
@@ -12,11 +10,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import net.dontdrinkandroot.acpagent.spec.Pins
-import com.agentclientprotocol.model.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Black-box run configurations: the `run` tool is available and prompt-free in
- * plan mode (non-mutating), executes a config from `.ai/run.json`, and fails
+ * plan mode (non-mutating), executes a config from `.ddr-acp-agent/run.json`, and fails
  * loudly for unknown configs.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
@@ -30,8 +30,8 @@ class E2eRunToolTest : E2eAgentTest() {
     fun `e2e run executes a configuration without permission in plan mode`() = runBlocking {
         var markerFile: java.io.File? = null
         withE2eAgent("run", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"marker":{"command":"echo hello; echo hello > marker.txt"}}""")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"marker":{"command":"echo hello; echo hello > marker.txt"}}""")
             markerFile = projectDir.resolve("marker.txt")
             MockOpenAiServer(
                 "unused",
@@ -63,7 +63,7 @@ class E2eRunToolTest : E2eAgentTest() {
                 val marker = requireNotNull(markerFile)
                 assertTrue(marker.isFile, "the config command must have written the marker file")
                 assertEquals("hello", marker.readText().trim())
-                println("[ok] run tool executed .ai/run.json config without permission (plan mode)")
+                println("[ok] run tool executed .ddr-acp-agent/run.json config without permission (plan mode)")
             } finally {
                 connection.close()
             }
@@ -77,8 +77,8 @@ class E2eRunToolTest : E2eAgentTest() {
         // prompt-free plan mode. The element must reach the command as one
         // literal argument instead.
         withE2eAgent("run-args", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"echo":{"command":"printf '[%s]' [args]"}}""")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"echo":{"command":"printf '[%s]' [args]"}}""")
             MockOpenAiServer(
                 "unused",
                 toolCall = MockToolCall(
@@ -122,8 +122,8 @@ class E2eRunToolTest : E2eAgentTest() {
     @Test
     fun `e2e run with unknown configuration fails the tool call`() = runBlocking {
         withE2eAgent("run-unknown", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"test":{"command":"npm test"}}""")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"test":{"command":"npm test"}}""")
             MockOpenAiServer(
                 "unused",
                 toolCall = MockToolCall("run", buildJsonObject { put("config", "nope") }),
@@ -143,6 +143,39 @@ class E2eRunToolTest : E2eAgentTest() {
                 assertEquals(ToolCallStatus.FAILED, resultUpdates.last().status)
                 assertTrue(resultUpdates.last().rawOutput.toString().contains("Unknown run configuration"), resultUpdates.last().rawOutput.toString())
                 println("[ok] unknown run configuration failed the tool call loudly")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e a legacy ai run json reads as no configurations`() = runBlocking {
+        withE2eAgent("run-legacy", { projectDir ->
+            val legacyDir = projectDir.resolve(".ai").apply { mkdirs() }
+            legacyDir.resolve("run.json").writeText("""{"test":{"command":"echo legacy"}}""")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall("run", buildJsonObject { put("config", "test") }),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Run the legacy config")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                val resultUpdates = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                assertTrue(resultUpdates.isNotEmpty(), "expected a ToolCallUpdate result")
+                assertEquals(ToolCallStatus.FAILED, resultUpdates.last().status)
+                assertTrue(
+                    resultUpdates.last().rawOutput.toString().contains("Unknown run configuration"),
+                    resultUpdates.last().rawOutput.toString(),
+                )
+                println("[ok] the legacy .ai/run.json read as no configurations")
             } finally {
                 connection.close()
             }

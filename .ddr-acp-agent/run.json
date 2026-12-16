@@ -24,11 +24,11 @@
         "description": "Dependency update audit: stable-only candidates, report-only (not wired into check)"
     },
     "lint_scripts": {
-        "command": "bash -n bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ai/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ai/scripts/show-test-failures.sh",
+        "command": "bash -n bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ddr-acp-agent/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ddr-acp-agent/scripts/show-test-failures.sh",
         "description": "Validate the wrapper, build and .ai helper scripts"
     },
     "show_failures": {
-        "command": "bash .ai/scripts/show-test-failures.sh",
+        "command": "bash .ddr-acp-agent/scripts/show-test-failures.sh",
         "description": "Print failure messages from the latest JUnit XML reports"
     },
     "sources": {

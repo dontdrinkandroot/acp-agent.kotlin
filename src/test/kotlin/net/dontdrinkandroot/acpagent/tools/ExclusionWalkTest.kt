@@ -66,6 +66,31 @@ class ExclusionWalkTest {
     }
 
     @Test
+    fun `a write-excluded policy directory is reported once and keeps its secret masked`() {
+        val policyDir = project.resolve(".ddr-acp-agent").createDirectories()
+        policyDir.resolve("run.json").writeText("{}")
+        policyDir.resolve(".env.local").writeText("SECRET=1\n")
+        val found = walk(project)
+        assertEquals(
+            setOf(policyDir.toString(), policyDir.resolve(".env.local").toString()),
+            found.paths(),
+            "the directory carries the write mask; its readable content needs none, its secret a read mask",
+        )
+        assertEquals(
+            ExcludedPath(policyDir.toString(), GlobEntryKind.DIRECTORY, AccessAxis.WRITE),
+            found.single { it.path == policyDir.toString() },
+        )
+        assertEquals(
+            ExcludedPath(
+                policyDir.resolve(".env.local").toString(),
+                GlobEntryKind.FILE,
+                AccessAxis.READ,
+            ),
+            found.single { it.path == policyDir.resolve(".env.local").toString() },
+        )
+    }
+
+    @Test
     fun `git metadata is never entered and a symlink is never followed`() {
         project.resolve(".git/objects/ab").createDirectories().resolve(".env.local").writeText("SECRET=1\n")
         val target = root.resolve("outside/.env.local").also {

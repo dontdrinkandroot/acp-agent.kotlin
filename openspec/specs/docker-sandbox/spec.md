@@ -242,7 +242,7 @@ forward any agent configuration variable.
 
 #### Scenario: A policy file stays read-only
 
-- **WHEN** the project holds `.aiignore`, `.ai/run.json` or `.ai/ddr-acp-agent.json`
+- **WHEN** the project holds `.aiignore` or a `.ddr-acp-agent/` entry
 - **THEN** the container sees it readable but read-only
 
 #### Scenario: No agent configuration variable crosses the boundary

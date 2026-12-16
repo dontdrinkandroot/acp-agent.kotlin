@@ -24,11 +24,16 @@ internal class ExclusionWalkException(message: String) : Exception(message)
 /** One entry of the walk's finding, with the axis that decides its mask. */
 internal data class ExcludedPath(val path: String, val kind: GlobEntryKind, val axis: AccessAxis)
 
+/** One directory of the walk queue and whether an ancestor already excludes it on the write axis. */
+private class WalkDirectory(val path: NioPath, val writeExcludedAbove: Boolean)
+
 /**
  * Walks the working directory and the trusted tiers and returns every entry the exclusion policy
  * hides, with the axis that decides how it is masked. Symlinks are never followed (a mask would
  * land on its target) and `.git` is never entered, like the search walker; every depth is
- * covered; an excluded directory is reported once and not descended into. A root already covered
+ * covered. A read-excluded directory is reported once and not descended into; a write-excluded
+ * directory is reported once and its subtree is still walked for read-excluded content, while its
+ * own read-only bind already covers the descendants on the write axis. A root already covered
  * by another root is walked once, so a tier nested inside the project cannot report every entry
  * twice (two identical mask destinations fail the container start). The walk builds its
  * own policy instance ([FileAccessExclusions]), so the caller decides its cadence - the command
@@ -50,10 +55,11 @@ internal fun walkExcludedPaths(
     for (root in outermostRoots(roots)) {
         val start = NioPath.of(root).toAbsolutePath().normalize()
         if (!Files.isDirectory(start)) continue
-        val pending = ArrayDeque<NioPath>()
-        pending.addLast(start)
+        val pending = ArrayDeque<WalkDirectory>()
+        pending.addLast(WalkDirectory(start, writeExcludedAbove = false))
         while (pending.isNotEmpty()) {
-            val directory = pending.removeFirst()
+            val current = pending.removeFirst()
+            val directory = current.path
             directories++
             if (directories > MAX_EXCLUDED_DIRECTORIES) {
                 throw ExclusionWalkException(
@@ -72,11 +78,13 @@ internal fun walkExcludedPaths(
                     found += ExcludedPath(entry.toString(), kind, AccessAxis.READ)
                     continue
                 }
-                if (exclusions.verdict(entry.toString(), kind, AccessAxis.WRITE) is ExclusionVerdict.Excluded) {
+                val writeExcluded = current.writeExcludedAbove ||
+                        exclusions.verdict(entry.toString(), kind, AccessAxis.WRITE) is ExclusionVerdict.Excluded
+                if (writeExcluded && !current.writeExcludedAbove) {
                     found += ExcludedPath(entry.toString(), kind, AccessAxis.WRITE)
                 }
                 if (kind == GlobEntryKind.DIRECTORY && entry.normalize() !in unwalked) {
-                    pending.addLast(entry)
+                    pending.addLast(WalkDirectory(entry, writeExcluded))
                 }
             }
         }

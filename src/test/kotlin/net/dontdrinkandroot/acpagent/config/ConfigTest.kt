@@ -26,7 +26,7 @@ class ConfigTest {
     /**
      * A directory that stands in for a session's project. Isolated per test: the overlay is
      * read from it when a test asks for one, so a test must never pick up this repository's own
-     * `.ai/ddr-acp-agent.json`.
+     * `.ddr-acp-agent/config.json`.
      */
     private val cwd: Path = Files.createTempDirectory("acp-cwd")
 
@@ -407,6 +407,15 @@ class ConfigTest {
     @Test
     fun `a project without an overlay reports none`() {
         assertNull(load().projectConfigFile)
+    }
+
+    @Test
+    fun `a legacy ai overlay grants nothing to a session`() {
+        cwd.resolve(".ai").createDirectories().resolve("ddr-acp-agent.json")
+            .writeText("""{"permissions": {"unlistedPaths": "deny"}}""")
+        val config = load().withProjectOverlay(cwd)
+        assertEquals(UnlistedPaths.PROMPT, config.unlistedPaths)
+        assertNull(config.projectConfigFile, "the legacy .ai/ location is ignored")
     }
 
     @Test

@@ -53,12 +53,13 @@ private inline fun runConfigResult(defaultMessage: String, action: () -> ToolRes
     }
 
 /**
- * Lists the run configurations defined in `.ai/run.json`. Read-only and
+ * Lists the run configurations defined in `.ddr-acp-agent/run.json`. Read-only and
  * available in every mode.
  */
 internal class ListRunConfigsTool internal constructor(private val cwd: String) : AgentTool {
     override val name = "list_run_configs"
-    override val description = "List the run configurations defined in .ai/run.json in the project working directory."
+    override val description =
+        "List the run configurations defined in .ddr-acp-agent/run.json in the project working directory."
     override val kind = ToolKind.EXECUTE
     override val mutating = false
     override val parameters: JsonObject = NO_ARGUMENT_PARAMETERS
@@ -79,12 +80,12 @@ internal class ListRunConfigsTool internal constructor(private val cwd: String) 
 }
 
 /**
- * Creates a run configuration in `.ai/run.json`. Mutating, build/bash only.
+ * Creates a run configuration in `.ddr-acp-agent/run.json`. Mutating, build/bash only.
  */
 internal class CreateRunConfigTool internal constructor(private val cwd: String) : AgentTool {
     override val name = "create_run_config"
     override val description =
-        "Create a run configuration in .ai/run.json in the project working directory. The name must not exist yet."
+        "Create a run configuration in .ddr-acp-agent/run.json in the project working directory. The name must not exist yet."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
     override fun title(arguments: JsonObject): String? = runConfigWriteTitle(name, arguments)
@@ -102,14 +103,14 @@ internal class CreateRunConfigTool internal constructor(private val cwd: String)
 }
 
 /**
- * Field-level updates a run configuration in `.ai/run.json`. `command` is
+ * Field-level updates a run configuration in `.ddr-acp-agent/run.json`. `command` is
  * never cleared; an omitted field stays unchanged, an empty-string
  * `description` clears it. Build/bash only.
  */
 internal class UpdateRunConfigTool internal constructor(private val cwd: String) : AgentTool {
     override val name = "update_run_config"
     override val description =
-        "Update a run configuration in .ai/run.json in the project working directory. Provide only the fields to change; " +
+        "Update a run configuration in .ddr-acp-agent/run.json in the project working directory. Provide only the fields to change; " +
                 "the command can never be cleared."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
@@ -133,12 +134,12 @@ internal class UpdateRunConfigTool internal constructor(private val cwd: String)
 }
 
 /**
- * Deletes a run configuration from `.ai/run.json`. Build/bash only.
+ * Deletes a run configuration from `.ddr-acp-agent/run.json`. Build/bash only.
  */
 internal class DeleteRunConfigTool internal constructor(private val cwd: String) : AgentTool {
     override val name = "delete_run_config"
     override val description =
-        "Delete a run configuration from .ai/run.json in the project working directory."
+        "Delete a run configuration from .ddr-acp-agent/run.json in the project working directory."
     override val kind = ToolKind.EXECUTE
     override val mutating = true
     override fun title(arguments: JsonObject): String? =

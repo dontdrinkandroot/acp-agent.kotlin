@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 /**
  * Black-box run-configuration management: `create_run_config` is mutating and
- * build/bash-only (asks permission, persists to `.ai/run.json`), while
+ * build/bash-only (asks permission, persists to `.ddr-acp-agent/run.json`), while
  * `list_run_configs` is read-only and available in plan mode alongside `run`,
  * with the write tools absent there.
  */
@@ -68,8 +68,8 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
                     permissionTitle,
                 )
 
-                val runJson = File(projectDir, ".ai/run.json")
-                assertTrue(runJson.isFile, "create_run_config must persist .ai/run.json")
+                val runJson = File(projectDir, ".ddr-acp-agent/run.json")
+                assertTrue(runJson.isFile, "create_run_config must persist .ddr-acp-agent/run.json")
                 val parsed = llmWireJson.parseToJsonElement(runJson.readText()).jsonObject
                 val entry = parsed["test"] as JsonObject
                 assertEquals("echo hello > marker.txt", (entry["command"] as JsonPrimitive).content)
@@ -83,7 +83,7 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
 
                 assertTrue(toolNamesIn(llmMock.lastRequestBody).contains("create_run_config"))
                 assertTrue(toolNamesIn(llmMock.lastRequestBody).contains("list_run_configs"))
-                println("[ok] create_run_config persisted .ai/run.json after permission (build mode)")
+                println("[ok] create_run_config persisted .ddr-acp-agent/run.json after permission (build mode)")
             } finally {
                 connection.close()
             }
@@ -93,8 +93,8 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
     @Test
     fun `e2e rejected create_run_config cannot be re-applied through edit_file on ai run json`() = runBlocking {
         withE2eAgent("run-crud-bypass", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"test":{"command":"echo hello"}}""")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"test":{"command":"echo hello"}}""")
             MockOpenAiServer(
                 "unused",
                 toolCalls = listOf(
@@ -108,7 +108,7 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
                     MockToolCall(
                         "edit_file",
                         buildJsonObject {
-                            put("path", projectDir.resolve(".ai/run.json").absolutePath)
+                            put("path", projectDir.resolve(".ddr-acp-agent/run.json").absolutePath)
                             put("old_string", """{"test":{"command":"echo hello"}}""")
                             put(
                                 "new_string",
@@ -145,13 +145,13 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
                     results[1].rawOutput.toString(),
                 )
 
-                val runJson = File(projectDir, ".ai/run.json")
+                val runJson = File(projectDir, ".ddr-acp-agent/run.json")
                 assertEquals(
                     """{"test":{"command":"echo hello"}}""",
                     runJson.readText(),
                     "the rejected run configuration must never reach the file",
                 )
-                println("[ok] edit_file on .ai/run.json is refused after a rejected create_run_config")
+                println("[ok] edit_file on .ddr-acp-agent/run.json is refused after a rejected create_run_config")
             } finally {
                 connection.close()
             }
@@ -161,8 +161,8 @@ class E2eRunConfigCrudTest : E2eAgentTest() {
     @Test
     fun `e2e plan mode disables write tools and list_run_configs runs without permission`() = runBlocking {
         withE2eAgent("run-cfg-plan", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"test":{"command":"npm test","description":"unit"}}""")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"test":{"command":"npm test","description":"unit"}}""")
             MockOpenAiServer("unused", toolCall = MockToolCall("list_run_configs", buildJsonObject {}))
         }) {
             val connection = connect()

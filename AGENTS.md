@@ -47,8 +47,9 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 - **Permissions are decided by path, never by trust** - cwd, the matching directory tier or (for
   reads) the scratch dir; `unlistedPaths = deny` refuses instead of prompting (`permissions`).
 - **A project's grants belong to the session, not to the process.** `config.json` is read once at
-  startup; the overlay (`.ai/ddr-acp-agent.json`) is resolved per session from the **session cwd**,
-  because a client may launch the process anywhere (JetBrains: its cache tree). The launch
+  startup; the overlay (`.ddr-acp-agent/config.json`) is resolved per session from the **session cwd**,
+  because a client may launch the process anywhere (JetBrains: its cache tree). The legacy
+  `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored (no fallback). The launch
   directory is no configuration input; a broken overlay fails that session, never the process (`configuration`).
 - **Exclusions are a second, independent layer** - a path a tier permits can still be excluded
   by the `.aiignore` chain or the code floor, and the chain never changes what runs prompt-free (`file-tools`). The
@@ -63,7 +64,7 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   `previous_response_id`, `include`, `reasoning.context` (`llm-streaming`).
 - **The system prompt is a cached prefix.** Caches match a prefix, so a head change re-bills the
   conversation and can re-route OpenRouter's sticky provider (no `session_id` is sent). Durable
-  inputs only - build, cwd, date, the configured sandbox mode, AGENTS.md, `.ai/run.json`, tiers -
+  inputs only - build, cwd, date, the configured sandbox mode, AGENTS.md, `.ddr-acp-agent/run.json`, tiers -
   in stable order; per-turn facts (mode, tools, plan) go into the conversation (`system-prompt`).
 - **The inner sandbox is not a permission mechanism.** It bounds what a command can *see* (a
   whitelisted mount view, a rebuilt environment), never who may run what: the permission decision
@@ -120,7 +121,7 @@ Dev loop: `./gradlew compileKotlin` / `compileTestKotlin` -> `test` (unit + blac
 `build` (the definition of done). Drive it through the `run` configurations: they wrap these and
 `.ai/scripts/show-test-failures.sh` in `timeout` (180s fast loop / single class, 300s
 `build`/`test`), so a hung daemon surfaces as a timeout. The configurations are **not listed
-here** - they are rendered into the system prompt from `<cwd>/.ai/run.json` per turn, so `run` is
+here** - they are rendered into the system prompt from `<cwd>/.ddr-acp-agent/run.json` per turn, so `run` is
 the source of truth; manage them with the `*_run_config` tools, and read the assembled prompt
 with `system_prompt` (`agent/SystemPromptDump.kt`).
 
@@ -365,11 +366,13 @@ stable and an unknown or already closed id answers an empty response without cal
   `verdict(path, entryKind, axis)`. The chain root is the outermost trusted directory containing
   the path (cwd, both tiers, scratch); a `.aiignore` governs its own directory's contents and a
   broken one throws - cached for the turn, never a silent fallback. The floor is a complete layer
-  above the chain (`.env*.local` read+write, `.aiignore` read-only, the two `.ai/` files
-  write-only) and outranks `!` re-admission. Policy files are readable but never writable;
-  `delete_directory`/`move_directory` gate on the write axis over every entry (empty excluded
-  directories included) before mutating. No size cap; the ancestor-directory verdict is memoized
-  per turn (once per directory, not per visited entry), and a rule edit applies from the next turn.
+  above the chain (`.env*.local` read+write, `.aiignore` read-only, the session project's
+  `.ddr-acp-agent/` directory write-only, scoped to the cwd: outside-cwd paths are tested by
+  basename for bare rules only) and outranks `!` re-admission. Policy files are readable but never
+  writable; `delete_directory`/`move_directory` gate on the write axis over every entry (empty
+  excluded directories included) before mutating. No size cap; the ancestor-directory verdict is
+  memoized per turn (once per directory, not per visited entry), and a rule edit applies from the
+  next turn.
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile`, `openspec/**` and `schemas/**` do).

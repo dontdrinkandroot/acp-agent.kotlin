@@ -274,7 +274,7 @@ class InnerSandboxArgvPinTest {
                 it.writeText("sk-test\n")
             }
             project.resolve("sub").createDirectories().resolve(".env.local").writeText("SECRET=1\n")
-            project.resolve(".ai/run.json").also { Files.createDirectories(it.parent) }.writeText("{}")
+            project.resolve(".ddr-acp-agent/run.json").also { Files.createDirectories(it.parent) }.writeText("{}")
             tier.resolve(".env.local").writeText("SECRET=2\n")
 
             val anchors = facts(
@@ -334,11 +334,11 @@ class InnerSandboxArgvPinTest {
                 mounts.contains(
                     Triple(
                         "--ro-bind",
-                        project.resolve(".ai/run.json").toString(),
-                        project.resolve(".ai/run.json").toString()
+                        project.resolve(".ddr-acp-agent").toString(),
+                        project.resolve(".ddr-acp-agent").toString()
                     )
                 ),
-                "a write-axis policy file stays readable and read-only, was $mounts",
+                "a write-axis policy directory stays readable and read-only, was $mounts",
             )
             val tierAt = mounts.indexOfLast { it.third == tier.toString() }
             assertOrder(mounts, tier.toString(), project.toString())
@@ -382,7 +382,7 @@ private class HostProbesDouble(
     companion object {
         val fixtureDirectories: List<String> = listOf(
             "/usr", "/etc", "/sys", "/proc", "/dev",
-            "/fixtures/project", "/fixtures/project/.ai", "/fixtures/scratch", "/fixtures/scratch/tmp",
+            "/fixtures/project", "/fixtures/project/.ddr-acp-agent", "/fixtures/scratch", "/fixtures/scratch/tmp",
             "/fixtures/scratch/tmp/sess", "/fixtures/state", "/fixtures/state/ddr-acp-agent",
             "/fixtures/config", "/fixtures/config/ddr-acp-agent", "/fixtures/home",
             "/fixtures/readable", "/fixtures/writable", "/fixtures",

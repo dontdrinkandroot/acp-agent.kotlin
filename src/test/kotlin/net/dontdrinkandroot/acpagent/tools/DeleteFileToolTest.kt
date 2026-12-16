@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
@@ -11,6 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "Deleting a file refuses directories and symlinks")
 @Pins("tool-call-presentation", "A call's title names what it acts on")
@@ -157,14 +157,14 @@ class DeleteFileToolTest {
     @Test
     fun `delete_file refuses the run configuration file`() = runBlocking {
         val dir = tmpDir()
-        val file = java.io.File(dir, ".ai/run.json").apply {
+        val file = java.io.File(dir, ".ddr-acp-agent/run.json").apply {
             parentFile.mkdirs()
             writeText("""{"test":{"command":"echo hello"}}""")
         }
 
         val delete = DeleteFileTool().execute(buildJsonObject { put("path", file.absolutePath) }, testContext(dir))
         assertTrue(delete.isError, delete.text)
-        assertTrue(delete.text.contains("exclusion rule '.ai/run.json'"), delete.text)
+        assertTrue(delete.text.contains("exclusion rule '.ddr-acp-agent/'"), delete.text)
         assertTrue(file.isFile, "the run config file must survive the refused delete")
     }
 }

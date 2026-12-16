@@ -240,12 +240,10 @@ class InnerSandboxViewTest {
     }
 
     @Test
-    fun `a write-excluded policy file stays readable and read-only`() {
+    fun `a write-excluded policy directory stays readable and read-only`() {
         project.resolve(".aiignore").writeText("")
-        project.resolve(".ai/run.json").createDirectories() // the file itself is created below
-        project.resolve(".ai/run.json").toFile().deleteRecursively()
-        Files.createDirectories(project.resolve(".ai"))
-        project.resolve(".ai/run.json").writeText("{}")
+        Files.createDirectories(project.resolve(".ddr-acp-agent"))
+        project.resolve(".ddr-acp-agent/run.json").writeText("{}")
         val view = compose()
         assertTrue(
             view.tokens().containsAll(
@@ -255,16 +253,23 @@ class InnerSandboxViewTest {
                     project.resolve(".aiignore").toString()
                 )
             ),
-            "the policy file is bound read-only onto itself, argv: ${view.tokens()}",
+            "the rule file is bound read-only onto itself, argv: ${view.tokens()}",
         )
         assertTrue(
             view.tokens().containsAll(
                 listOf(
                     "--ro-bind",
-                    project.resolve(".ai/run.json").toString(),
-                    project.resolve(".ai/run.json").toString()
+                    project.resolve(".ddr-acp-agent").toString(),
+                    project.resolve(".ddr-acp-agent").toString()
                 )
             ),
+            "the policy directory is bound read-only onto itself, argv: ${view.tokens()}",
+        )
+        assertTrue(
+            view.operations.filterIsInstance<RoBind>().none {
+                it.source == project.resolve(".ddr-acp-agent/run.json").toString()
+            },
+            "the directory bind covers its entries without a second write mask, argv: ${view.tokens()}",
         )
     }
 

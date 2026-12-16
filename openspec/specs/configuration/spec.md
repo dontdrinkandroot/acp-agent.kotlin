@@ -193,7 +193,7 @@ unknown keys, while the overlay schema is closed to exactly the keys the overlay
 
 ### Requirement: The project overlay is resolved from the session's project
 
-`.ai/ddr-acp-agent.json` in the session's cwd SHALL be resolved at session creation, load and
+`.ddr-acp-agent/config.json` in the session's cwd SHALL be resolved at session creation, load and
 resume; the launch directory SHALL NOT be consulted. The file MAY contain only `permissions.*`,
 `tools.agentsMdBudget` and `$schema`; any other or unknown key SHALL fail that session, naming
 where the key belongs. Directory lists SHALL union with the global lists, `unlistedPaths` SHALL
@@ -256,3 +256,8 @@ session fails.
 
 - **WHEN** the overlay adds a readable directory that contains the session cwd
 - **THEN** that directory's `.aiignore` joins the cwd's exclusion chain, because widening trust widens the chain
+
+#### Scenario: A legacy overlay location is ignored
+
+- **WHEN** a project holds only `.ai/ddr-acp-agent.json` and no `.ddr-acp-agent/config.json`
+- **THEN** the session is created and the legacy file grants nothing

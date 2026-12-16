@@ -50,6 +50,7 @@ object SandboxPins {
         readAxisFileIsMaskedWithTheEmptyMaskFile(),
         readAxisDirectoryIsMaskedWithTheEmptyMaskDirectory(),
         writeAxisPolicyFileStaysReadableButReadOnly(),
+        writeAxisPolicyDirectoryStaysReadableButReadOnly(),
         masksLandAfterEveryBind(),
         aMissingExcludedEntryIsNotMasked(),
         gitIdentityIsForwardedWhenConfigured(),
@@ -390,6 +391,24 @@ private fun writeAxisPolicyFileStaysReadableButReadOnly() = pin(
 ) {
     // A write-axis entry is a read-only bind of itself: no empty-mask source is involved.
     mount("type=bind,src=$FIXTURE_PROJECT/.aiignore,dst=$FIXTURE_PROJECT/.aiignore,ro")
+    failUnless(countMountsContaining("src=/fixtures/empty-mask,") == 0) {
+        "a write-axis entry must not be masked with the empty file, argv: $argv"
+    }
+}
+
+private fun writeAxisPolicyDirectoryStaysReadableButReadOnly() = pin(
+    "a write-axis policy directory stays readable but read-only",
+    excludedEntries = listOf(
+        ExcludedEntry(
+            "$FIXTURE_PROJECT/.ddr-acp-agent",
+            ExcludedEntryKind.DIRECTORY,
+            ExcludedEntryAxis.WRITE
+        )
+    ),
+    fixtureDirectories = listOf("$FIXTURE_PROJECT/.ddr-acp-agent"),
+) {
+    // A write-axis entry is a read-only bind of itself: no empty-mask source is involved.
+    mount("type=bind,src=$FIXTURE_PROJECT/.ddr-acp-agent,dst=$FIXTURE_PROJECT/.ddr-acp-agent,ro")
     failUnless(countMountsContaining("src=/fixtures/empty-mask,") == 0) {
         "a write-axis entry must not be masked with the empty file, argv: $argv"
     }

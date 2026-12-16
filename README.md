@@ -17,7 +17,7 @@ edits your project, runs commands, and talks to LLMs via
   first. Permanent allow/deny decisions are remembered per session. Reads and greps in
   the agent's scratch directory (`/tmp/ddr-acp-agent`, the `scratchDir` config key)
   never ask, in any mode. A repository can add its own directories in
-  `.ai/ddr-acp-agent.json` without widening the global configuration (see
+  `.ddr-acp-agent/config.json` without widening the global configuration (see
   [Project overlay](#project-overlay)).
 - **Project exclusions** — gitignore-shaped `.aiignore` files keep trees like `build/` or
   `vendor/` out of the file tools (`!pattern` re-admits; an excluded directory cannot be
@@ -35,7 +35,7 @@ edits your project, runs commands, and talks to LLMs via
   and non-public hosts (private ranges, loopback, CGNAT, IPv6 unique-local,
   multicast, ...) are blocked unless you opt in with
   `"tools": {"webFetch": {"allowPrivate": true}}`.
-- **Run configurations** — project-defined commands in `.ai/run.json` (also surfaced to the
+- **Run configurations** — project-defined commands in `.ddr-acp-agent/run.json` (also surfaced to the
   model as `run` tool configs) execute prompt-free in every mode; the model's `args` array is
   passed to the command as positional parameters at the `[args]` slot — one element is one
   argument, never shell-interpreted.
@@ -194,8 +194,8 @@ file — and it cannot write into the agent's state directory.
 
 - **The exclusion policy bounds the shell too.** A `.env*.local` or an `.aiignore` target in
   the project or a tier is masked at any depth: a file reads empty and refuses a write, a
-  directory is empty and read-only, and the policy files (`.aiignore`, `.ai/run.json`,
-  `.ai/ddr-acp-agent.json`) stay readable but read-only. The view is composed per command, so
+  directory is empty and read-only, and the policy paths (`.aiignore` and `.ddr-acp-agent/`)
+  stay readable but read-only. The view is composed per command, so
   a rule edit or a new secret applies from the next command. Only entries that exist when the
   command starts can be masked — a `.env*.local` the command creates itself is outside the
   promise (the next command masks it).
@@ -266,7 +266,7 @@ Tips:
 
 The agent is configured **exclusively through files**: built-in defaults,
 overridden by the selected `config.json` and then by an optional project overlay
-(`<project>/.ai/ddr-acp-agent.json`). No environment variable carries an agent
+(`<project>/.ddr-acp-agent/config.json`). No environment variable carries an agent
 setting (a `DDR_ACP_AGENT_*` variable is deliberately inert and produces no
 warning). `config.json` is read once at startup — change it, then
 restart/relaunch the agent. The project overlay is resolved **per session** from
@@ -338,7 +338,7 @@ ignores it:
 }
 ```
 
-`schemas/project-config.schema.json` is the one for `.ai/ddr-acp-agent.json`; it
+`schemas/project-config.schema.json` is the one for `.ddr-acp-agent/config.json`; it
 accepts the directive explicitly, because that file refuses every key it does not
 know. `config.json` needs no exemption — it ignores unknown keys anyway, and a
 `$schema` that never matches a key name is simply one of them. Without touching
@@ -354,20 +354,20 @@ configuration key is added without its schema entry.
 
 Every key above is documented in the example — the most important ones:
 
-| Key                               | Default                        | Description                                                                                                                                                                                                                                            |
-|-----------------------------------|--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `openRouter.defaultModel`         | `openrouter/auto`              | Initial model; switchable per session.                                                                                                                                                                                                                 |
-| `openRouter.baseUrl`              | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint (e.g. a proxy).                                                                                                                                                                                                             |
-| `tools.maxTurnRequests`           | `100`                          | Tool-calling LLM iterations per prompt before a final text-only summary (>= 1).                                                                                                                                                                        |
-| `tools.fsProxy`                   | `true`                         | `false` forces local file access even when the client offers the fs proxy.                                                                                                                                                                             |
-| `tools.bash.timeoutSeconds`       | `600`                          | Shell command timeout, 1-3600 seconds (whole process tree is killed).                                                                                                                                                                                  |
-| `tools.webFetch.allowPrivate`     | `false`                        | `true` lets `web_fetch` reach private/loopback/CGNAT/ULA hosts (non-public addresses are blocked by default to prevent SSRF).                                                                                                                          |
-| `tools.agentsMdBudget`            | `{"lines": 500, "kib": 48}`    | Budget the `check_agents_md_budget` tool reports against (both fields at least 1; override field by field in `.ai/ddr-acp-agent.json`). No off switch - set a value the file never reaches.                                                            |
-| `mcp.trustAnnotations`            | `true`                         | `false` treats all MCP tools as untrusted: always ask, even when the server claims read-only.                                                                                                                                                          |
-| `permissions.readableDirectories` | *(none)*                       | Absolute paths (never `/`): the read-only path tools run there without a prompt. Under the docker sandbox this list **is** the read-only mount list. A project can add entries via `.ai/ddr-acp-agent.json` (resolved per session).                    |
-| `permissions.writableDirectories` | *(none)*                       | Absolute paths (never `/`): the mutating path tools run there without a prompt (implies readable). Under the docker sandbox this list **is** the read-write mount list. A project can add entries via `.ai/ddr-acp-agent.json` (resolved per session). |
-| `permissions.unlistedPaths`       | `prompt`                       | `prompt` asks via `session/request_permission`; `deny` refuses outright, naming the config entry that would have covered the path.                                                                                                                     |
-| `scratchDir`                      | `/tmp/ddr-acp-agent`           | The agent's own scratch directory, read-trusted like a readable directory. Must be absolute and not `/`; created `0700` and verified at session start. Never cleaned up.                                                                               |
+| Key                               | Default                        | Description                                                                                                                                                                                                                                                |
+|-----------------------------------|--------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `openRouter.defaultModel`         | `openrouter/auto`              | Initial model; switchable per session.                                                                                                                                                                                                                     |
+| `openRouter.baseUrl`              | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint (e.g. a proxy).                                                                                                                                                                                                                 |
+| `tools.maxTurnRequests`           | `100`                          | Tool-calling LLM iterations per prompt before a final text-only summary (>= 1).                                                                                                                                                                            |
+| `tools.fsProxy`                   | `true`                         | `false` forces local file access even when the client offers the fs proxy.                                                                                                                                                                                 |
+| `tools.bash.timeoutSeconds`       | `600`                          | Shell command timeout, 1-3600 seconds (whole process tree is killed).                                                                                                                                                                                      |
+| `tools.webFetch.allowPrivate`     | `false`                        | `true` lets `web_fetch` reach private/loopback/CGNAT/ULA hosts (non-public addresses are blocked by default to prevent SSRF).                                                                                                                              |
+| `tools.agentsMdBudget`            | `{"lines": 500, "kib": 48}`    | Budget the `check_agents_md_budget` tool reports against (both fields at least 1; override field by field in `.ddr-acp-agent/config.json`). No off switch - set a value the file never reaches.                                                            |
+| `mcp.trustAnnotations`            | `true`                         | `false` treats all MCP tools as untrusted: always ask, even when the server claims read-only.                                                                                                                                                              |
+| `permissions.readableDirectories` | *(none)*                       | Absolute paths (never `/`): the read-only path tools run there without a prompt. Under the docker sandbox this list **is** the read-only mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session).                    |
+| `permissions.writableDirectories` | *(none)*                       | Absolute paths (never `/`): the mutating path tools run there without a prompt (implies readable). Under the docker sandbox this list **is** the read-write mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session). |
+| `permissions.unlistedPaths`       | `prompt`                       | `prompt` asks via `session/request_permission`; `deny` refuses outright, naming the config entry that would have covered the path.                                                                                                                         |
+| `scratchDir`                      | `/tmp/ddr-acp-agent`           | The agent's own scratch directory, read-trusted like a readable directory. Must be absolute and not `/`; created `0700` and verified at session start. Never cleaned up.                                                                                   |
 
 ### Inspecting the effective configuration (`/info`)
 
@@ -452,14 +452,14 @@ vendor/*
 
 ### Policy files
 
-`.aiignore` (at any depth) and the session project's own `.ai/run.json` and
-`.ai/ddr-acp-agent.json` are **readable but never writable** for the model:
+`.aiignore` (at any depth) and every entry of the session project's own `.ddr-acp-agent/`
+directory are **readable but never writable** for the model:
 `write_file`/`edit_file`/`delete_file` and both move directions refuse them (as does a tree
 mutation around them), because whoever can write the rule file can lift an exclusion and read the
 file afterwards, and whoever can write a run configuration bypasses the dedicated tools'
-permission prompt. `.aiignore` is edited by you; `.ai/run.json` is managed by the run-configuration
-tools; `.ai/ddr-acp-agent.json` is edited by hand. A project rule may hide the two `.ai/` files on
-the read axis, but no rule can make a policy file writable.
+permission prompt. `.aiignore` is edited by you; `.ddr-acp-agent/run.json` is managed by the
+run-configuration tools; `.ddr-acp-agent/config.json` is edited by hand. A project rule may hide
+`.ddr-acp-agent/` entries on the read axis, but no rule can make a policy file writable.
 
 **Docker sandbox:** the two lists *are* the mount list — a readable directory is
 mounted read-only, a writable one read-write, at the identical in-container path, so
@@ -479,8 +479,9 @@ variant's command view is composed per command and therefore masks it for the ne
 ### Project overlay
 
 A repository can add its own permission directories without touching the global
-lists: `<project>/.ai/ddr-acp-agent.json` next to the checkout, resolved from the
-session's working directory (the same directory `.ai/run.json` lives in).
+lists: `<project>/.ddr-acp-agent/config.json` next to the checkout, resolved from the
+session's working directory (the same directory `.ddr-acp-agent/run.json` lives in). The
+legacy `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored - there is no fallback.
 
 ```json
 {
@@ -517,7 +518,7 @@ session's working directory (the same directory `.ai/run.json` lives in).
   applied. (Under the docker sandbox the supervisor still composes its mounts from
   the *launch* directory, because it never sees a session.)
 * **The file is readable but never writable for the model**, exactly like
-  `.ai/run.json`: `write_file`, `edit_file`, `delete_file` and both move
+  `.ddr-acp-agent/run.json`: `write_file`, `edit_file`, `delete_file` and both move
   directions refuse it (and so does a tree mutation around it), because a grant
   file the agent could rewrite is not a boundary. Reading and searching it is
   allowed - a refusal or a permission entry you need to discuss with the model

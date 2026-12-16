@@ -13,7 +13,7 @@
     },
     "agentsMdBudget": {
       "type": "object",
-      "description": "The budget check_agents_md_budget reports against. Both metrics are always measured, so there is no off switch - set a value the file never reaches. A project can override it field by field in .ai/ddr-acp-agent.json.",
+        "description": "The budget check_agents_md_budget reports against. Both metrics are always measured, so there is no off switch - set a value the file never reaches. A project can override it field by field in .ddr-acp-agent/config.json.",
       "additionalProperties": true,
       "properties": {
         "lines": {

@@ -1,9 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
@@ -14,6 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 @Pins("file-tools", "edit_file applies a delta and both writes report the whole file")
 @Pins("tool-call-presentation", "A dropped diff is never silent")
@@ -231,7 +231,7 @@ class EditFileToolTest {
     @Test
     fun `edit_file refuses the run configuration file`() = runBlocking {
         val dir = tmpDir()
-        val file = java.io.File(dir, ".ai/run.json").apply {
+        val file = java.io.File(dir, ".ddr-acp-agent/run.json").apply {
             parentFile.mkdirs()
             writeText("""{"test":{"command":"echo hello"}}""")
         }
@@ -245,7 +245,7 @@ class EditFileToolTest {
             testContext(dir),
         )
         assertTrue(edit.isError, edit.text)
-        assertTrue(edit.text.contains("exclusion rule '.ai/run.json'"), edit.text)
+        assertTrue(edit.text.contains("exclusion rule '.ddr-acp-agent/'"), edit.text)
         assertEquals("""{"test":{"command":"echo hello"}}""", file.readText(), "the run config file must be unchanged")
     }
 

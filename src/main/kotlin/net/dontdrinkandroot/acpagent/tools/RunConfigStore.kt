@@ -21,7 +21,7 @@ internal const val RUN_CONFIG_DIR: String = PROJECT_CONFIG_DIR
 internal const val RUN_CONFIG_FILE: String = "run.json"
 
 /**
- * A single run configuration from `.ai/run.json` in the session working
+ * A single run configuration from `.ddr-acp-agent/run.json` in the session working
  * directory.
  */
 internal data class RunConfig(
@@ -39,7 +39,7 @@ internal class RunConfigException(message: String) : Exception(message)
 internal fun runConfigTarget(cwd: String): String = "$cwd/$RUN_CONFIG_DIR/$RUN_CONFIG_FILE"
 
 /**
- * Loads the run configurations from `.ai/run.json` directly from the session
+ * Loads the run configurations from `.ddr-acp-agent/run.json` directly from the session
  * working directory (never via the client fs proxy). Returns an empty list
  * when the file does not exist or does not parse; read errors are logged and
  * never fail the turn. Concurrent writers (several sessions on one cwd) are
@@ -56,7 +56,7 @@ internal fun loadRunConfigs(cwd: String): List<RunConfig> {
 }
 
 /**
- * Reads the raw `.ai/run.json` root object. Returns null when the file does
+ * Reads the raw `.ddr-acp-agent/run.json` root object. Returns null when the file does
  * not exist; throws [RunConfigException] when it does exist but does not
  * parse.
  */

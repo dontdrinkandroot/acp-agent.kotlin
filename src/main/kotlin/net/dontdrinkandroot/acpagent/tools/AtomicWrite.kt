@@ -48,7 +48,7 @@ private fun deleteIfStaleTempFile(entry: Path, namePrefix: String, cutoffMillis:
  * moved over it (ATOMIC_MOVE when supported, else a plain move). The temp
  * file is removed in `finally`, so a failed write never leaves debris - a
  * crashed write does, so every call first sweeps [target]'s stale temp files.
- * Unthrottled on purpose: the only caller writes `.ai/run.json` on the rare
+ * Unthrottled on purpose: the only caller writes `.ddr-acp-agent/run.json` on the rare
  * run-config changes, not per turn like [net.dontdrinkandroot.acpagent.agent.SessionStore].
  */
 internal fun writeAtomically(target: Path, content: String) {

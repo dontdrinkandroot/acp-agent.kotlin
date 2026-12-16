@@ -14,7 +14,7 @@ import java.nio.file.Files
 import kotlin.test.*
 
 /**
- * The project permission overlay end to end (issues #85, #97): `<session cwd>/.ai/ddr-acp-agent.json`
+ * The project permission overlay end to end (issues #85, #97): `<session cwd>/.ddr-acp-agent/config.json`
  * adds project directories on top of the selected base configuration. The overlay is resolved per
  * session from the session cwd, so it applies wherever the client launched the agent process - a
  * launch directory's overlay grants nothing to another project, and the launch directory is no
@@ -31,7 +31,7 @@ class E2eProjectConfigTest : E2eAgentTest() {
         """{"permissions": {"readableDirectories": ["${readable.absolutePath}"]}}"""
 
     private fun File.writeOverlay(json: String): File {
-        resolve(".ai").apply { mkdirs() }.resolve("ddr-acp-agent.json").writeText(json)
+        resolve(".ddr-acp-agent").apply { mkdirs() }.resolve("config.json").writeText(json)
         return this
     }
 
@@ -133,7 +133,7 @@ class E2eProjectConfigTest : E2eAgentTest() {
                     toolCall = MockToolCall(
                         "write_file",
                         buildJsonObject {
-                            put("path", projectDir.resolve(".ai/ddr-acp-agent.json").absolutePath)
+                            put("path", projectDir.resolve(".ddr-acp-agent/config.json").absolutePath)
                             put("content", """{"permissions": {"readableDirectories": ["/"]}}""")
                         },
                     ),
@@ -152,7 +152,7 @@ class E2eProjectConfigTest : E2eAgentTest() {
                     assertEquals(ToolCallStatus.FAILED, result.status)
                     val output = result.rawOutput.toString()
                     assertTrue(output.contains("excluded from tool access"), output)
-                    assertTrue(output.contains(".ai/ddr-acp-agent.json"), output)
+                    assertTrue(output.contains(".ddr-acp-agent/config.json"), output)
                     assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
                     println("[ok] write_file on the overlay failed without prompting")
                 } finally {
@@ -174,7 +174,7 @@ class E2eProjectConfigTest : E2eAgentTest() {
                     "unused",
                     toolCall = MockToolCall(
                         "read_file",
-                        readFileArgs(projectDir.resolve(".ai/ddr-acp-agent.json").absolutePath),
+                        readFileArgs(projectDir.resolve(".ddr-acp-agent/config.json").absolutePath),
                     ),
                 )
             }) {
@@ -277,6 +277,47 @@ class E2eProjectConfigTest : E2eAgentTest() {
         } finally {
             launchTier.deleteRecursively()
             sessionDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a legacy ai overlay location is ignored`() = runBlocking {
+        val tier = Files.createTempDirectory("acp-e2e-legacy-overlay-tier").toFile()
+        try {
+            val target = tier.resolve("notes.txt").apply { writeText("legacy content") }
+            withE2eAgent("project-overlay-legacy", { projectDir ->
+                projectDir.resolve(".ai").apply { mkdirs() }
+                    .resolve("ddr-acp-agent.json")
+                    .writeText(overlay(tier))
+                MockOpenAiServer(
+                    "unused",
+                    toolCall = MockToolCall("read_file", readFileArgs(target.absolutePath)),
+                )
+            }) {
+                val connection = connect(workingDir = projectDir)
+                try {
+                    connection.client.initialize(testClientInfo())
+                    val ops = TestClientOperations()
+                    val session = newSession(connection.client, projectDir, ops)
+                    val events = collectPrompt(session, listOf(ContentBlock.Text("Read the file")))
+                    assertEndTurn(events)
+
+                    assertEquals(
+                        1,
+                        ops.permissionRequests.size,
+                        "the legacy .ai/ddr-acp-agent.json must grant nothing",
+                    )
+                    assertFalse(
+                        llmMock.requestBodies.first().contains(tier.absolutePath),
+                        "the legacy overlay's tier must not reach the prompt",
+                    )
+                    println("[ok] the legacy .ai/ddr-acp-agent.json was ignored")
+                } finally {
+                    connection.close()
+                }
+            }
+        } finally {
+            tier.deleteRecursively()
         }
     }
 

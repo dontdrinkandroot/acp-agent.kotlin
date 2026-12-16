@@ -1,10 +1,6 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,10 +92,13 @@ class ToolTargetTest {
     @Test
     fun `the raw path variant resolves and refuses like the argument variant`() {
         assertEquals("$cwd/file.txt", resolved(resolveToolTarget(testContext(cwd), "file.txt")))
-        // The seam takes the access axis: the policy file is readable now, so
+        // The seam takes the access axis: the policy directory is readable now, so
         // the refusal is the write axis' business.
-        val error = rejected(resolveToolTarget(testContext(cwd), ".ai/run.json", AccessAxis.WRITE))
-        assertTrue(error.text.contains("exclusion rule '.ai/run.json'"), error.text)
-        assertEquals("$cwd/.ai/run.json", resolved(resolveToolTarget(testContext(cwd), ".ai/run.json")))
+        val error = rejected(resolveToolTarget(testContext(cwd), ".ddr-acp-agent/run.json", AccessAxis.WRITE))
+        assertTrue(error.text.contains("exclusion rule '.ddr-acp-agent/'"), error.text)
+        assertEquals(
+            "$cwd/.ddr-acp-agent/run.json",
+            resolved(resolveToolTarget(testContext(cwd), ".ddr-acp-agent/run.json")),
+        )
     }
 }

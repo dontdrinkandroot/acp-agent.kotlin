@@ -189,15 +189,15 @@ class E2eAiIgnoreChainTest : E2eAgentTest() {
     fun `the policy files appear in results but refuse every mutation`() = runBlocking {
         withE2eAgent("chain-policy-files", { projectDir ->
             projectDir.aiignore("build/")
-            projectDir.resolve(".ai").apply { mkdirs() }.resolve("run.json")
+            projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }.resolve("run.json")
                 .writeText("""{"test":{"command":"echo hi"}}""")
             MockOpenAiServer(
                 "unused",
                 toolCalls = listOf(
-                    MockToolCall("list_dir", pathArgs(projectDir.resolve(".ai").absolutePath)),
+                    MockToolCall("list_dir", pathArgs(projectDir.resolve(".ddr-acp-agent").absolutePath)),
                     MockToolCall(
                         "delete_file",
-                        pathArgs(projectDir.resolve(".ai/run.json").absolutePath),
+                        pathArgs(projectDir.resolve(".ddr-acp-agent/run.json").absolutePath),
                     ),
                     null,
                 ),
@@ -224,7 +224,10 @@ class E2eAiIgnoreChainTest : E2eAgentTest() {
                     delete.rawOutput.toString().contains("excluded from tool access"),
                     delete.rawOutput.toString()
                 )
-                assertTrue(projectDir.resolve(".ai/run.json").isFile, "the policy file must survive the refused delete")
+                assertTrue(
+                    projectDir.resolve(".ddr-acp-agent/run.json").isFile,
+                    "the policy file must survive the refused delete",
+                )
                 println("[ok] the policy files were visible and the mutation was refused")
             } finally {
                 connection.close()

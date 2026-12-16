@@ -1,8 +1,8 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Published at https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-config.schema.json - reference it as \"$schema\" in .ai/ddr-acp-agent.json.",
+    "$comment": "Published at https://raw.githubusercontent.com/dontdrinkandroot/acp-agent.kotlin/main/schemas/project-config.schema.json - reference it as \"$schema\" in .ddr-acp-agent/config.json.",
   "title": "acp-agent project overlay",
-  "description": "The project-local configuration overlay of the acp-agent, read from <cwd>/.ai/ddr-acp-agent.json - the directory the agent is launched in. Only the permission tiers and the AGENTS.md budget can be set here; everything else belongs in config.json. Unlike config.json the file is strict at every level, so an unknown key aborts startup: a grant file that silently grants nothing would be worse than a failing one.",
+    "description": "The project-local configuration overlay of the acp-agent, read from <cwd>/.ddr-acp-agent/config.json in the session's working directory. Only the permission tiers and the AGENTS.md budget can be set here; everything else belongs in config.json. Unlike config.json the file is strict at every level, so an unknown key aborts startup: a grant file that silently grants nothing would be worse than a failing one.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

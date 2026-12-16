@@ -171,14 +171,14 @@ class E2eExcludedFilesTest : E2eAgentTest() {
         // Flip of the "hidden" case: the policy files are readable, so only
         // writing them is refused - a refusal or a broken line stays quotable.
         withE2eAgent("excluded-run-json", { projectDir ->
-            val aiDir = projectDir.resolve(".ai").apply { mkdirs() }
-            aiDir.resolve("run.json").writeText("""{"test":{"command":"echo hello"}}""")
-            aiDir.resolve("notes.txt").writeText("visible")
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText("""{"test":{"command":"echo hello"}}""")
+            policyDir.resolve("notes.txt").writeText("visible")
             MockOpenAiServer(
                 "unused",
                 toolCall = MockToolCall(
                     "list_dir",
-                    buildJsonObject { put("path", aiDir.absolutePath) },
+                    buildJsonObject { put("path", policyDir.absolutePath) },
                 ),
             )
         }) {
@@ -187,7 +187,7 @@ class E2eExcludedFilesTest : E2eAgentTest() {
                 connection.client.initialize(testClientInfo())
                 val ops = TestClientOperations()
                 val session = newSession(connection.client, projectDir, ops)
-                val events = collectPrompt(session, listOf(ContentBlock.Text("List the ai directory")))
+                val events = collectPrompt(session, listOf(ContentBlock.Text("List the policy directory")))
                 assertEndTurn(events)
 
                 val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
@@ -199,7 +199,50 @@ class E2eExcludedFilesTest : E2eAgentTest() {
                 val output = resultUpdates.last().rawOutput.toString()
                 assertTrue(output.contains("notes.txt"), output)
                 assertTrue(output.contains("run.json"), "the listing must show the readable policy file: $output")
-                println("[ok] list_dir showed the .ai/run.json entry")
+                println("[ok] list_dir showed the .ddr-acp-agent/run.json entry")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e write_file on an arbitrary policy directory entry is refused`() = runBlocking {
+        withE2eAgent("excluded-policy-dir", { projectDir ->
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("notes.txt").writeText("original")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall(
+                    "write_file",
+                    buildJsonObject {
+                        put("path", policyDir.resolve("notes.txt").absolutePath)
+                        put("content", "changed")
+                    },
+                ),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                session.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"))
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Rewrite the note")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                val toolCall = updates.filterIsInstance<SessionUpdate.ToolCall>().single()
+                val resultUpdates = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                    .filter { it.toolCallId == toolCall.toolCallId }
+                assertTrue(resultUpdates.isNotEmpty(), "expected a ToolCallUpdate result")
+                assertEquals(ToolCallStatus.FAILED, resultUpdates.last().status)
+                val output = resultUpdates.last().rawOutput.toString()
+                assertTrue(output.contains("excluded from tool access"), output)
+                assertTrue(output.contains("exclusion rule '.ddr-acp-agent/'"), output)
+                assertEquals("original", projectDir.resolve(".ddr-acp-agent/notes.txt").readText())
+                assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
+                println("[ok] write_file on an arbitrary .ddr-acp-agent/ entry was refused")
             } finally {
                 connection.close()
             }

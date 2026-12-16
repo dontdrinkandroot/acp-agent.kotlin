@@ -96,7 +96,7 @@ abstract class E2eAgentTest {
          * dir, like an IDE launching the agent in the project it opened. It matters beyond
          * process hygiene: the project permission overlay is read from it (issue #85), so a
          * default of "wherever the test JVM happens to run" would let this repository's own
-         * `.ai/ddr-acp-agent.json` leak into every scenario.
+         * `.ddr-acp-agent/config.json` leak into every scenario.
          */
         suspend fun connect(configJson: String? = null, workingDir: File? = projectDir): AgentConnection =
             startConnectedAgent(llmMock.port, stateHome, configJson, workingDir)

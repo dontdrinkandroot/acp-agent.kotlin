@@ -35,8 +35,11 @@ class RunToolTest {
     @Test
     fun `loads run configurations from ai run json`() {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"test":{"command":"npm test {args}","description":"Run unit tests"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(
+            configDir.resolve("run.json"),
+            """{"test":{"command":"npm test {args}","description":"Run unit tests"}}""",
+        )
         val configs = loadRunConfigs(dir)
         assertEquals(1, configs.size)
         assertEquals("test", configs.single().name)
@@ -92,17 +95,17 @@ class RunToolTest {
     @Test
     fun `malformed json returns empty list`() {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), "{not json")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), "{not json")
         assertTrue(loadRunConfigs(dir).isEmpty())
     }
 
     @Test
     fun `unknown fields are ignored and commandless entries skipped`() {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
         Files.writeString(
-            aiDir.resolve("run.json"),
+            configDir.resolve("run.json"),
             """{"good":{"command":"echo hi","extra":"ignored"},"bad":{"description":"no command"}}""",
         )
         val configs = loadRunConfigs(dir)
@@ -112,8 +115,8 @@ class RunToolTest {
     @Test
     fun `runs a configuration command`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"greet":{"command":"printf 'hello'"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"greet":{"command":"printf 'hello'"}}""")
         val result = RunTool(dir).execute(buildJsonObject { put("config", "greet") }, context(dir))
         assertFalse(result.isError, result.text)
         assertEquals("hello", result.text)
@@ -123,8 +126,8 @@ class RunToolTest {
     fun `cancelling the tool during a running command propagates instead of a failed result`() = runBlocking {
         val dir = tempDir()
         val pidFile = "$dir/pid"
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), "{\"sleep\":{\"command\":\"echo \$\$ > $pidFile; sleep 30\"}}")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), "{\"sleep\":{\"command\":\"echo \$\$ > $pidFile; sleep 30\"}}")
         // Regression (issue #1): the tool used to swallow the CancellationException
         // into a bogus "Run configuration failed" ToolResult; it must propagate instead.
         // The captured outcome distinguishes the two: a swallowing body returns
@@ -154,8 +157,8 @@ class RunToolTest {
     @Test
     fun `substitutes args for the placeholder`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '%s' [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '%s' [args]"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "echo")
@@ -170,8 +173,8 @@ class RunToolTest {
     @Test
     fun `multi-word element arrives as one argument`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "echo")
@@ -190,8 +193,8 @@ class RunToolTest {
         // executed the rm. With argv delivery the same element is one literal
         // token that the command sees as data.
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "echo")
@@ -206,9 +209,9 @@ class RunToolTest {
     @Test
     fun `substitutes args for every placeholder occurrence`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
         Files.writeString(
-            aiDir.resolve("run.json"),
+            configDir.resolve("run.json"),
             """{"twice":{"command":"printf '%s-%s' [args] [args]"}}""",
         )
         val result = RunTool(dir).execute(
@@ -229,8 +232,8 @@ class RunToolTest {
         // parameters are delivered where the command's argv conventions put
         // them - the config decides the slot, the model only fills it.
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"twice":{"command":"printf '[%s][%s]' [args] [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"twice":{"command":"printf '[%s][%s]' [args] [args]"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "twice")
@@ -248,8 +251,8 @@ class RunToolTest {
     @Test
     fun `empty args array is allowed on a configuration without placeholder`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"test":{"command":"true"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"test":{"command":"true"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "test")
@@ -263,8 +266,8 @@ class RunToolTest {
     @Test
     fun `non-string or null args element errors`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '%s' [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '%s' [args]"}}""")
         for (element in listOf<JsonElement>(JsonNull, JsonPrimitive(42))) {
             val result = RunTool(dir).execute(
                 buildJsonObject {
@@ -283,8 +286,8 @@ class RunToolTest {
         // Quoted "$@" with zero positional parameters expands to nothing, so a
         // command like `printf 'a[args]b'` renders "ab" with no args.
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '[%s]' [args]"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "echo")
@@ -299,8 +302,8 @@ class RunToolTest {
     @Test
     fun `unknown configuration errors listing available ones`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"test":{"command":"npm test"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"test":{"command":"npm test"}}""")
         val result = RunTool(dir).execute(buildJsonObject { put("config", "nope") }, context(dir))
         assertTrue(result.isError)
         assertTrue(result.text.contains("nope"), result.text)
@@ -310,8 +313,8 @@ class RunToolTest {
     @Test
     fun `args on a configuration without placeholder errors`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"test":{"command":"npm test"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"test":{"command":"npm test"}}""")
         val result = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "test")
@@ -329,8 +332,8 @@ class RunToolTest {
         // still carrying it must fail loudly with args instead of running the
         // injection-prone splice.
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"echo":{"command":"printf '%s' {args}"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"echo":{"command":"printf '%s' {args}"}}""")
         val withArgs = RunTool(dir).execute(
             buildJsonObject {
                 put("config", "echo")
@@ -348,9 +351,9 @@ class RunToolTest {
     @Test
     fun `description is static and does not list configurations`() {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
         Files.writeString(
-            aiDir.resolve("run.json"),
+            configDir.resolve("run.json"),
             """{"test":{"command":"npm test","description":"Run unit tests"},"lint":{"command":"npm run lint"}}""",
         )
         val description = RunTool(dir).description
@@ -363,8 +366,8 @@ class RunToolTest {
     @Test
     fun `non-zero exit is an error with output`() = runBlocking {
         val dir = tempDir()
-        val aiDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        Files.writeString(aiDir.resolve("run.json"), """{"fail":{"command":"echo 'oops' >&2; exit 3"}}""")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"fail":{"command":"echo 'oops' >&2; exit 3"}}""")
         val result = RunTool(dir).execute(buildJsonObject { put("config", "fail") }, context(dir))
         assertTrue(result.isError)
         assertTrue(result.text.contains("oops"), result.text)

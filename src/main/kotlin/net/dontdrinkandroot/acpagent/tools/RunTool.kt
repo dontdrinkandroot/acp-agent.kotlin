@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 internal const val ARGS_PLACEHOLDER = "[args]"
 
 /**
- * Runs a run configuration defined in `.ai/run.json` in the session working
+ * Runs a run configuration defined in `.ddr-acp-agent/run.json` in the session working
  * directory. The configuration command is executed via the shell; the model's
  * `args` array is delivered to the command as positional parameters (one
  * element = one argument, never shell-interpreted) at the command's `[args]`

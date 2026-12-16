@@ -94,6 +94,61 @@ class MoveDirectoryToolTest {
     }
 
     @Test
+    fun `move_directory refuses a tree holding the policy directory`() = runBlocking {
+        val dir = tmpDir()
+        java.io.File("$dir/.ddr-acp-agent/run.json").apply {
+            parentFile.mkdirs()
+            writeText("""{"test":{"command":"echo hi"}}""")
+        }
+        java.io.File("$dir/a.txt").writeText("ay")
+        val destination = "${tmpDir()}/moved"
+
+        val result = MoveDirectoryTool().execute(
+            buildJsonObject { put("source", dir); put("destination", destination) },
+            testContext(dir),
+        )
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("$dir/.ddr-acp-agent"), result.text)
+        assertTrue(result.text.contains("exclusion rule '.ddr-acp-agent/'"), result.text)
+        assertTrue(
+            SystemFileSystem.exists(Path("$dir/.ddr-acp-agent/run.json")),
+            "the refused tree must stay in place",
+        )
+        assertFalse(SystemFileSystem.exists(Path(destination)), "nothing may be renamed")
+    }
+
+    @Test
+    fun `move_directory refuses the policy directory as source and as destination`() = runBlocking {
+        val dir = tmpDir()
+        val policyDir = "$dir/.ddr-acp-agent"
+        java.io.File("$policyDir/config.json").apply {
+            parentFile.mkdirs()
+            writeText("{}")
+        }
+        val other = "$dir/other"
+        SystemFileSystem.createDirectories(Path(other))
+
+        val asSource = MoveDirectoryTool().execute(
+            buildJsonObject { put("source", policyDir); put("destination", "$dir/moved") },
+            testContext(dir),
+        )
+        assertTrue(asSource.isError, asSource.text)
+        assertTrue(asSource.text.contains("exclusion rule '.ddr-acp-agent/'"), asSource.text)
+        assertTrue(
+            SystemFileSystem.exists(Path("$policyDir/config.json")),
+            "the policy directory must stay in place",
+        )
+
+        val asDestination = MoveDirectoryTool().execute(
+            buildJsonObject { put("source", other); put("destination", policyDir) },
+            testContext(dir),
+        )
+        assertTrue(asDestination.isError, asDestination.text)
+        assertTrue(asDestination.text.contains("exclusion rule '.ddr-acp-agent/'"), asDestination.text)
+        assertTrue(SystemFileSystem.exists(Path(other)), "the source tree must stay in place")
+    }
+
+    @Test
     fun `a broken chain file fails the delete and the move before anything changes`() = runBlocking {
         val dir = tmpDir()
         val source = "$dir/src"

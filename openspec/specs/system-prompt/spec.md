@@ -56,7 +56,8 @@ without failing the turn.
 - **THEN** the request carries no project-instructions section and the turn runs normally
 
 ### Requirement: Run configurations are listed with name, command and description
-The system prompt SHALL list every run configuration of `<cwd>/.ai/run.json` as name,
+
+The system prompt SHALL list every run configuration of `<cwd>/.ddr-acp-agent/run.json` as name,
 command and optional description, plus how to execute one (config name, optional argument
 array). An absent or unreadable file SHALL leave the section out.
 
@@ -107,8 +108,8 @@ nearer rule re-admitting a child of it does not lift the exclusion.
 #### Scenario: One escape hatch per policy file
 
 - **WHEN** the prompt describes the policy files
-- **THEN** it says `.aiignore` is never writable and is edited by the user, `.ai/run.json` is managed by the
-  run-configuration tools, and `.ai/ddr-acp-agent.json` is edited by hand
+- **THEN** it says `.aiignore` is never writable and is edited by the user, `.ddr-acp-agent/run.json`
+  is managed by the run-configuration tools, and `.ddr-acp-agent/config.json` is edited by hand
 
 #### Scenario: No rule is named, not even a code default
 

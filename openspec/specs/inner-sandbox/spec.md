@@ -226,7 +226,7 @@ cannot judge a directory SHALL fail the command instead of leaving it unwalked.
 
 #### Scenario: A policy file cannot be modified
 
-- **WHEN** a command writes to `.aiignore`, `.ai/run.json` or `.ai/ddr-acp-agent.json`
+- **WHEN** a command writes to `.aiignore` or to any entry of `.ddr-acp-agent/`
 - **THEN** the write fails
 
 #### Scenario: A broken rule file fails the command

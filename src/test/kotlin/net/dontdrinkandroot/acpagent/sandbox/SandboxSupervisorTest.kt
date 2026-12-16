@@ -43,7 +43,7 @@ class SandboxSupervisorTest {
         /** The launch directory - also the session cwd, read for the project overlay. */
         val project: Path,
     ) {
-        val projectConfigFile: Path get() = project.resolve(".ai").resolve("ddr-acp-agent.json")
+        val projectConfigFile: Path get() = project.resolve(".ddr-acp-agent").resolve("config.json")
     }
 
     private fun fixture(
@@ -58,8 +58,8 @@ class SandboxSupervisorTest {
         if (configJson != null) configDir.resolve("config.json").toFile().writeText(configJson)
         val project = workspace.resolve("project").also { Files.createDirectories(it) }
         if (projectFileJson != null) {
-            project.resolve(".ai").also { Files.createDirectories(it) }
-                .resolve("ddr-acp-agent.json").toFile().writeText(projectFileJson)
+            project.resolve(".ddr-acp-agent").also { Files.createDirectories(it) }
+                .resolve("config.json").toFile().writeText(projectFileJson)
         }
         return Fixture(workspace, docker, workspace.resolve("docker.log"), configHome, project)
     }
@@ -220,6 +220,8 @@ class SandboxSupervisorTest {
         try {
             val project = fixture.workspace.resolve("project").also { Files.createDirectories(it) }
             project.resolve(".aiignore").toFile().writeText("secrets.txt\n")
+            project.resolve(".ddr-acp-agent").toFile().mkdirs()
+            project.resolve(".ddr-acp-agent/config.json").toFile().writeText("{}")
             project.resolve("secrets.txt").toFile().writeText("TOKEN=1\n")
             project.resolve("visible.txt").toFile().writeText("ok\n")
             val run = run(fixture, stdin = "")
@@ -232,6 +234,12 @@ class SandboxSupervisorTest {
             assertTrue(
                 policy.single().startsWith("type=bind,src=$project/.aiignore,"),
                 "a write-axis entry is a read-only bind of itself, was ${policy.single()}",
+            )
+            val policyDir = mounts.filter { it.endsWith("dst=$project/.ddr-acp-agent,ro") }
+            assertEquals(1, policyDir.size, "the policy directory stays readable but read-only, mounts: $mounts")
+            assertTrue(
+                policyDir.single().startsWith("type=bind,src=$project/.ddr-acp-agent,"),
+                "a write-axis directory entry is a read-only bind of itself, was ${policyDir.single()}",
             )
             assertTrue(mounts.none { it.contains("dst=$project/visible.txt") }, "a permitted file is not masked")
         } finally {

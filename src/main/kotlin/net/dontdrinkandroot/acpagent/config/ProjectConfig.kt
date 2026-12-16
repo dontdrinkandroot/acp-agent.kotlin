@@ -3,17 +3,18 @@ package net.dontdrinkandroot.acpagent.config
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import net.dontdrinkandroot.acpagent.config.Config.Companion.directoryWarnings
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The project-local config directory, shared with `.ai/run.json` (issue #85). */
-internal const val PROJECT_CONFIG_DIR: String = ".ai"
+/** The project-local config directory, shared with `.ddr-acp-agent/run.json` (issue #85). */
+internal const val PROJECT_CONFIG_DIR: String = ".ddr-acp-agent"
 
 /** The project-local configuration overlay. */
-internal const val PROJECT_CONFIG_FILE: String = "ddr-acp-agent.json"
+internal const val PROJECT_CONFIG_FILE: String = "config.json"
 
-/** The overlay's cwd-relative path, for messages and the exclusion rule. */
+/** The overlay's cwd-relative path. */
 internal const val PROJECT_CONFIG_RELATIVE_PATH: String = "$PROJECT_CONFIG_DIR/$PROJECT_CONFIG_FILE"
 
 /**
@@ -25,7 +26,7 @@ internal const val PROJECT_CONFIG_RELATIVE_PATH: String = "$PROJECT_CONFIG_DIR/$
 internal const val SCHEMA_DIRECTIVE: String = "\$schema"
 
 /**
- * The project-local overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` adds project-specific
+ * The project-local overlay (issue #85): `<cwd>/.ddr-acp-agent/config.json` adds project-specific
  * directories on top of the selected base configuration, so a repository that legitimately
  * needs one extra directory next to its checkout does not have to widen the global lists for
  * every project - and it pins the one project datum the AGENTS.md budget tool needs.

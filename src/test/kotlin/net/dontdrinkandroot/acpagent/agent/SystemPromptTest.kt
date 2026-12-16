@@ -90,7 +90,7 @@ class SystemPromptTest {
         assertTrue(rules.contains("durable, shared project workflows"), prompt)
         assertTrue(rules.contains("only for commands worth repeating"), prompt)
         assertTrue(rules.contains("one-off"), prompt)
-        assertTrue(!rules.contains(".ai/run.json"), prompt)
+        assertTrue(!rules.contains(".ddr-acp-agent/run.json"), prompt)
         // The prohibition is absolute: no mint-then-clean-up escape hatch.
         assertTrue(!rules.contains("delete it"), prompt)
         assertTrue(!rules.contains("once it has served"), prompt)
@@ -185,9 +185,9 @@ class SystemPromptTest {
         val prompt = builder.build(null)
         assertTrue(prompt.contains("`.aiignore` is never writable"), prompt)
         assertTrue(prompt.contains("ask the user to edit it"), prompt)
-        assertTrue(prompt.contains("`.ai/run.json` is managed"), prompt)
+        assertTrue(prompt.contains("`.ddr-acp-agent/run.json` is managed"), prompt)
         assertTrue(prompt.contains("delete_run_config"), prompt)
-        assertTrue(prompt.contains("`.ai/ddr-acp-agent.json` is edited by hand"), prompt)
+        assertTrue(prompt.contains("`.ddr-acp-agent/config.json` is edited by hand"), prompt)
     }
 
     @Test

@@ -320,8 +320,13 @@ refusal SHALL name the deciding rule and, for a project rule, its origin.
 
 #### Scenario: A tree holding a policy file is not mutated
 
-- **WHEN** `delete_directory` or `move_directory` names a tree that holds `.ai/run.json`
+- **WHEN** `delete_directory` or `move_directory` names a tree that holds `.ddr-acp-agent/run.json`
 - **THEN** the call is refused, because the file is never writable - also not as part of a tree
+
+#### Scenario: The policy directory itself is not mutated
+
+- **WHEN** `delete_directory` or `move_directory` names `.ddr-acp-agent/`
+- **THEN** the call is refused, because the directory is itself write-excluded
 
 #### Scenario: An excluded empty directory blocks the tree around it
 
@@ -874,12 +879,11 @@ or not - and a directory target SHALL be judged as a directory entry, so a conte
 
 ### Requirement: The policy files are readable but never writable
 
-`.aiignore` at any depth, the session project's own `.ai/run.json` and `.ai/ddr-acp-agent.json`
-SHALL be refused to `write_file`, `edit_file`, `delete_file` and as a move source or
-destination, and SHALL stay readable, listable and searchable - except that a project rule MAY
-hide the two `.ai/` files. A project rule SHALL NOT narrow `.aiignore` on the read axis; only an
-excluded ancestor takes it out of reach with its tree. The dedicated run-configuration tools
-SHALL keep working.
+`.aiignore` at any depth and every entry of the session project's `.ddr-acp-agent/` directory
+SHALL be refused to `write_file`, `edit_file`, `delete_file` and both move directions, and SHALL
+stay readable, listable and searchable - except that a project rule MAY hide the `.ddr-acp-agent/`
+entries. A project rule SHALL NOT narrow `.aiignore` on the read axis; only an excluded ancestor
+takes it out of reach with its tree. The dedicated run-configuration tools SHALL keep working.
 
 #### Scenario: A write to a policy file is refused
 
@@ -888,7 +892,7 @@ SHALL keep working.
 
 #### Scenario: A policy file is readable
 
-- **WHEN** `read_file` names `.aiignore`, `.ai/run.json` or `.ai/ddr-acp-agent.json`
+- **WHEN** `read_file` names `.aiignore` or an entry of `.ddr-acp-agent/`
 - **THEN** the content is returned
 
 #### Scenario: A policy file is visible to lists and searches
@@ -903,9 +907,21 @@ SHALL keep working.
 
 #### Scenario: A rule may hide the run-configuration file
 
-- **WHEN** a project rule hides `.ai/run.json` from the generic tools
+- **WHEN** a project rule hides `.ddr-acp-agent/run.json` from the generic tools
 - **THEN** the file is omitted from listings and searches, while the dedicated run-configuration
   tools still read and write it
+
+#### Scenario: Any entry of the policy directory is protected
+
+- **WHEN** a write, delete or move targets any entry of `.ddr-acp-agent/`, including a name the
+  agent does not read
+- **THEN** the call is refused, because the whole directory is the policy namespace
+
+#### Scenario: A policy directory outside the session project is not a policy file
+
+- **WHEN** a trusted tier or a project subdirectory holds `.ddr-acp-agent/config.json`
+- **THEN** the code floor does not refuse writing it, because only the session project's own policy
+  directory is a boundary
 
 ### Requirement: A search root inside an excluded tree is refused
 

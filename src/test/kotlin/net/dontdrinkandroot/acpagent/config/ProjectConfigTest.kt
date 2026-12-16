@@ -8,7 +8,7 @@ import kotlin.io.path.writeText
 import kotlin.test.*
 
 /**
- * The project overlay (issue #85): `<cwd>/.ai/ddr-acp-agent.json` may carry a `permissions`
+ * The project overlay (issue #85): `<cwd>/.ddr-acp-agent/config.json` may carry a `permissions`
  * group and the `tools.agentsMdBudget` group, and is strict at every level - unlike the global
  * file, an unknown key fails loudly, because this file's only job is to widen (or narrow) trust
  * and to pin the one budget a checkout sets for itself, and a silently ignored key would look
@@ -40,6 +40,13 @@ class ProjectConfigTest {
     @Test
     fun `a missing project file means no change`() {
         assertNull(readProjectConfig(cwd), "a project without an overlay must behave exactly as before")
+    }
+
+    @Test
+    fun `a legacy ai overlay location is ignored`() {
+        cwd.resolve(".ai").createDirectories().resolve("ddr-acp-agent.json")
+            .writeText("""{"permissions": {"unlistedPaths": "deny"}}""")
+        assertNull(readProjectConfig(cwd), "only .ddr-acp-agent/config.json is read")
     }
 
     @Test

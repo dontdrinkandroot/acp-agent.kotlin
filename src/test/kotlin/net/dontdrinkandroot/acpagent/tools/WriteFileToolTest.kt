@@ -204,7 +204,7 @@ class WriteFileToolTest {
     @Test
     fun `write_file refuses the run configuration file`() = runBlocking {
         val existingDir = tmpDir()
-        val existing = java.io.File(existingDir, ".ai/run.json").apply {
+        val existing = java.io.File(existingDir, ".ddr-acp-agent/run.json").apply {
             parentFile.mkdirs()
             writeText("""{"test":{"command":"echo hello"}}""")
         }
@@ -225,7 +225,7 @@ class WriteFileToolTest {
         )
 
         val freshDir = tmpDir()
-        val fresh = java.io.File(freshDir, ".ai/run.json")
+        val fresh = java.io.File(freshDir, ".ddr-acp-agent/run.json")
         val writeNew = WriteFileTool().execute(
             buildJsonObject { put("path", fresh.absolutePath); put("content", "{}") },
             testContext(freshDir),

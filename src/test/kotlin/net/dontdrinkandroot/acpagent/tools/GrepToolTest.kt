@@ -737,8 +737,8 @@ class GrepToolTest {
         // A policy file is readable: only writing it is refused, so a refusal
         // or a broken line stays quotable by the model.
         val dir = tmpDir()
-        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        java.io.File(dir, ".ddr-acp-agent/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
         java.io.File(dir, "code.txt").writeText("SECRET=1")
 
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "SECRET") }, testContext(dir))
@@ -750,9 +750,9 @@ class GrepToolTest {
     @Test
     fun `a project rule may hide the run configuration file from a search`() = runBlocking {
         val dir = tmpDir()
-        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ai"))
-        java.io.File(dir, ".ai/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
-        java.io.File(dir, ".aiignore").writeText(".ai/run.json\n")
+        java.nio.file.Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        java.io.File(dir, ".ddr-acp-agent/run.json").writeText("""{"test":{"command":"SECRET=1"}}""")
+        java.io.File(dir, ".aiignore").writeText(".ddr-acp-agent/run.json\n")
         java.io.File(dir, "code.txt").writeText("SECRET=1")
 
         val grep = GrepTool().execute(buildJsonObject { put("path", dir); put("pattern", "SECRET") }, testContext(dir))

