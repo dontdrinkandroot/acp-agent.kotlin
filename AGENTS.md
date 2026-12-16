@@ -121,7 +121,7 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
 
 Dev loop: `./gradlew compileKotlin` / `compileTestKotlin` -> `test` (unit + black-box e2e) ->
 `build` (the definition of done). Drive it through the `run` configurations: they wrap these and
-`.ai/scripts/show-test-failures.sh` in `timeout` (180s fast loop / single class, 300s
+`.ddr-acp-agent/scripts/show-test-failures.sh` in `timeout` (180s fast loop / single class, 300s
 `build`/`test`), so a hung daemon surfaces as a timeout. The configurations are **not listed
 here** - they are rendered into the system prompt from `<cwd>/.ddr-acp-agent/run.json` per turn, so `run` is
 the source of truth; manage them with the `*_run_config` tools, and read the assembled prompt
@@ -201,7 +201,7 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
 - `schemas/` - the published draft-07 JSON Schemas of `config.json`, the project overlay and
   project MCP declaration, referenced via a `$schema` directive and gated against their parsers by
   `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
-- `.ai/run.json`, `.ai/scripts/` - run configurations and `show-test-failures.sh`.
+- `.ddr-acp-agent/run.json`, `.ddr-acp-agent/scripts/` - run configurations and `show-test-failures.sh`.
 - `README.md` - user-facing docs; `openspec/` - the behaviour specs and in-flight changes.
 
 ## Specs (OpenSpec)

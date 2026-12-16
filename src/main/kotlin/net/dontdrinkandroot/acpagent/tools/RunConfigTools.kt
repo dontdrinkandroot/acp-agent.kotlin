@@ -7,12 +7,16 @@ private val RUN_CONFIG_NAME_PROPERTY = required("name", PropType.STRING, "Name o
 private val RUN_CONFIG_DESCRIPTION_PROPERTY =
     optional("description", PropType.STRING, "Optional human-readable description of the configuration")
 private const val RUN_CONFIG_COMMAND_DESCRIPTION = "Shell command to run once the configuration is executed"
+private const val RUN_CONFIG_MUTATING_DESCRIPTION =
+    "Mark the configuration as mutating (writes files or runs project code); when true it is available only in build and bash mode, not in plan mode"
+private val RUN_CONFIG_MUTATING_PROPERTY = optional("mutating", PropType.BOOLEAN, RUN_CONFIG_MUTATING_DESCRIPTION)
 
 /** The create tool's schema: `command` is required. */
 private fun createRunConfigParameters(): JsonObject = jsonSchema(
     RUN_CONFIG_NAME_PROPERTY,
     required("command", PropType.STRING, RUN_CONFIG_COMMAND_DESCRIPTION),
     RUN_CONFIG_DESCRIPTION_PROPERTY,
+    RUN_CONFIG_MUTATING_PROPERTY,
 )
 
 /** The update tool's schema: the same properties, but `command` is optional (field-level update). */
@@ -20,6 +24,7 @@ private fun updateRunConfigParameters(): JsonObject = jsonSchema(
     RUN_CONFIG_NAME_PROPERTY,
     optional("command", PropType.STRING, RUN_CONFIG_COMMAND_DESCRIPTION),
     RUN_CONFIG_DESCRIPTION_PROPERTY,
+    RUN_CONFIG_MUTATING_PROPERTY,
 )
 
 private val NO_ARGUMENT_PARAMETERS: JsonObject = jsonSchema()
@@ -71,6 +76,7 @@ internal class ListRunConfigsTool internal constructor(private val cwd: String) 
             buildString {
                 append(config.name)
                 if (config.description != null) append(" - ${config.description}")
+                if (config.mutating) append(" [").append(RUN_CONFIG_MUTATING_NOTE).append("]")
                 append("\n")
                 append("  command: ").append(config.command)
             }
@@ -97,7 +103,8 @@ internal class CreateRunConfigTool internal constructor(private val cwd: String)
             val name = arguments.requiredString("name")
             val command = arguments.optionalString("command")
             val description = arguments.optionalString("description")?.takeIf { it.isNotBlank() }
-            val config = createRunConfig(cwd, name, command, description)
+            val mutating = arguments.optionalBoolean("mutating") ?: false
+            val config = createRunConfig(cwd, name, command, description, mutating)
             ToolResult("Created run configuration \"${config.name}\": ${config.command}")
         }
 }
@@ -123,7 +130,8 @@ internal class UpdateRunConfigTool internal constructor(private val cwd: String)
             val name = arguments.requiredString("name")
             val command = arguments.optionalString("command")
             val description = arguments.optionalString("description")
-            val config = updateRunConfig(cwd, name, command, description)
+            val mutating = arguments.optionalBoolean("mutating")
+            val config = updateRunConfig(cwd, name, command, description, mutating)
             val output = buildString {
                 append("Updated run configuration \"").append(config.name).append("\": ")
                 append(config.command)

@@ -59,7 +59,8 @@ without failing the turn.
 
 The system prompt SHALL list every run configuration of `<cwd>/.ddr-acp-agent/run.json` as name,
 command and optional description, plus how to execute one (config name, optional argument
-array). An absent or unreadable file SHALL leave the section out.
+array). A configuration declared `mutating` SHALL be marked as available only in build and
+bash mode. An absent or unreadable file SHALL leave the section out.
 
 #### Scenario: Configurations are listed
 - **WHEN** the project defines run configurations
@@ -68,6 +69,11 @@ array). An absent or unreadable file SHALL leave the section out.
 #### Scenario: No configurations, no section
 - **WHEN** the project has no run configuration file
 - **THEN** the prompt carries no run-configuration section
+
+#### Scenario: A mutating configuration is marked
+
+- **WHEN** a configuration is declared `mutating`
+- **THEN** its listed entry states that it is mutating (available in build and bash only)
 
 ### Requirement: Trusted paths are rendered from the access tiers
 When read or write tiers are configured, the prompt SHALL list the trusted paths: the

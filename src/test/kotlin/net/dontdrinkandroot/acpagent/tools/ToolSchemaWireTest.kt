@@ -46,9 +46,10 @@ internal class ToolSchemaWireTest {
             required("s", PropType.STRING),
             required("i", PropType.INTEGER),
             required("a", PropType.ARRAY),
+            required("b", PropType.BOOLEAN),
         )
         assertEquals(
-            """{"type":"object","properties":{"s":{"type":"string"},"i":{"type":"integer"},"a":{"type":"array"}},"required":["s","i","a"]}""",
+            """{"type":"object","properties":{"s":{"type":"string"},"i":{"type":"integer"},"a":{"type":"array"},"b":{"type":"boolean"}},"required":["s","i","a","b"]}""",
             llmWireJson.encodeToString(schema),
         )
     }

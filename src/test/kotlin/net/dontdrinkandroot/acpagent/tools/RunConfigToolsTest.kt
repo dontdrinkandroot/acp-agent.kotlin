@@ -4,9 +4,7 @@ import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionModeId
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
@@ -17,7 +15,9 @@ import kotlin.test.*
 @Pins("run-configurations", "The create tool validates name and command")
 @Pins("run-configurations", "The delete tool removes one entry")
 @Pins("run-configurations", "The generic file tools cannot write the configuration file")
+@Pins("run-configurations", "The list tool marks mutating configurations")
 @Pins("run-configurations", "The update tool is field-level")
+@Pins("run-configurations", "The write tools accept the mutating flag")
 class RunConfigToolsTest {
 
     private fun tempDir(): String = Files.createTempDirectory("acp-run-cfg").toString()
@@ -34,10 +34,12 @@ class RunConfigToolsTest {
     private fun configs(dir: String): List<RunConfig> = loadRunConfigs(dir)
 
     private fun entryExtra(dir: String, name: String): Int {
-        val root = parseRunConfigRoot(Files.readString(runJsonPath(dir)))
-        val entry = root[name] as kotlinx.serialization.json.JsonObject
+        val entry = entry(dir, name)
         return (entry["extra"] as kotlinx.serialization.json.JsonPrimitive).content.toInt()
     }
+
+    private fun entry(dir: String, name: String): kotlinx.serialization.json.JsonObject =
+        parseRunConfigRoot(Files.readString(runJsonPath(dir)))[name] as kotlinx.serialization.json.JsonObject
 
     private fun context(cwd: String) = ToolContext(
         cwd = cwd,
@@ -47,6 +49,167 @@ class RunConfigToolsTest {
         fileExclusions = testExclusions(cwd),
         commandRunner = DirectCommandRunner(cwd, 600),
     )
+
+    @Test
+    fun `mutating flag parses absent, false, true and malformed values fail closed`() {
+        val dir = tempDir()
+        writeRunJson(
+            dir,
+            """{
+                "absent":{"command":"echo a"},
+                "falseEntry":{"command":"echo b","mutating":false},
+                "trueEntry":{"command":"echo c","mutating":true},
+                "stringEntry":{"command":"echo d","mutating":"false"},
+                "numberEntry":{"command":"echo e","mutating":1},
+                "nullEntry":{"command":"echo f","mutating":null},
+                "objectEntry":{"command":"echo g","mutating":{}}
+            }""",
+        )
+        assertEquals(
+            mapOf(
+                "absent" to false,
+                "falseEntry" to false,
+                "trueEntry" to true,
+                "stringEntry" to true,
+                "numberEntry" to true,
+                "nullEntry" to true,
+                "objectEntry" to true,
+            ),
+            configs(dir).associate { it.name to it.mutating },
+        )
+    }
+
+    @Test
+    fun `mutating flag round-trips through create update and delete`() {
+        val dir = tempDir()
+        val mutating = createRunConfig(dir, "test", "npm test", null, mutating = true)
+        assertEquals(RunConfig("test", "npm test", null, true), mutating)
+        assertEquals(RunConfig("test", "npm test", null, true), configs(dir).single())
+        val testEntry =
+            parseRunConfigRoot(Files.readString(runJsonPath(dir)))["test"] as kotlinx.serialization.json.JsonObject
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(true), testEntry["mutating"])
+
+        val nonMutating = createRunConfig(dir, "lint", "npm run lint", null)
+        assertFalse(nonMutating.mutating)
+        val lintEntry =
+            parseRunConfigRoot(Files.readString(runJsonPath(dir)))["lint"] as kotlinx.serialization.json.JsonObject
+        assertNull(lintEntry["mutating"], "false and absent both mean non-mutating; only true is written")
+
+        updateRunConfig(dir, "test", "npm test -- --watch", null)
+        assertEquals(RunConfig("test", "npm test -- --watch", null, true), configs(dir).first { it.name == "test" })
+        val cleared = updateRunConfig(dir, "test", null, null, mutating = false)
+        assertFalse(cleared.mutating)
+        val clearedEntry =
+            parseRunConfigRoot(Files.readString(runJsonPath(dir)))["test"] as kotlinx.serialization.json.JsonObject
+        assertNull(clearedEntry["mutating"], "updating mutating false removes the key")
+
+        updateRunConfig(dir, "test", null, null, mutating = true)
+        val deleted = deleteRunConfig(dir, "test")
+        assertTrue(deleted.mutating)
+    }
+
+    @Test
+    fun `update of an unrelated field preserves the mutating flag and unknown fields`() {
+        val dir = tempDir()
+        writeRunJson(dir, """{"test":{"command":"npm test","extra":42,"mutating":true}}""")
+        updateRunConfig(dir, "test", "npm test -- --watch", null)
+        val entry =
+            parseRunConfigRoot(Files.readString(runJsonPath(dir)))["test"] as kotlinx.serialization.json.JsonObject
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(true), entry["mutating"])
+        assertEquals(42, entryExtra(dir, "test"))
+        assertEquals(true, configs(dir).single().mutating)
+    }
+
+    @Test
+    fun `create tool writes mutating only when true`() = runBlocking {
+        val dir = tempDir()
+        val created = CreateRunConfigTool(dir).execute(
+            buildJsonObject {
+                put("name", "test")
+                put("command", "npm test")
+                put("mutating", true)
+            },
+            context(dir),
+        )
+        assertFalse(created.isError, created.text)
+        val testEntry = entry(dir, "test")
+        assertEquals(JsonPrimitive(true), testEntry["mutating"])
+
+        val falseResult = CreateRunConfigTool(dir).execute(
+            buildJsonObject {
+                put("name", "falseFlag")
+                put("command", "echo run")
+                put("mutating", false)
+            },
+            context(dir),
+        )
+        assertFalse(falseResult.isError, falseResult.text)
+        assertNull(entry(dir, "falseFlag")["mutating"], "false must omit the key")
+
+        val omittedResult = CreateRunConfigTool(dir).execute(
+            buildJsonObject {
+                put("name", "omitted")
+                put("command", "echo run")
+            },
+            context(dir),
+        )
+        assertFalse(omittedResult.isError, omittedResult.text)
+        assertNull(entry(dir, "omitted")["mutating"], "omitted must omit the key")
+    }
+
+    @Test
+    fun `update tool sets, clears and preserves the mutating flag`() = runBlocking {
+        val dir = tempDir()
+        createRunConfig(dir, "test", "npm test", null, mutating = true)
+
+        val unchanged = UpdateRunConfigTool(dir).execute(
+            buildJsonObject { put("name", "test"); put("command", "npm test -- --watch") },
+            context(dir),
+        )
+        assertFalse(unchanged.isError, unchanged.text)
+        assertEquals(JsonPrimitive(true), entry(dir, "test")["mutating"])
+
+        val cleared = UpdateRunConfigTool(dir).execute(
+            buildJsonObject { put("name", "test"); put("mutating", false) },
+            context(dir),
+        )
+        assertFalse(cleared.isError, cleared.text)
+        assertNull(entry(dir, "test")["mutating"], "mutating false must remove the key")
+
+        val set = UpdateRunConfigTool(dir).execute(
+            buildJsonObject { put("name", "test"); put("mutating", true) },
+            context(dir),
+        )
+        assertFalse(set.isError, set.text)
+        assertEquals(JsonPrimitive(true), entry(dir, "test")["mutating"])
+    }
+
+    @Test
+    fun `write tools reject non-boolean and null mutating values`() = runBlocking {
+        val dir = tempDir()
+        createRunConfig(dir, "test", "npm test", null)
+        val invalid = listOf<JsonElement>(JsonNull, JsonPrimitive("true"), JsonPrimitive(1))
+        for (value in invalid) {
+            val create = CreateRunConfigTool(dir).execute(
+                buildJsonObject {
+                    put("name", "other")
+                    put("command", "echo other")
+                    put("mutating", value)
+                },
+                context(dir),
+            )
+            assertTrue(create.isError, "create must reject mutating=$value")
+            assertTrue(create.text.contains("'mutating'"), create.text)
+            val update = UpdateRunConfigTool(dir).execute(
+                buildJsonObject { put("name", "test"); put("mutating", value) },
+                context(dir),
+            )
+            assertTrue(update.isError, "update must reject mutating=$value")
+            assertTrue(update.text.contains("'mutating'"), update.text)
+        }
+        assertEquals(listOf("test"), configs(dir).map { it.name })
+        assertNull(entry(dir, "test")["mutating"])
+    }
 
     @Test
     fun `create adds an entry`() {
@@ -199,12 +362,14 @@ class RunConfigToolsTest {
         val name = """{"type":"string","description":"Name of the run configuration"}"""
         val command = """{"type":"string","description":"Shell command to run once the configuration is executed"}"""
         val description = """{"type":"string","description":"Optional human-readable description of the configuration"}"""
+        val mutating =
+            """{"type":"boolean","description":"Mark the configuration as mutating (writes files or runs project code); when true it is available only in build and bash mode, not in plan mode"}"""
         assertEquals(
-            """{"type":"object","properties":{"name":$name,"command":$command,"description":$description},"required":["name","command"]}""",
+            """{"type":"object","properties":{"name":$name,"command":$command,"description":$description,"mutating":$mutating},"required":["name","command"]}""",
             llmWireJson.encodeToString(CreateRunConfigTool("/tmp").parameters),
         )
         assertEquals(
-            """{"type":"object","properties":{"name":$name,"command":$command,"description":$description},"required":["name"]}""",
+            """{"type":"object","properties":{"name":$name,"command":$command,"description":$description,"mutating":$mutating},"required":["name"]}""",
             llmWireJson.encodeToString(UpdateRunConfigTool("/tmp").parameters),
         )
         assertEquals(
@@ -251,6 +416,20 @@ class RunConfigToolsTest {
         assertTrue(!result.isError, result.text)
         assertTrue(result.text.contains("test - unit"), result.text)
         assertTrue(result.text.contains("npm test"), result.text)
+    }
+
+    @Test
+    fun `list tool marks mutating configurations`() = runBlocking {
+        val dir = tempDir()
+        createRunConfig(dir, "test", "npm test", "unit", mutating = true)
+        createRunConfig(dir, "lint", "npm run lint", null)
+        val result = ListRunConfigsTool(dir).execute(buildJsonObject {}, context(dir))
+        assertFalse(result.isError, result.text)
+        val mutatingLine = result.text.lines().single { it.startsWith("test") }
+        val readOnlyLine = result.text.lines().single { it.startsWith("lint") }
+        assertTrue(mutatingLine.contains("mutating"), mutatingLine)
+        assertTrue(mutatingLine.contains("build and bash"), mutatingLine)
+        assertFalse(readOnlyLine.contains("mutating"), readOnlyLine)
     }
 
     @Test

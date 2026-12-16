@@ -12,6 +12,7 @@ import kotlinx.serialization.json.putJsonArray
 import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -64,6 +65,82 @@ class E2eRunToolTest : E2eAgentTest() {
                 assertTrue(marker.isFile, "the config command must have written the marker file")
                 assertEquals("hello", marker.readText().trim())
                 println("[ok] run tool executed .ddr-acp-agent/run.json config without permission (plan mode)")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e mutating configuration is refused in plan mode without executing`() = runBlocking {
+        var markerFile: java.io.File? = null
+        withE2eAgent("run-mutating-plan", { projectDir ->
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText(
+                """{"mutate":{"command":"echo executed > marker.txt","mutating":true}}""",
+            )
+            markerFile = projectDir.resolve("marker.txt")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall("run", buildJsonObject { put("config", "mutate") }),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                assertEquals(SessionModeId("plan"), session.currentModeSnapshot)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Run the mutate config")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                assertTrue(ops.permissionRequests.isEmpty(), "a refused mutating config must not prompt")
+                val resultUpdates = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                assertTrue(resultUpdates.isNotEmpty(), "expected a ToolCallUpdate result")
+                assertEquals(ToolCallStatus.FAILED, resultUpdates.last().status)
+                val raw = resultUpdates.last().rawOutput.toString()
+                assertTrue(raw.contains("disabled in plan mode"), raw)
+                assertTrue(raw.contains("build, bash"), raw)
+                assertFalse(requireNotNull(markerFile).exists(), "the mutating config must not execute in plan mode")
+                println("[ok] mutating run configuration refused in plan mode")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e mutating configuration executes prompt-free in build mode`() = runBlocking {
+        var markerFile: java.io.File? = null
+        withE2eAgent("run-mutating-build", { projectDir ->
+            val policyDir = projectDir.resolve(".ddr-acp-agent").apply { mkdirs() }
+            policyDir.resolve("run.json").writeText(
+                """{"mutate":{"command":"echo executed > marker.txt","mutating":true}}""",
+            )
+            markerFile = projectDir.resolve("marker.txt")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall("run", buildJsonObject { put("config", "mutate") }),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                session.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"))
+                assertEquals(SessionModeId("build"), session.currentModeSnapshot)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Run the mutate config")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                assertTrue(ops.permissionRequests.isEmpty(), "run is prompt-free in build mode")
+                val resultUpdates = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                assertTrue(resultUpdates.isNotEmpty(), "expected a ToolCallUpdate result")
+                assertEquals(ToolCallStatus.COMPLETED, resultUpdates.last().status)
+                assertTrue(requireNotNull(markerFile).isFile, "the mutating config must execute in build mode")
+                println("[ok] mutating run configuration executed prompt-free in build mode")
             } finally {
                 connection.close()
             }

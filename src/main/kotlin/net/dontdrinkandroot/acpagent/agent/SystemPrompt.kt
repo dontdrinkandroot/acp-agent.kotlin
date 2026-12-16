@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.UnlistedPaths
+import net.dontdrinkandroot.acpagent.tools.RUN_CONFIG_MUTATING_NOTE
 import net.dontdrinkandroot.acpagent.tools.RunConfig
 
 /**
@@ -287,6 +288,7 @@ internal class SystemPromptBuilder(
             configs.forEach { config ->
                 append("* ").append(config.name).append(": ").append(config.command)
                 config.description?.let { append(" — ").append(it) }
+                if (config.mutating) append(" [").append(RUN_CONFIG_MUTATING_NOTE).append("]")
                 appendLine()
             }
             appendLine()

@@ -203,6 +203,20 @@ internal fun JsonObject.optionalString(name: String): String? {
     return stringArg(name)
 }
 
+/**
+ * Reads an optional boolean argument: absent reads as null (the default),
+ * while an explicit null or any non-boolean value is rejected as
+ * [InvalidToolArguments] instead of being coerced.
+ */
+internal fun JsonObject.optionalBoolean(name: String): Boolean? {
+    if (this[name] == null) return null
+    rejectNull(name, "a boolean")
+    return (this[name] as? JsonPrimitive)
+        ?.takeIf { !it.isString }
+        ?.booleanOrNull
+        ?: throw InvalidToolArguments(argError(name, "a boolean"))
+}
+
 public data class ToolResult(
     val text: String,
     val isError: Boolean = false,
@@ -281,6 +295,12 @@ public class ToolContext internal constructor(
      * value is read at execution time, not request-assembly time.
      */
     val modeStatusText: () -> String = { "" },
+    /**
+     * The governing mode of the turn (captured at turn start): `run` uses it
+     * to refuse mutating configurations in plan mode. Defaults to build for
+     * direct tool invocations that have no session mode.
+     */
+    val mode: SessionModeId = MODE_BUILD,
 )
 
 public interface AgentTool {

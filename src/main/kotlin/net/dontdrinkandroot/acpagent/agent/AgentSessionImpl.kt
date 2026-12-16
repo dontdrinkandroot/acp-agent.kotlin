@@ -426,6 +426,7 @@ internal class AgentSessionImpl(
             webFetchAllowPrivate = config.webFetchAllowPrivate,
             agentsMdBudget = config.agentsMdBudget,
             modeStatusText = { state.modeStatusTextForCurrent() },
+            mode = mode,
         )
 
         state.mode.setPromptActive(true)

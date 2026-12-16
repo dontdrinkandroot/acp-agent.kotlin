@@ -19,6 +19,7 @@ class SystemPromptDumpTest {
         assertTrue(prompt.contains("## Excluded files"), prompt)
         assertTrue(!prompt.contains("secrets/**"), prompt)
         assertTrue(prompt.contains("## Available run configurations"), prompt)
+        assertTrue(prompt.contains("[mutating: available only in build and bash mode]"), prompt)
         // The project instructions are never part of the dump.
         assertTrue(!prompt.contains("Project Instructions"), prompt)
     }

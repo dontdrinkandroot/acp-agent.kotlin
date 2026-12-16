@@ -9,6 +9,7 @@ internal enum class PropType {
     STRING,
     INTEGER,
     ARRAY,
+    BOOLEAN,
 }
 
 /**

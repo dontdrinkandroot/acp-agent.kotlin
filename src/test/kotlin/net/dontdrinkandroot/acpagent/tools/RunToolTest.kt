@@ -2,6 +2,7 @@ package net.dontdrinkandroot.acpagent.tools
 
 import com.agentclientprotocol.model.ClientCapabilities
 import com.agentclientprotocol.model.SessionId
+import com.agentclientprotocol.model.SessionModeId
 import com.agentclientprotocol.model.ToolKind
 import kotlinx.coroutines.*
 import kotlinx.io.buffered
@@ -23,13 +24,14 @@ class RunToolTest {
 
     private fun tempDir(): String = Files.createTempDirectory("acp-run-tool").toString()
 
-    private fun context(cwd: String) = ToolContext(
+    private fun context(cwd: String, mode: SessionModeId = MODE_BUILD) = ToolContext(
         cwd = cwd,
         client = null,
         clientCapabilities = ClientCapabilities(),
         sessionId = SessionId("sess_test"),
         fileExclusions = testExclusions(cwd),
         commandRunner = DirectCommandRunner(cwd, 600),
+        mode = mode,
     )
 
     @Test
@@ -120,6 +122,48 @@ class RunToolTest {
         val result = RunTool(dir).execute(buildJsonObject { put("config", "greet") }, context(dir))
         assertFalse(result.isError, result.text)
         assertEquals("hello", result.text)
+    }
+
+    @Test
+    fun `mutating configuration is refused in plan mode without executing`() = runBlocking {
+        val dir = tempDir()
+        val marker = java.nio.file.Path.of(dir, "marker.txt")
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(
+            configDir.resolve("run.json"),
+            """{"mutate":{"command":"echo executed > marker.txt","mutating":true}}""",
+        )
+        val result = RunTool(dir).execute(buildJsonObject { put("config", "mutate") }, context(dir, MODE_PLAN))
+        assertTrue(result.isError, result.text)
+        assertTrue(result.text.contains("disabled in plan mode"), result.text)
+        assertTrue(result.text.contains("\"mutate\""), result.text)
+        assertTrue(result.text.contains("build, bash"), result.text)
+        assertFalse(Files.exists(marker), "a mutating configuration must not execute in plan mode")
+    }
+
+    @Test
+    fun `non-mutating configuration still runs in plan mode`() = runBlocking {
+        val dir = tempDir()
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(configDir.resolve("run.json"), """{"greet":{"command":"printf 'hello'"}}""")
+        val result = RunTool(dir).execute(buildJsonObject { put("config", "greet") }, context(dir, MODE_PLAN))
+        assertFalse(result.isError, result.text)
+        assertEquals("hello", result.text)
+    }
+
+    @Test
+    fun `mutating configuration runs prompt-free in build and bash mode`() = runBlocking {
+        val dir = tempDir()
+        val configDir = Files.createDirectories(java.nio.file.Path.of(dir, ".ddr-acp-agent"))
+        Files.writeString(
+            configDir.resolve("run.json"),
+            """{"mutate":{"command":"printf 'ok'","mutating":true}}""",
+        )
+        for (mode in listOf(MODE_BUILD, MODE_BASH)) {
+            val result = RunTool(dir).execute(buildJsonObject { put("config", "mutate") }, context(dir, mode))
+            assertFalse(result.isError, result.text)
+            assertEquals("ok", result.text)
+        }
     }
 
     @Test

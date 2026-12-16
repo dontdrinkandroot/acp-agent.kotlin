@@ -37,9 +37,10 @@ edits your project, runs commands, and talks to LLMs via
   multicast, ...) are blocked unless you opt in with
   `"tools": {"webFetch": {"allowPrivate": true}}`.
 - **Run configurations** — project-defined commands in `.ddr-acp-agent/run.json` (also surfaced to the
-  model as `run` tool configs) execute prompt-free in every mode; the model's `args` array is
-  passed to the command as positional parameters at the `[args]` slot — one element is one
-  argument, never shell-interpreted.
+  model as `run` tool configs) execute prompt-free in build and bash mode, and in plan mode when
+  non-mutating; an optional `"mutating": true` flag marks a configuration as plan-unavailable (refused in plan mode
+  instead of running). The model's `args` array is passed to the command as
+  positional parameters at the `[args]` slot — one element is one argument, never shell-interpreted.
 - **Bounded output & budgets** — tool output is capped (no context explosions),
   shell commands are killed after a configurable timeout, and tool-calling turns are
   capped with a final synthesis pass.

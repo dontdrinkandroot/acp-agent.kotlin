@@ -162,6 +162,26 @@ class SystemPromptTest {
     }
 
     @Test
+    fun `mutating run configurations are marked`() {
+        val builder = SystemPromptBuilder(
+            "/project",
+            { "2026-09-03" },
+            runConfigsProvider = {
+                listOf(
+                    RunConfig("test", "./gradlew test", "Run the suite", mutating = true),
+                    RunConfig("lint", "npm run lint", null),
+                )
+            },
+        )
+        val prompt = builder.build(null)
+        assertTrue(
+            prompt.contains("* test: ./gradlew test — Run the suite [mutating: available only in build and bash mode]"),
+            prompt,
+        )
+        assertTrue(prompt.contains("* lint: npm run lint\n"), prompt)
+    }
+
+    @Test
     fun `excluded files section states the mechanism without naming a rule`() {
         val prompt = builder.build(null)
         assertTrue(prompt.contains("## Excluded files"), prompt)

@@ -20,6 +20,9 @@ private val runConfigJson = Json {
 internal const val RUN_CONFIG_DIR: String = PROJECT_CONFIG_DIR
 internal const val RUN_CONFIG_FILE: String = "run.json"
 
+/** The model-visible note marking a `mutating` configuration as plan-unavailable. */
+internal const val RUN_CONFIG_MUTATING_NOTE: String = "mutating: available only in build and bash mode"
+
 /**
  * A single run configuration from `.ddr-acp-agent/run.json` in the session working
  * directory.
@@ -28,6 +31,7 @@ internal data class RunConfig(
     val name: String,
     val command: String,
     val description: String?,
+    val mutating: Boolean = false,
 )
 
 /**
@@ -79,10 +83,27 @@ internal fun parseRunConfigsFromRoot(root: JsonObject?): List<RunConfig> =
         if (value !is JsonObject) return@mapNotNull null
         val command = value.stringArg("command")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val description = value.stringArg("description")?.takeIf { it.isNotBlank() }
-        RunConfig(name, command, description)
+        RunConfig(name, command, description, parseMutatingFlag(value["mutating"]))
     } ?: emptyList()
 
-internal fun createRunConfig(cwd: String, name: String, command: String?, description: String?): RunConfig {
+/**
+ * Fail-closed reading of the optional `mutating` flag: only an absent value or
+ * a literal JSON `false` means non-mutating; `true` and any other present
+ * value count as mutating so a malformed flag cannot re-open plan mode.
+ */
+private fun parseMutatingFlag(value: JsonElement?): Boolean = when {
+    value == null -> false
+    value is JsonPrimitive && !value.isString && value.content == "false" -> false
+    else -> true
+}
+
+internal fun createRunConfig(
+    cwd: String,
+    name: String,
+    command: String?,
+    description: String?,
+    mutating: Boolean = false,
+): RunConfig {
     val trimmedName = requireRunConfigName(name)
     val trimmedCommand = command?.trim().orEmpty()
     if (trimmedCommand.isBlank()) throw RunConfigException("Run configuration \"$trimmedName\" requires a command")
@@ -92,11 +113,11 @@ internal fun createRunConfig(cwd: String, name: String, command: String?, descri
     }
     val newRoot = buildJsonObject {
         root?.forEach { (key, value) -> put(key, value) }
-        put(trimmedName, runConfigEntryJson(trimmedCommand, description))
+        put(trimmedName, runConfigEntryJson(trimmedCommand, description, mutating))
     }
     writeRunConfigRoot(cwd, newRoot)
     val normalizedDescription = description?.takeIf { it.isNotBlank() }
-    return RunConfig(trimmedName, trimmedCommand, normalizedDescription)
+    return RunConfig(trimmedName, trimmedCommand, normalizedDescription, mutating)
 }
 
 internal fun updateRunConfig(
@@ -104,9 +125,10 @@ internal fun updateRunConfig(
     name: String,
     command: String?,
     description: String?,
+    mutating: Boolean? = null,
 ): RunConfig {
     val trimmedName = requireRunConfigName(name)
-    if (command == null && description == null) {
+    if (command == null && description == null && mutating == null) {
         throw RunConfigException("Nothing to update for run configuration \"$trimmedName\"")
     }
     val root = loadRunConfigRoot(cwd)
@@ -123,13 +145,18 @@ internal fun updateRunConfig(
     val effectiveCommand = command?.trim() ?: existingCommand
     val entry = buildJsonObject {
         existing.forEach { (key, value) ->
-            if (key != "command" && key != "description") put(key, value)
+            if (key != "command" && key != "description" && key != "mutating") put(key, value)
         }
         put("command", JsonPrimitive(effectiveCommand))
         when {
             description == null -> existing["description"]?.let { put("description", it) }
             description.isBlank() -> Unit
             else -> put("description", JsonPrimitive(description.trim()))
+        }
+        when (mutating) {
+            null -> existing["mutating"]?.let { put("mutating", it) }
+            true -> put("mutating", JsonPrimitive(true))
+            false -> Unit
         }
     }
     val newRoot = buildJsonObject {
@@ -140,6 +167,7 @@ internal fun updateRunConfig(
         name = trimmedName,
         command = effectiveCommand,
         description = entry.stringArg("description")?.takeIf { it.isNotBlank() },
+        mutating = mutating ?: parseMutatingFlag(existing["mutating"]),
     )
 }
 
@@ -155,12 +183,13 @@ internal fun deleteRunConfig(cwd: String, name: String): RunConfig {
         root.forEach { (key, value) -> if (key != trimmedName) put(key, value) }
     }
     writeRunConfigRoot(cwd, newRoot)
-    return RunConfig(trimmedName, command, description)
+    return RunConfig(trimmedName, command, description, parseMutatingFlag(removed["mutating"]))
 }
 
-private fun runConfigEntryJson(command: String, description: String?): JsonObject = buildJsonObject {
+private fun runConfigEntryJson(command: String, description: String?, mutating: Boolean): JsonObject = buildJsonObject {
     put("command", JsonPrimitive(command))
     if (!description.isNullOrBlank()) put("description", JsonPrimitive(description.trim()))
+    if (mutating) put("mutating", JsonPrimitive(true))
 }
 
 /**

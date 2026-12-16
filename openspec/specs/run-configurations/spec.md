@@ -11,8 +11,10 @@ delete entries in the project's configuration file.
 ### Requirement: Run configurations live in a project file
 
 Run configurations SHALL be read from `<cwd>/.ddr-acp-agent/run.json`, a JSON object mapping a name to an
-entry with a command and an optional description. A missing or unparseable file SHALL be
-treated as no configurations (logged), so a broken file never fails a turn.
+entry with a command, an optional description and an optional boolean `mutating` flag. A missing or
+unparseable file SHALL be treated as no configurations (logged), so a broken file never fails a turn.
+An omitted or literal `false` flag SHALL mean non-mutating; literal `true` or any other present value
+SHALL mean mutating.
 
 #### Scenario: Configurations are read from disk every access
 - **WHEN** the file changes between two calls
@@ -27,19 +29,43 @@ treated as no configurations (logged), so a broken file never fails a turn.
 - **WHEN** the project holds only `.ai/run.json`
 - **THEN** the run tool reads no configurations and the run-configuration tools write `<cwd>/.ddr-acp-agent/run.json`
 
+#### Scenario: An absent flag is non-mutating
+
+- **WHEN** an entry has no `mutating` field
+- **THEN** the configuration counts as non-mutating
+
+#### Scenario: A malformed flag fails closed
+
+- **WHEN** an entry holds a `mutating` value that is neither omitted, `false` nor `true` (such as a string, number or
+  `null`)
+- **THEN** the configuration counts as mutating
+
 ### Requirement: run executes a configuration prompt-free in every mode
 The `run` tool SHALL be available in plan, build and bash mode, SHALL be non-mutating and
 SHALL never ask for permission. It SHALL execute the named configuration's command in the
 session working directory and reject an unknown configuration with a result listing the
-available names.
+available names. A configuration marked `mutating` SHALL execute only in build and bash mode;
+in plan mode `run` SHALL refuse it as disabled in plan mode, without prompting or executing.
 
 #### Scenario: Available in plan mode
-- **WHEN** the session runs in plan mode
-- **THEN** `run` executes a configuration without a permission request
+
+- **WHEN** the session runs in plan mode and the configuration is non-mutating
+- **THEN** `run` executes the configuration without a permission request
 
 #### Scenario: Unknown configuration
 - **WHEN** the model names a configuration that does not exist
 - **THEN** the call fails listing the available configuration names
+
+#### Scenario: A mutating configuration is refused in plan mode
+
+- **WHEN** the model calls `run` for a mutating configuration in plan mode
+- **THEN** the call fails with the disabled-in-plan-mode error, naming the configuration and the modes it is available
+  in, without a permission request and without executing the command
+
+#### Scenario: A mutating configuration runs prompt-free in build and bash mode
+
+- **WHEN** the model calls `run` for a mutating configuration in build mode or in bash mode
+- **THEN** the configuration executes without a permission request
 
 ### Requirement: Arguments reach the command as positional parameters
 The model's `args` array SHALL be delivered as positional parameters at the command's `[args]`
@@ -156,3 +182,58 @@ it. Unknown entry fields SHALL round-trip untouched through the dedicated tools.
 
 - **WHEN** an entry carries a field the agent does not model and the entry is updated
 - **THEN** the field is still present afterwards
+
+### Requirement: The list tool marks mutating configurations
+
+`list_run_configs` SHALL mark every entry declared mutating as available only in build and
+bash mode (a plan-mode restriction), so the model can see the restriction before calling
+`run`.
+
+#### Scenario: A mutating configuration is marked
+
+- **WHEN** `list_run_configs` lists a configuration declared mutating
+- **THEN** its entry states that it is mutating (available in build and bash only)
+
+#### Scenario: A non-mutating configuration is unmarked
+
+- **WHEN** `list_run_configs` lists a configuration without the flag
+- **THEN** its entry carries no mutating marker
+
+### Requirement: The write tools accept the mutating flag
+
+`create_run_config` and `update_run_config` SHALL accept an optional boolean `mutating`
+argument, rejecting a non-boolean or explicit `null` value. `create_run_config` SHALL write
+`mutating: true` only when the argument is `true`, and omit the key otherwise.
+`update_run_config` SHALL set the key when `true`, remove it when `false`, and leave it
+unchanged when omitted. Existing blank-command and description rules SHALL stay unchanged.
+
+#### Scenario: Creating a mutating configuration
+
+- **WHEN** `create_run_config` is called with `mutating: true`
+- **THEN** the entry is written with `"mutating": true`
+
+#### Scenario: Creating a non-mutating configuration omits the key
+
+- **WHEN** `create_run_config` is called with `mutating` omitted or `false`
+- **THEN** the entry is written without a `mutating` key
+
+#### Scenario: Updating the flag
+
+- **WHEN** `update_run_config` is called with `mutating: true` for an existing entry
+- **THEN** the entry is written with `"mutating": true`
+
+#### Scenario: Clearing the flag removes the key
+
+- **WHEN** `update_run_config` is called with `mutating: false`
+- **THEN** the `mutating` key is removed from the entry
+
+#### Scenario: An omitted flag is unchanged
+
+- **WHEN** `update_run_config` is called without a `mutating` argument
+- **THEN** the entry keeps its existing `mutating` value
+
+#### Scenario: A non-boolean flag is rejected
+
+- **WHEN** `create_run_config` or `update_run_config` receives a `mutating` value that is not a JSON boolean (including
+  `null`)
+- **THEN** the call fails with an argument error and the file is unchanged
