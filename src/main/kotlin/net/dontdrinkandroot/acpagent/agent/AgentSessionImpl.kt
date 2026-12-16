@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.llm.LlmClient
+import net.dontdrinkandroot.acpagent.llm.ChatCompleter
 import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
 import net.dontdrinkandroot.acpagent.llm.forModel
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderOption
@@ -53,7 +53,7 @@ internal class AgentSessionImpl(
     private val sessionTempDir: String? = null,
     /** `<state dir>/empty-mask`, the source of every file mask of the command view. */
     private val emptyMaskFile: String? = null,
-    private val llm: LlmClient,
+    private val llm: ChatCompleter,
     private val providerRouting: ProviderRouting? = null,
     private val initialProviderOptions: List<ProviderOption>? = null,
     private val todayProvider: () -> String,
@@ -178,6 +178,14 @@ internal class AgentSessionImpl(
         models = models,
     )
 
+    private val contextCompactor = ContextCompactor(
+        state = state,
+        chatCompleter = llm,
+        providerRouting = providerRouting,
+        sessionConfigOptions = sessionConfigOptions,
+        models = models,
+    )
+
     override val defaultMode: SessionModeId = state.mode.initialMode
 
     @OptIn(UnstableApi::class)
@@ -247,14 +255,16 @@ internal class AgentSessionImpl(
     }
 
     /**
-     * Advertises the `/info` slash command right after session setup - the SDK
+     * Advertises the local slash commands right after session setup - the SDK
      * hook for "additional notifications like Commands". The notification
      * carries the complete command list, so re-sending it on load/resume (the
      * hook runs for every setup response) stays correct.
      */
     override suspend fun postInitialize() {
         val client = clientOrNull() ?: return
-        client.notify(SessionUpdate.AvailableCommandsUpdate(listOf(infoAvailableCommand())))
+        client.notify(
+            SessionUpdate.AvailableCommandsUpdate(listOf(infoAvailableCommand(), compactAvailableCommand()))
+        )
     }
 
     /**
@@ -309,6 +319,28 @@ internal class AgentSessionImpl(
     }
 
     /**
+     * Answers `/compact`: runs one compaction and reports its outcome as a
+     * single agent message followed by the turn response. A successful
+     * compaction is persisted immediately; cancellation during a summarize
+     * request propagates without writing a state.
+     */
+    private suspend fun FlowCollector<Event>.emitCompactReply(discardedText: String) {
+        val outcome = contextCompactor.compact()
+        if (outcome is CompactionOutcome.Success) {
+            state.persist()
+        }
+        emit(
+            Event.SessionUpdateEvent(
+                SessionUpdate.AgentMessageChunk(
+                    ContentBlock.Text(renderCompactionReply(outcome, discardedText)),
+                    newMessageId(),
+                )
+            )
+        )
+        emit(Event.PromptResponseEvent(PromptResponse(stopReason = StopReason.END_TURN)))
+    }
+
+    /**
      * Captures the values `/info` reports; the session-scoped ones are the live selections.
      * Answering resolves the inner sandbox's state, because `/info` is the observation surface:
      * it is never answered with an unknown state.
@@ -342,6 +374,11 @@ internal class AgentSessionImpl(
         val infoRemainder = infoCommandRemainder(content)
         if (infoRemainder != null) {
             emitInfoReply(infoRemainder)
+            return@flow
+        }
+        val compactRemainder = compactCommandRemainder(content)
+        if (compactRemainder != null) {
+            emitCompactReply(compactRemainder)
             return@flow
         }
         val client = clientOrNull()

@@ -3,7 +3,6 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.AvailableCommand
 import com.agentclientprotocol.model.ContentBlock
 import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.tools.cappedAt
 import net.dontdrinkandroot.acpagent.tools.formatBytes
 
 /** The advertised command name; the spec carries names without the leading slash. */
@@ -18,36 +17,15 @@ internal fun infoAvailableCommand(): AvailableCommand = AvailableCommand(
     description = "Print the resolved agent configuration and the session's current model",
 )
 
-/**
- * Longest discarded remainder rendered in the note. A user who pastes a wall of
- * text after the command must not let that text dominate the diagnostic output.
- */
-private const val MAX_DISCARDED_TEXT_LENGTH = 200
-
 private val WHITESPACE = Regex("\\s+")
 
 /**
  * The extra text of a `/info` invocation, or null when [content] is no
- * invocation at all:
- *
- * - exactly one text block (any further block could be a real request the
- *   command must not swallow),
- * - whose trimmed text is `/info` or starts with `/info` and whitespace - the
- *   word boundary keeps `/infofoo` an ordinary prompt, matching the spec's rule
- *   for clients that offer completion,
- * - case-sensitive, so `/INFO` reads as prose rather than as a silent no-op.
- *
- * The remainder is what the turn discards; it is reported back to the user by
- * [renderInfo] instead of being dropped silently.
+ * invocation at all; the strict grammar is shared by the local slash commands
+ * (see [slashCommandRemainder]).
  */
-internal fun infoCommandRemainder(content: List<ContentBlock>): String? {
-    val commandText = (content.singleOrNull() as? ContentBlock.Text)?.text?.trim() ?: return null
-    val invocation = "/$INFO_COMMAND_NAME"
-    if (!commandText.startsWith(invocation)) return null
-    val remainder = commandText.removePrefix(invocation)
-    if (remainder.isNotEmpty() && !remainder.first().isWhitespace()) return null
-    return remainder.trim()
-}
+internal fun infoCommandRemainder(content: List<ContentBlock>): String? =
+    slashCommandRemainder(content, INFO_COMMAND_NAME)
 
 /**
  * Everything [renderInfo] shows, captured at invocation time. Deliberately
@@ -95,7 +73,7 @@ internal data class InfoSnapshot(
 internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     val config = snapshot.config
     if (snapshot.discardedText.isNotEmpty()) {
-        appendLine("**Note:** `/info` ignores additional text; discarded: \"${noteText(snapshot.discardedText)}\"")
+        appendLine(discardedTextNote(INFO_COMMAND_NAME, snapshot.discardedText))
         appendLine()
     }
     appendLine("## Agent")
@@ -161,7 +139,3 @@ private fun keyFile(path: String?): String = if (path == null) "(unknown)" else 
 private fun projectFile(path: String?): String = if (path == null) "(none)" else code(path)
 
 private fun modeSuffix(description: String): String = if (description.isBlank()) "" else " (${oneLine(description)})"
-
-/** One line, capped, so the note can neither break the block nor grow without bound. */
-private fun noteText(discardedText: String): String =
-    discardedText.replace(WHITESPACE, " ").trim().cappedAt(MAX_DISCARDED_TEXT_LENGTH, "…")

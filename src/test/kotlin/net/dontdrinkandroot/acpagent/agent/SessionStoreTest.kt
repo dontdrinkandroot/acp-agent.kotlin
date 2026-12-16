@@ -1,14 +1,15 @@
 package net.dontdrinkandroot.acpagent.agent
 
-import java.nio.file.Files
-import java.nio.file.attribute.FileTime
 import kotlinx.serialization.SerializationException
 import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.STALE_TEMP_AGE_MILLIS
+import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import kotlin.test.*
 
 @Pins("session-lifecycle", "Record writes are atomic and sweep crash orphans")
 @Pins("session-lifecycle", "The session record holds the conversation's durable state")
+@Pins("context-compaction", "The compaction state is persisted with the session record")
 class SessionStoreTest {
 
     private fun store(): Pair<SessionStore, java.nio.file.Path> {
@@ -78,6 +79,40 @@ class SessionStoreTest {
         store.save(record)
         val loaded = store.load(record.sessionId)
         assertEquals(mapOf("call_1" to "completed", "call_2" to "failed"), loaded?.toolOutcomes)
+    }
+
+    @Test
+    fun `compaction state round-trips with the record`() {
+        val (store, _) = store()
+        val compactions = listOf(
+            CompactionRecord(id = "cmp_1", boundary = 2, summary = "First summary"),
+            CompactionRecord(id = "cmp_2", boundary = 4, summary = "Second summary"),
+        )
+        val record = sampleRecord().copy(compactions = compactions)
+        store.save(record)
+        val loaded = store.load(record.sessionId)
+        assertEquals(compactions, loaded?.compactions)
+    }
+
+    @Test
+    fun `legacy record without compactions decodes to an empty list`() {
+        val (store, dir) = store()
+        Files.writeString(
+            dir.resolve("sess_0123456789abcdef.json"),
+            """
+                {
+                  "session_id": "sess_0123456789abcdef",
+                  "cwd": "/project",
+                  "mode": "plan",
+                  "title": "Fix the bug",
+                  "updated_at": 1700000000000,
+                  "history": []
+                }
+            """.trimIndent(),
+        )
+        val loaded = store.load("sess_0123456789abcdef")
+        assertNotNull(loaded)
+        assertEquals(emptyList(), loaded.compactions)
     }
 
     @Test

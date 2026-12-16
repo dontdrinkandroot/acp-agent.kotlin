@@ -179,7 +179,7 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
 - `llm/` - the Responses-API transport (hand-rolled SSE scan), owned wire models,
   `ChatCompleter`; `providerrouting/` - auto routing and its endpoints cache.
 - `agent/` - the session: record/store, state, mode machine, prompt runner, tool-call executor,
-  system prompt, permission policy, replay, `/info`.
+  system prompt, permission policy, replay, `/info`, `/compact` (compaction).
 - `mcp/` - MCP consumption (stdio, streamable HTTP, classic SSE) and tool bridging.
 - `mounts/` - the mode-neutral mount inputs both sandboxes render (host facts, host probes, the
   tool-cache table + validation, Gradle leaf resolution, Android SDK and Android user home).
@@ -248,7 +248,9 @@ archive first, then repoint.
   environment, its unavailability).
 - **Sessions** - `session-lifecycle` (create/cwd gate, record, replay, list, title, pairing, end),
   `agent-turn` (budget, wind-down, abnormal completions, repeat guard, cancellation),
-  `system-prompt`, `prompt-content`.
+  `system-prompt`, `prompt-content`, `context-compaction` (manual `/compact`: size-budget cut,
+  chunked summarize fold, persisted compaction state + derived model view; history/replay stay
+  complete; ACP `compaction_update` is stage 2, blocked on the SDK's v1 API).
 - **Models & integrations** - `model-configuration` (options), `llm-streaming` (SSE, request
   shape), `provider-routing` (auto policy), `plan-tracking`, `mcp-consumption` (transports,
   bridging, stdio launch contract, project MCP servers).

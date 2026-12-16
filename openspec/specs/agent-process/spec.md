@@ -105,16 +105,17 @@ carried.
 
 ### Requirement: /info is advertised and answered locally
 
-Right after every session setup the agent SHALL advertise the `/info` slash command as the
-complete command list. A `session/prompt` whose single text block is `/info` or starts with
-`/info` followed by whitespace SHALL be answered with one Markdown message chunk and an
-`end_turn` response, without touching session state: no history entry, no record, no model
-call, no tokens. The reply SHALL report the inner sandbox's state among the switches.
+Right after every session setup the agent SHALL advertise the slash commands it answers locally
+as the complete command list: `info` and `compact`. A `session/prompt` whose single text block
+is `/info` or starts with `/info` followed by whitespace SHALL be answered with one Markdown
+message chunk and an `end_turn` response, without touching session state: no history entry, no
+record, no model call, no tokens. The reply SHALL report the inner sandbox's state among the
+switches.
 
 #### Scenario: The command is advertised
 
 - **WHEN** a session is created, loaded or resumed
-- **THEN** an `available_commands_update` carrying `info` is sent
+- **THEN** an `available_commands_update` carrying `info` and `compact` is sent
 
 #### Scenario: The reply costs no tokens
 

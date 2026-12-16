@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.PlanEntry
 import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionModeId
+import com.github.f4b6a3.uuid.UuidCreator
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +54,15 @@ internal class SessionState(
      * no outcomes at all and replay everything COMPLETED).
      */
     private val toolOutcomes = mutableMapOf<String, String>().apply { restored?.let { putAll(it.toolOutcomes) } }
+
+    /**
+     * The append-only compaction entries; the last one is the active projection
+     * of the model view. Guarded by [historyLock] together with the history it
+     * indexes, so a projection can never pair a boundary with the wrong history.
+     */
+    private val compactions = mutableListOf<CompactionRecord>().apply {
+        restored?.compactions?.let { addAll(it) }
+    }
 
     /**
      * Allow/reject decisions from the `allow_always`/`reject_always` permission
@@ -124,12 +134,16 @@ internal class SessionState(
         get() = synchronized(historyLock) { repairedViewLocked().history }
 
     /**
-     * The wire form of the (repaired) history - the request input, 1:1.
-     * Captured items are replayed verbatim, so a reasoning item produced by
-     * the previous iteration reaches the next one unchanged (issue #75).
+     * The wire form of the model view: the repaired history, or when a
+     * compaction is active the active summary as one user message followed by
+     * the verbatim history from its boundary onward. Captured items are
+     * replayed verbatim, so a reasoning item produced by the previous iteration
+     * reaches the next one unchanged (issue #75).
      */
     val historyWireSnapshot: List<JsonObject>
-        get() = historySnapshot.map { it.toWire() }
+        get() = synchronized(historyLock) {
+            compactionViewWire(repairedViewLocked().history, compactions.lastOrNull())
+        }
 
     fun appendToHistory(item: HistoryItem) {
         synchronized(historyLock) { history.add(item) }
@@ -164,6 +178,26 @@ internal class SessionState(
     fun setPlan(entries: List<PlanEntry>) {
         synchronized(historyLock) { plan = entries }
     }
+
+    /** One atomic snapshot for a compaction run. */
+    fun compactionInput(): CompactionInput = synchronized(historyLock) {
+        CompactionInput(repairedViewLocked().history, plan, compactions.lastOrNull())
+    }
+
+    /**
+     * Appends a successful compaction entry and makes it the active projection.
+     * The id is minted time-ordered so entries sort chronologically.
+     */
+    fun recordCompaction(boundary: Int, summary: String): CompactionRecord =
+        synchronized(historyLock) {
+            val record = CompactionRecord(
+                id = "cmp_${UuidCreator.getTimeOrderedEpoch()}",
+                boundary = boundary,
+                summary = summary,
+            )
+            compactions.add(record)
+            record
+        }
 
     /**
      * An atomic combination of history, plan and tool outcomes for load
@@ -277,10 +311,12 @@ internal class SessionState(
     fun buildRecord(): SessionRecord {
         val snapshot: List<HistoryItem>
         val outcomes: Map<String, String>
+        val compactionEntries: List<CompactionRecord>
         synchronized(historyLock) {
             val repaired = repairedViewLocked()
             snapshot = repaired.history
             outcomes = repaired.outcomes
+            compactionEntries = compactions.toList()
         }
         val recordTitle = title
             ?: deriveTitle(snapshot)?.also { title = it }
@@ -301,6 +337,7 @@ internal class SessionState(
             provider = providerSelection,
             plan = planSnapshot,
             toolOutcomes = outcomes,
+            compactions = compactionEntries,
         )
     }
 

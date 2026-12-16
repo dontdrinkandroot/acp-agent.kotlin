@@ -18,6 +18,7 @@ import kotlin.test.*
  * no record) and strict about what counts as an invocation.
  */
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("context-compaction", "The /compact command is advertised and recognized")
 @Pins("inner-sandbox", "The state is reported by /info")
 @Pins("configuration", "Session state lives in the XDG state home")
 @Pins("configuration", "The API key is read from a file only")
@@ -55,8 +56,8 @@ class E2eInfoCommandTest : E2eAgentTest() {
                 awaitUntil(10_000) { ops.notifications.any { it is SessionUpdate.AvailableCommandsUpdate } }
                 val commands = ops.notifications.filterIsInstance<SessionUpdate.AvailableCommandsUpdate>()
                     .single().availableCommands
-                assertEquals(listOf("info"), commands.map { it.name })
-                assertTrue(commands.single().description.isNotBlank(), "the command needs a description")
+                assertEquals(listOf("info", "compact"), commands.map { it.name })
+                assertTrue(commands.all { it.description.isNotBlank() }, "every command needs a description")
                 println("[ok] session setup advertised the info command")
 
                 val events = collectPrompt(session, listOf(ContentBlock.Text("/info")))

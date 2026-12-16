@@ -62,19 +62,21 @@ session state; `session/delete` SHALL stay idempotent for any valid id.
 
 ### Requirement: The session record holds the conversation's durable state
 One JSON file per session SHALL hold the conversation history in the Responses wire dialect,
-the mode, the title, the model, the reasoning effort, the provider selection, the plan and
-the terminal outcome of every tool call. Reasoning items SHALL NOT be persisted.
+the mode, the title, the model, the reasoning effort, the provider selection, the plan, the
+terminal outcome of every tool call and the compaction state. Reasoning items SHALL NOT be
+persisted.
 
 #### Scenario: Record round-trip
 - **WHEN** a turn that used a tool completes and the record is read back
-- **THEN** history, mode, title, model, reasoning, provider, plan and tool outcomes are restored
+- **THEN** history, mode, title, model, reasoning, provider, plan, tool outcomes and the compaction state are restored
 
 #### Scenario: Reasoning never reaches disk
 - **WHEN** a turn streamed reasoning items and the record is written
 - **THEN** the record's history holds no reasoning item
 
 #### Scenario: Records from an older dialect still decode
-- **WHEN** a record without the provider or tool-outcome fields is loaded
+
+- **WHEN** a record without the provider, tool-outcome or compaction fields is loaded
 - **THEN** it decodes and replays, with absent outcomes treated as completed
 
 ### Requirement: The record is persisted at every durable point

@@ -47,6 +47,11 @@ edits your project, runs commands, and talks to LLMs via
   mode/cwd/model, reasoning and provider, behaviour switches,
   trusted paths incl. the API key *file*). Answered locally: no model call, no tokens,
   and it never enters the conversation.
+- **`/compact` slash command** — summarizes older conversation history into a persisted
+  summary and derives the model's view as that summary plus the newest quarter of the context
+  window verbatim, so a long session can reclaim context. The stored history and load replay
+  stay complete; the command is manual and costs one summarize model call (folded in chunks
+  when one request cannot carry the range).
 
 ## Requirements
 
@@ -390,6 +395,26 @@ Because `config.json` is resolved once at startup (see above), `/info` shows its
 values from when the agent was launched — restart the agent after changing it.
 The overlay is resolved per session, so its entries reflect the session you ask
 from.
+
+### Compacting older history (`/compact`)
+
+When a long task fills the model's context window, type `/compact` in a chat turn.
+The agent summarizes everything older than the newest quarter of the selected
+model's context length in a dedicated summarize request (same model, no tools)
+and reports how many items were summarized, how many stay verbatim and the
+estimated model-view size before and after, followed by the full summary. The
+recent tail stays verbatim; the summary enters the model's view as one user
+message.
+
+The full conversation stays in the session record and still replays on
+`session/load`, so a compaction never loses history. A repeated `/compact`
+summarizes the current view (the previous summary plus newer history) and
+replaces the summary; it is refused when no history item was added since the
+last compaction. A failed or inflated summary, or a refusal, answers with a
+message naming the reason and leaves the previous view unchanged;
+`session/cancel` during a summarize request cancels without writing state.
+Like `/info`, the command adds nothing to the conversation, trailing text is
+ignored and reported, and `/compactfoo` is an ordinary prompt.
 
 ### API key
 
