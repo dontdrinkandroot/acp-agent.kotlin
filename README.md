@@ -204,13 +204,13 @@ Gradle home whose cache leaves are shared). A command therefore reaches neither
 `~/.ssh`, `~/.aws`, `~/.gnupg`, the browser profiles, the SSH agent socket nor the API key
 file — and it cannot write into the agent's state directory.
 
-- **The exclusion policy bounds the shell too.** A `.env*.local` or an `.aiignore` target in
-  the project or a tier is masked at any depth: a file reads empty and refuses a write, a
-  directory is empty and read-only, and the policy paths (`.aiignore` and `.ddr-acp-agent/`)
-  stay readable but read-only. The view is composed per command, so
-  a rule edit or a new secret applies from the next command. Only entries that exist when the
-  command starts can be masked — a `.env*.local` the command creates itself is outside the
-  promise (the next command masks it).
+- **The exclusion policy bounds the shell too.** A coded env secret (`.env*.local` except
+  `.env.dev.local` and `.env.test.local`) or an `.aiignore` target in the project or a tier is
+  masked at any depth: a file reads empty and refuses a write, a directory is empty and read-only,
+  and the policy paths (`.aiignore` and `.ddr-acp-agent/`) stay readable but read-only. The view
+  is composed per command, so a rule edit or a new secret applies from the next command. Only
+  entries that exist when the command starts can be masked — a coded secret the command creates
+  itself is outside the promise (the next command masks it).
 - **The environment is rebuilt**, not inherited: identity, terminal, locale, git identity,
   cache variables and `PWD` only. A token or `SSH_AUTH_SOCK` in the agent's environment does
   not reach a command.
@@ -463,6 +463,10 @@ vendor/*
   and the judged path's parent, so **a configured tier above the project pulls its own
   `.aiignore` into the chain and can exclude the project itself**. A path outside every trusted
   directory has no project rules; only the code defaults apply.
+* **A code floor outranks every rule:** `.env*.local` is excluded on both axes, except the
+  Symfony overrides `.env.dev.local` and `.env.test.local`; no project rule can re-admit a coded
+  secret. `.aiignore` and the session project's `.ddr-acp-agent/` entries are readable but never
+  writable.
 * **A rule file anchors at its own directory**: `build/` in `<project>/.aiignore` excludes
   `<project>/build` and everything below it, never a `build` tree elsewhere; a leading `/` pins
   a rule to that directory (`/generated/`), a branch without `/` matches the name at any depth.
@@ -505,7 +509,7 @@ the agent trusts exactly what is mounted. The supervisor reads the same files
 **Both sandboxes mask the excluded entries.** The supervisor walks the project and the
 tiers at container start with the same policy the file tools use and composes one
 read-only empty mount per read-axis entry (and a read-only bind of itself per write-axis
-policy file); a `.env*.local` in a subdirectory is covered like one at the top level. The
+policy file); a coded env secret in a subdirectory is covered like one at the top level. The
 container has one namespace for its whole lifetime, so its masks are a snapshot taken at
 start — an entry that appears while it runs is masked on the next start. The direct
 variant's command view is composed per command and therefore masks it for the next one.

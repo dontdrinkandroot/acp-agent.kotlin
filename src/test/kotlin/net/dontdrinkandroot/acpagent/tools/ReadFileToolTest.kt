@@ -418,7 +418,7 @@ class ReadFileToolTest {
         )
         assertTrue(read.isError, read.text)
         assertTrue(read.text.contains("excluded from tool access"), read.text)
-        assertTrue(read.text.contains(".env*.local"), read.text)
+        assertTrue(read.text.contains(ENV_LOCAL_FLOOR_RULE), read.text)
         // The refusal must not leak the content.
         assertFalse(read.text.contains("SECRET_KEY"), read.text)
         assertTrue(file.isFile, "the excluded file must be untouched")
@@ -441,7 +441,7 @@ class ReadFileToolTest {
             testContext(dir),
         )
         assertTrue(read.isError, read.text)
-        assertTrue(read.text.contains("exclusion rule '.env*.local'"), read.text)
+        assertTrue(read.text.contains("exclusion rule '$ENV_LOCAL_FLOOR_RULE'"), read.text)
         assertFalse(read.text.contains("SECRET_KEY"), read.text)
     }
 

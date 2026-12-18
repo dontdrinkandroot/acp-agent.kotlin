@@ -958,3 +958,29 @@ searchable.
 
 - **WHEN** a directory is not excluded but its content is
 - **THEN** the call runs: a search prunes and counts the children, and a listing shows its visible entries
+
+### Requirement: The coded env secret spares dev and test overrides
+
+The code floor SHALL exclude every `.env*.local` path on the read and write axes except
+`.env.dev.local` and `.env.test.local`, which SHALL be ordinary paths unless a project rule
+excludes them. This floor decision SHALL precede any project rule.
+
+#### Scenario: Production and default env overrides are coded secrets
+
+- **WHEN** `.env.local` or `.env.prod.local` is named, at any depth
+- **THEN** the read and write are refused by the code floor, even when a project rule re-admits it
+
+#### Scenario: Dev and test overrides are reachable
+
+- **WHEN** `.env.dev.local` or `.env.test.local` is named and no project rule excludes it
+- **THEN** the read and write succeed
+
+#### Scenario: Other environment overrides stay excluded
+
+- **WHEN** `.env.staging.local` or `.env.development.local` is named
+- **THEN** it is refused, because only `.env.dev.local` and `.env.test.local` are spared
+
+#### Scenario: A project rule may exclude a dev or test override
+
+- **WHEN** a project rule names `.env.dev.local`
+- **THEN** the read and write are refused, now decided by that rule

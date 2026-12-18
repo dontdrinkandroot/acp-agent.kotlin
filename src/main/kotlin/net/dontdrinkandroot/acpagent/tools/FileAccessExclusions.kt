@@ -234,10 +234,11 @@ internal class ExclusionFloor private constructor(private val cwd: Path, private
     internal companion object {
 
         /**
-         * `.env*.local` is a secret and `.aiignore` is the rule source: both
-         * are code decisions no project rule may lift, which is why
-         * `.aiignore` is readable (a refusal and a broken line stay quotable)
-         * and never writable. The session project's `.ddr-acp-agent/`
+         * `.env*.local` is a secret except the Symfony dev and test overrides
+         * `.env.dev.local` and `.env.test.local`, and `.aiignore` is the rule
+         * source: both are code decisions no project rule may lift, which is
+         * why `.aiignore` is readable (a refusal and a broken line stay
+         * quotable) and never writable. The session project's `.ddr-acp-agent/`
          * directory is the policy namespace: the generic file tools may not
          * write it, the run-configuration tools manage `run.json`, and the
          * user edits `config.json` by hand; a project rule may still narrow
@@ -246,11 +247,14 @@ internal class ExclusionFloor private constructor(private val cwd: Path, private
         fun create(cwd: Path): ExclusionFloor = ExclusionFloor(
             cwd,
             listOf(
-                entry(".env*.local", denied = setOf(AccessAxis.READ, AccessAxis.WRITE)),
+                entry(ENV_LOCAL_SECRET_RULE, denied = setOf(AccessAxis.READ, AccessAxis.WRITE)),
                 entry(AI_IGNORE_NAME, denied = setOf(AccessAxis.WRITE), allowed = setOf(AccessAxis.READ)),
                 entry("$PROJECT_CONFIG_DIR/", denied = setOf(AccessAxis.WRITE)),
             ),
         )
+
+        /** Every `.env*.local` name except the Symfony dev/test overrides stays a coded secret. */
+        private const val ENV_LOCAL_SECRET_RULE = "{.env*.local,!.env.dev.local,!.env.test.local}"
 
         private fun entry(
             rule: String,

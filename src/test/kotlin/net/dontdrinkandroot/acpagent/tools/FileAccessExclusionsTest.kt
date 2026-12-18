@@ -13,6 +13,7 @@ import kotlin.test.*
  */
 @Pins("configuration", "The project overlay is resolved from the session's project")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
+@Pins("file-tools", "The coded env secret spares dev and test overrides")
 @Pins("file-tools", "Glob groups alternate between branches")
 @Pins("file-tools", "The .aiignore chain supplies the project's exclusion rules")
 @Pins("file-tools", "The nearest deciding rule wins and a negation re-admits")
@@ -58,9 +59,33 @@ class FileAccessExclusionsTest {
         val dir = fixture()
         val policy = FileAccessExclusions.create(dir)
         for (name in listOf(".env.local", ".env.development.local", "config/.env.production.local")) {
-            assertExcluded(read(policy, Path.of(dir, name)), ".env*.local")
-            assertExcluded(write(policy, Path.of(dir, name)), ".env*.local")
+            assertExcluded(read(policy, Path.of(dir, name)), ENV_LOCAL_FLOOR_RULE)
+            assertExcluded(write(policy, Path.of(dir, name)), ENV_LOCAL_FLOOR_RULE)
         }
+    }
+
+    @Test
+    fun `floor spares dev and test env overrides and keeps other env locals secret`() {
+        val dir = fixture()
+        val policy = FileAccessExclusions.create(dir)
+        for (name in listOf(".env.local", ".env.prod.local", ".env.staging.local", "config/.env.development.local")) {
+            assertExcluded(read(policy, Path.of(dir, name)), ENV_LOCAL_FLOOR_RULE)
+            assertExcluded(write(policy, Path.of(dir, name)), ENV_LOCAL_FLOOR_RULE)
+        }
+        for (name in listOf(".env.dev.local", ".env.test.local", "config/.env.dev.local", "config/.env.test.local")) {
+            assertAllowed(read(policy, Path.of(dir, name)))
+            assertAllowed(write(policy, Path.of(dir, name)))
+        }
+    }
+
+    @Test
+    fun `a project rule may still exclude a dev env override`() {
+        val dir = fixture()
+        writeFile(dir, ".aiignore", ".env.dev.local\n")
+        val policy = FileAccessExclusions.create(dir)
+        val excluded = assertExcluded(read(policy, Path.of(dir, ".env.dev.local")), ".env.dev.local")
+        assertEquals(".aiignore", excluded.origin)
+        assertExcluded(write(policy, Path.of(dir, ".env.dev.local")), ".env.dev.local")
     }
 
     @Test
@@ -129,7 +154,7 @@ class FileAccessExclusionsTest {
     fun `a bare floor name reaches every depth`() {
         val dir = fixture()
         val policy = FileAccessExclusions.create(dir)
-        assertExcluded(read(policy, Path.of(dir, "a/b/c/.env.local")), ".env*.local")
+        assertExcluded(read(policy, Path.of(dir, "a/b/c/.env.local")), ENV_LOCAL_FLOOR_RULE)
     }
 
     // --- Floor plus chain ---------------------------------------------------
@@ -151,8 +176,8 @@ class FileAccessExclusionsTest {
         // reach instead of being a second, weaker kind of verdict.
         val dir = fixture()
         val policy = FileAccessExclusions.create(dir)
-        assertExcluded(judged(policy, Path.of(dir, ".env-dir.local"), GlobEntryKind.DIRECTORY), ".env*.local")
-        assertExcluded(read(policy, Path.of(dir, ".env-dir.local/key.txt")), ".env*.local")
+        assertExcluded(judged(policy, Path.of(dir, ".env-dir.local"), GlobEntryKind.DIRECTORY), ENV_LOCAL_FLOOR_RULE)
+        assertExcluded(read(policy, Path.of(dir, ".env-dir.local/key.txt")), ENV_LOCAL_FLOOR_RULE)
     }
 
     @Test
@@ -160,8 +185,8 @@ class FileAccessExclusionsTest {
         val dir = fixture()
         writeFile(dir, ".aiignore", "!.env.local\n")
         val policy = FileAccessExclusions.create(dir)
-        assertExcluded(read(policy, Path.of(dir, ".env.local")), ".env*.local")
-        assertExcluded(write(policy, Path.of(dir, ".env.local")), ".env*.local")
+        assertExcluded(read(policy, Path.of(dir, ".env.local")), ENV_LOCAL_FLOOR_RULE)
+        assertExcluded(write(policy, Path.of(dir, ".env.local")), ENV_LOCAL_FLOOR_RULE)
     }
 
     @Test
@@ -233,7 +258,7 @@ class FileAccessExclusionsTest {
         writeFile(outside, "secret.txt")
         val policy = FileAccessExclusions.create(dir)
         assertAllowed(read(policy, Path.of(outside, "secret.txt")))
-        assertExcluded(read(policy, Path.of(outside, ".env.local")), ".env*.local")
+        assertExcluded(read(policy, Path.of(outside, ".env.local")), ENV_LOCAL_FLOOR_RULE)
     }
 
     @Test
@@ -246,7 +271,7 @@ class FileAccessExclusionsTest {
         Files.createDirectories(Path.of(outside, ".env-dir.local"))
         writeFile(outside, ".env-dir.local/key.txt")
         val policy = FileAccessExclusions.create(dir)
-        assertExcluded(read(policy, Path.of(outside, ".env-dir.local/key.txt")), ".env*.local")
+        assertExcluded(read(policy, Path.of(outside, ".env-dir.local/key.txt")), ENV_LOCAL_FLOOR_RULE)
     }
 
     @Test
@@ -574,8 +599,8 @@ class FileAccessExclusionsTest {
         assertTrue(message.contains("from '.aiignore'"), message)
         // A floor entry has no file, so no origin is rendered.
         assertEquals(
-            "'/tmp/.env.local' is excluded from tool access (matches exclusion rule '.env*.local')",
-            exclusionError("/tmp/.env.local", ExclusionVerdict.Excluded(".env*.local", null)),
+            "'/tmp/.env.local' is excluded from tool access (matches exclusion rule '$ENV_LOCAL_FLOOR_RULE')",
+            exclusionError("/tmp/.env.local", ExclusionVerdict.Excluded(ENV_LOCAL_FLOOR_RULE, null)),
         )
     }
 }

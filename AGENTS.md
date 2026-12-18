@@ -372,13 +372,13 @@ stable and an unknown or already closed id answers an empty response without cal
   `verdict(path, entryKind, axis)`. The chain root is the outermost trusted directory containing
   the path (cwd, both tiers, scratch); a `.aiignore` governs its own directory's contents and a
   broken one throws - cached for the turn, never a silent fallback. The floor is a complete layer
-  above the chain (`.env*.local` read+write, `.aiignore` read-only, the session project's
+  above the chain (`.env*.local` read+write except the Symfony dev/test overrides
+  `.env.dev.local` and `.env.test.local`, `.aiignore` read-only, the session project's
   `.ddr-acp-agent/` directory write-only, scoped to the cwd: outside-cwd paths are tested by
   basename for bare rules only) and outranks `!` re-admission. Policy files are readable but never
   writable; `delete_directory`/`move_directory` gate on the write axis over every entry (empty
   excluded directories included) before mutating. No size cap; the ancestor-directory verdict is
-  memoized per turn (once per directory, not per visited entry), and a rule edit applies from the
-  next turn.
+  memoized per directory, not per entry, per turn; a rule edit applies from the next turn.
 - **A file read at test runtime is not an input by default** - a spec or `Dockerfile` edit would
   leave `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as the
   `Dockerfile`, `openspec/**` and `schemas/**` do).

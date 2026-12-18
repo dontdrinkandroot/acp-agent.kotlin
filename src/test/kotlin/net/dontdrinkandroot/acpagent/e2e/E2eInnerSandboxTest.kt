@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 
 /**
  * The inner sandbox's observable contract through a real agent process: a command cannot reach
- * the API key file, a `.env*.local`, an `.aiignore` target or a path outside the view, and its
+ * the API key file, a coded env secret, an `.aiignore` target or a path outside the view, and its
  * `/proc` does not show the agent's root.
  *
  * The suite's harness disables the layer ([E2eAgentTest.agentArguments]) because it must test
@@ -180,7 +180,7 @@ class E2eInnerSandboxTest : E2eAgentTest() {
             assertTrue(!ruleTarget.contains("super-secret-value"), "a rule target must read empty: $ruleTarget")
             val write = bashResult(fixture, "echo x >> .env.local 2>&1 || echo WRITE-REFUSED")
             assertTrue(write.contains("WRITE-REFUSED"), "a masked file must refuse a write: $write")
-            println("[ok] .env*.local files and .aiignore targets are masked in the command view")
+            println("[ok] coded env secrets and .aiignore targets are masked in the command view")
         }
     }
 

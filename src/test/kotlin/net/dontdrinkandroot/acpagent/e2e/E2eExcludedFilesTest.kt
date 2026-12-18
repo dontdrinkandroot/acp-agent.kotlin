@@ -15,10 +15,10 @@ import kotlin.test.assertTrue
 
 /**
  * Black-box file-access exclusions (the fixed default rule set, including the
- * `.env*.local` secret rule, issue #70): direct-target tool calls on an excluded
- * file fail loudly without reading it (no client fs proxy round trip, no
- * permission prompt), and listings/searches hide excluded entries instead of
- * surfacing their existence.
+ * env-local secret rule that spares the dev/test overrides, issue #70):
+ * direct-target tool calls on an excluded file fail loudly without reading it
+ * (no client fs proxy round trip, no permission prompt), and listings/searches
+ * hide excluded entries instead of surfacing their existence.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
 @Pins("configuration", "The project overlay is resolved from the session's project")
@@ -69,6 +69,83 @@ class E2eExcludedFilesTest : E2eAgentTest() {
                 assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
                 assertTrue(ops.fsReadCalls.isEmpty(), "the refusal must not round-trip through the client fs")
                 println("[ok] read_file on .env.local failed without reading or prompting")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e read_file reads a dev env override`() = runBlocking {
+        withE2eAgent("excluded-env-dev", { projectDir ->
+            projectDir.resolve(".env.dev.local").writeText("DEV_ONLY=dev-value")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall(
+                    "read_file",
+                    buildJsonObject {
+                        put("path", projectDir.resolve(".env.dev.local").absolutePath)
+                        put("limit", 100)
+                    },
+                ),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Read the dev env file")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                val toolCall = updates.filterIsInstance<SessionUpdate.ToolCall>().single()
+                val result = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                    .last { it.toolCallId == toolCall.toolCallId }
+                assertEquals(ToolCallStatus.COMPLETED, result.status, "dev read failed: ${result.rawOutput}")
+                assertTrue(result.rawOutput.toString().contains("dev-value"), result.rawOutput.toString())
+                assertTrue(ops.permissionRequests.isEmpty(), "a cwd read must stay prompt-free")
+                println("[ok] read_file read .env.dev.local")
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
+    @Test
+    fun `e2e read_file refuses a prod env override`() = runBlocking {
+        withE2eAgent("excluded-env-prod", { projectDir ->
+            projectDir.resolve(".env.prod.local").writeText("PROD_SECRET=prod-value")
+            MockOpenAiServer(
+                "unused",
+                toolCall = MockToolCall(
+                    "read_file",
+                    buildJsonObject {
+                        put("path", projectDir.resolve(".env.prod.local").absolutePath)
+                        put("limit", 100)
+                    },
+                ),
+            )
+        }) {
+            val connection = connect()
+            try {
+                connection.client.initialize(testClientInfo())
+                val ops = TestClientOperations()
+                val session = newSession(connection.client, projectDir, ops)
+                val events = collectPrompt(session, listOf(ContentBlock.Text("Read the prod env file")))
+                assertEndTurn(events)
+
+                val updates = events.filterIsInstance<Event.SessionUpdateEvent>().map { it.update }
+                val toolCall = updates.filterIsInstance<SessionUpdate.ToolCall>().single()
+                val result = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                    .last { it.toolCallId == toolCall.toolCallId }
+                assertEquals(ToolCallStatus.FAILED, result.status)
+                val output = result.rawOutput.toString()
+                assertTrue(output.contains("excluded from tool access"), output)
+                assertFalse(output.contains("prod-value"), "the refusal must not leak the content: $output")
+                assertTrue(ops.permissionRequests.isEmpty(), "the refusal must not prompt permission")
+                assertTrue(ops.fsReadCalls.isEmpty(), "the refusal must not round-trip through the client fs")
+                println("[ok] read_file refused .env.prod.local")
             } finally {
                 connection.close()
             }

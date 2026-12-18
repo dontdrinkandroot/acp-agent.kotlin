@@ -201,8 +201,15 @@ cannot judge a directory SHALL fail the command instead of leaving it unwalked.
 
 #### Scenario: An existing coded secret is unreadable and unwritable
 
-- **WHEN** a `.env*.local` exists in the working directory when the command starts, at any depth
+- **WHEN** a coded secret such as `.env.local` or `.env.prod.local` exists in the working directory
+  when the command starts, at any depth
 - **THEN** reading it yields empty content and writing to it fails
+
+#### Scenario: Dev and test env overrides stay visible
+
+- **WHEN** `.env.dev.local` or `.env.test.local` exists in the working directory when the command
+  starts and no project rule excludes it
+- **THEN** the command can read and write it, because the code floor spares those names
 
 #### Scenario: The mask's source cannot be poisoned
 
@@ -221,7 +228,7 @@ cannot judge a directory SHALL fail the command instead of leaving it unwalked.
 
 #### Scenario: A secret in a trusted tier is masked too
 
-- **WHEN** a `.env*.local` lies in a readable or writable tier, at any depth
+- **WHEN** `.env.local` or `.env.prod.local` lies in a readable or writable tier, at any depth
 - **THEN** it is masked like one in the working directory
 
 #### Scenario: A policy file cannot be modified
@@ -241,13 +248,13 @@ cannot judge a directory SHALL fail the command instead of leaving it unwalked.
 
 #### Scenario: A secret created by the command itself is not covered
 
-- **WHEN** a command creates a `.env*.local` in the working directory that did not exist when it
+- **WHEN** a command creates a `.env.local` in the working directory that did not exist when it
   started
 - **THEN** that command can read its own file, and the next command sees it masked
 
 #### Scenario: Cache, scratch and temp directories are not walked
 
-- **WHEN** a `.env*.local` lies in a tool cache, in the agent's scratch directory or in `/tmp`
+- **WHEN** a `.env.local` lies in a tool cache, in the agent's scratch directory or in `/tmp`
 - **THEN** the shell can read it, because the promise covers the secrets the user wrote
 
 ### Requirement: A command receives a rebuilt environment
@@ -370,7 +377,7 @@ running long.
 
 #### Scenario: A secret appearing mid-turn is masked for the next command
 
-- **WHEN** a `.env*.local` is created by another process while a command runs
+- **WHEN** a `.env.local` is created by another process while a command runs
 - **THEN** the next command cannot read it
 
 #### Scenario: Nothing is created on the host

@@ -13,6 +13,8 @@ import kotlin.random.Random
  * doubles and fs-proxy doubles. Internal so it stays test-scoped.
  */
 
+internal const val ENV_LOCAL_FLOOR_RULE = "{.env*.local,!.env.dev.local,!.env.test.local}"
+
 internal fun tmpDir(): String {
     val dir = "/tmp/acp-agent-test-${Random.nextBytes(6).toHex()}"
     SystemFileSystem.createDirectories(Path(dir))

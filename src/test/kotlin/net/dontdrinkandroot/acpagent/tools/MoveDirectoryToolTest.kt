@@ -88,7 +88,7 @@ class MoveDirectoryToolTest {
         )
         assertTrue(result.isError, result.text)
         assertTrue(result.text.contains("$source/.env.local"), result.text)
-        assertTrue(result.text.contains("exclusion rule '.env*.local'"), result.text)
+        assertTrue(result.text.contains("exclusion rule '$ENV_LOCAL_FLOOR_RULE'"), result.text)
         assertTrue(SystemFileSystem.exists(Path("$source/a.txt")), "the refused tree must stay in place")
         assertFalse(SystemFileSystem.exists(Path("$dir/missing")), "no destination parent may be created")
     }

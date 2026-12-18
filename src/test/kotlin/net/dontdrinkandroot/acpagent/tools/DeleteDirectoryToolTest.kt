@@ -103,7 +103,7 @@ class DeleteDirectoryToolTest {
     @Test
     fun `delete_directory refuses a tree holding an excluded file`() = runBlocking {
         // The tree gate asks the write axis: a tree holding an entry the model
-        // may not write - here the `.env*.local` secret - is refused whole, so
+        // may not write - here a coded env secret - is refused whole, so
         // the write hole does not open exactly where the damage is largest.
         // The refusal names the offending entry and the deciding rule, and
         // leaves the tree untouched.
@@ -118,7 +118,7 @@ class DeleteDirectoryToolTest {
         val result = DeleteDirectoryTool().execute(buildJsonObject { put("path", target) }, testContext(dir))
         assertTrue(result.isError, result.text)
         assertTrue(result.text.contains("$target/.env.local"), result.text)
-        assertTrue(result.text.contains("exclusion rule '.env*.local'"), result.text)
+        assertTrue(result.text.contains("exclusion rule '$ENV_LOCAL_FLOOR_RULE'"), result.text)
         assertFalse(result.text.contains("hunter2"), "the secret must not appear in the result text")
         assertTrue(java.io.File("$target/.env.local").isFile, "the refused tree must stay untouched")
         assertTrue(java.io.File("$target/a.txt").isFile, "the refused tree must stay untouched")

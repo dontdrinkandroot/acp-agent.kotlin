@@ -288,7 +288,7 @@ class GrepToolTest {
         )
         assertTrue(grep.isError, "an excluded file must be refused, was: ${grep.text}")
         assertEquals(
-            "'$dir/.env.local' is excluded from tool access (matches exclusion rule '.env*.local')",
+            "'$dir/.env.local' is excluded from tool access (matches exclusion rule '$ENV_LOCAL_FLOOR_RULE')",
             grep.text
         )
     }

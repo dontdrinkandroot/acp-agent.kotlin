@@ -235,10 +235,15 @@ forward any agent configuration variable.
 
 #### Scenario: An excluded entry is masked at any depth
 
-- **WHEN** a `.env*.local` or an `.aiignore`-excluded entry exists in the project or a tier, at the
-  top level or below
+- **WHEN** a `.env.local` or `.env.prod.local` or an `.aiignore`-excluded entry exists in the
+  project or a tier, at the top level or below
 - **THEN** the container sees an empty read-only file or directory there, caches and the scratch
   directory are not walked, and the mask artifacts are removed on exit
+
+#### Scenario: A dev or test override stays visible
+
+- **WHEN** the project holds `.env.dev.local` or `.env.test.local` and no project rule excludes it
+- **THEN** the container sees the file as it is, because the code floor spares those names
 
 #### Scenario: A policy file stays read-only
 

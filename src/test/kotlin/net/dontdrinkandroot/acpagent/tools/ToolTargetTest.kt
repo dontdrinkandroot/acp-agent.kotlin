@@ -86,7 +86,7 @@ class ToolTargetTest {
         val error = rejected(resolveToolTarget(testContext(cwd), arguments))
         assertTrue(error.isError)
         assertTrue(error.text.contains("excluded from tool access"), error.text)
-        assertTrue(error.text.contains("exclusion rule '.env*.local'"), error.text)
+        assertTrue(error.text.contains("exclusion rule '$ENV_LOCAL_FLOOR_RULE'"), error.text)
     }
 
     @Test

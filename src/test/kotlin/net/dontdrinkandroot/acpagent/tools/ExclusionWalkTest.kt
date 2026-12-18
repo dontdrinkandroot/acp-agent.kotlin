@@ -50,6 +50,22 @@ class ExclusionWalkTest {
     }
 
     @Test
+    fun `dev and test env overrides are not walked while other env locals are`() {
+        project.resolve(".env.local").writeText("A=1\n")
+        project.resolve(".env.prod.local").writeText("B=2\n")
+        project.resolve(".env.dev.local").writeText("C=3\n")
+        project.resolve(".env.test.local").writeText("D=4\n")
+        project.resolve("sub").createDirectories().resolve(".env.dev.local").writeText("E=5\n")
+        tier.resolve(".env.test.local").writeText("F=6\n")
+        val found = walk(project, tier)
+        assertEquals(
+            setOf(project.resolve(".env.local").toString(), project.resolve(".env.prod.local").toString()),
+            found.paths(),
+            "the dev and test overrides must stay visible: $found",
+        )
+    }
+
+    @Test
     fun `a rule-excluded directory is reported once, not per descendant`() {
         project.resolve(".aiignore").writeText("vendor\n")
         project.resolve("vendor/a/b").createDirectories().resolve("x.txt").writeText("x")

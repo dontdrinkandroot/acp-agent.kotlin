@@ -213,6 +213,28 @@ class InnerSandboxViewTest {
     }
 
     @Test
+    fun `dev and test env overrides stay unmasked while other env locals are masked`() {
+        project.resolve(".env.local").writeText("SECRET=1\n")
+        project.resolve(".env.prod.local").writeText("SECRET=2\n")
+        project.resolve(".env.dev.local").writeText("LOCAL=3\n")
+        project.resolve(".env.test.local").writeText("TEST=4\n")
+        val view = compose()
+        val tokens = view.tokens()
+        for (excluded in listOf(".env.local", ".env.prod.local")) {
+            assertTrue(
+                tokens.containsAll(listOf("--ro-bind", emptyMask.toString(), project.resolve(excluded).toString())),
+                "$excluded must be masked, argv: $tokens",
+            )
+        }
+        for (plain in listOf(".env.dev.local", ".env.test.local")) {
+            assertTrue(
+                tokens.none { it.contains(project.resolve(plain).toString()) },
+                "$plain must stay visible, argv: $tokens",
+            )
+        }
+    }
+
+    @Test
     fun `a secret in a tier and in a subdirectory is masked at any depth`() {
         tier.resolve(".env.local").writeText("SECRET=1\n")
         project.resolve("sub/deep").createDirectories().resolve(".env.local").writeText("SECRET=2\n")
