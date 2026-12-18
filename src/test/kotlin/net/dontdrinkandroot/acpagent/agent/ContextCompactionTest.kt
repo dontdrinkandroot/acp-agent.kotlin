@@ -55,6 +55,21 @@ class ContextCompactionTest {
     }
 
     @Test
+    fun `the retained tail is capped for a large context window`() {
+        val history = listOf(
+            userMessage("a".repeat(400_000)),
+            userMessage("b".repeat(50_000)),
+            userMessage("c".repeat(50_000)),
+        )
+        val cut = findCompactionBoundary(history, active = null, contextLength = 1_000_000)
+        assertEquals(
+            CompactionCut.Range(2),
+            cut,
+            "a quarter of 1M would keep everything; the cap keeps only the newest item",
+        )
+    }
+
+    @Test
     fun `the cut respects tool-call pairing`() {
         val history = listOf(
             userMessage("a".repeat(400)),

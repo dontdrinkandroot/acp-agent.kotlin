@@ -64,15 +64,22 @@ message.
 ### Requirement: The summarized range is chosen by a size budget over a safe boundary
 
 The summarized range SHALL be chosen by an estimated size (encoded characters divided by four)
-against the selected model's context length: everything older than the newest quarter of the
-window SHALL be summarized and that tail SHALL stay verbatim. The cut SHALL land on an item
-boundary that never splits a tool call from its result. An unknown context length or nothing
+against the selected model's context length: the newest quarter of the window, capped at 15,000
+tokens, SHALL stay verbatim and everything older SHALL be summarized. The cut SHALL land on an
+item boundary that never splits a tool call from its result. An unknown context length or nothing
 older than the tail SHALL refuse the command with a message.
 
 #### Scenario: Older items are summarized and the tail stays verbatim
 
 - **WHEN** the model view exceeds the tail budget
 - **THEN** the newest items within the tail budget stay verbatim and every older item is summarized
+
+#### Scenario: A large window caps the retained tail
+
+- **WHEN** the selected model's context length exceeds 60,000 tokens and older history lies beyond
+  the newest 15,000 estimated tokens
+- **THEN** at most the newest 15,000 estimated tokens stay verbatim and every older item is
+  summarized
 
 #### Scenario: The cut respects tool-call pairing
 

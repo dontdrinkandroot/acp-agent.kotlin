@@ -55,9 +55,9 @@ edits your project, runs commands, and talks to LLMs via
   and it never enters the conversation.
 - **`/compact` slash command** — summarizes older conversation history into a persisted
   summary and derives the model's view as that summary plus the newest quarter of the context
-  window verbatim, so a long session can reclaim context. The stored history and load replay
-  stay complete; the command is manual and costs one summarize model call (folded in chunks
-  when one request cannot carry the range).
+  window verbatim, capped at 15,000 tokens, so a long session can reclaim context. The stored
+  history and load replay stay complete; the command is manual and costs one summarize model
+  call (folded in chunks when one request cannot carry the range).
 
 ## Requirements
 
@@ -406,7 +406,8 @@ from.
 
 When a long task fills the model's context window, type `/compact` in a chat turn.
 The agent summarizes everything older than the newest quarter of the selected
-model's context length in a dedicated summarize request (same model, no tools)
+model's context length - capped at 15,000 tokens, so a large context window never
+retains more than that - in a dedicated summarize request (same model, no tools)
 and reports how many items were summarized, how many stay verbatim and the
 estimated model-view size before and after, followed by the full summary. The
 recent tail stays verbatim; the summary enters the model's view as one user

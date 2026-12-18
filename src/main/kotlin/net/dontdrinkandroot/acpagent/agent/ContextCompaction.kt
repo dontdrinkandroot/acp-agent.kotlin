@@ -70,9 +70,17 @@ internal sealed interface CompactionCut {
 }
 
 /**
+ * Ceiling for the verbatim tail: a quarter of a large context window would
+ * exceed the conversation itself and make `/compact` refuse a quarter-full
+ * session, so the retained tail stops growing at this size.
+ */
+internal const val MAX_RETAINED_TAIL_TOKENS = 15_000
+
+/**
  * Chooses the cut by size over the current model view: everything older than
- * the newest quarter of the selected model's context length is summarized, the
- * tail stays verbatim, and the cut never splits a tool call from its result.
+ * the newest quarter of the selected model's context length, capped at
+ * [MAX_RETAINED_TAIL_TOKENS] tokens, is summarized, the tail stays verbatim,
+ * and the cut never splits a tool call from its result.
  * With an active compaction the view starts with its summary message, so the
  * returned boundary points into history and is always after the active one.
  */
@@ -82,7 +90,7 @@ internal fun findCompactionBoundary(
     contextLength: Int,
 ): CompactionCut {
     if (contextLength <= 0) return CompactionCut.UnknownContextLength
-    val tailBudgetTokens = contextLength / 4
+    val tailBudgetTokens = (contextLength / 4).coerceAtMost(MAX_RETAINED_TAIL_TOKENS)
     val activeBoundary = active?.boundary?.coerceIn(0, history.size)
     val view = if (active == null || activeBoundary == null) {
         compactionViewWire(history, null)
