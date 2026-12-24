@@ -647,7 +647,7 @@ shared into the sandbox: `ANDROID_HOME`/`ANDROID_SDK_ROOT`/`ANDROID_USER_HOME`, 
 `PIP_CACHE_DIR`, `COMPOSER_CACHE_DIR`, `YARN_CACHE_FOLDER`, `HF_HOME`,
 `NPM_CONFIG_CACHE`, `CARGO_HOME`, `GOMODCACHE`, `NUGET_PACKAGES`, `PUB_CACHE`,
 `PNPM_CONFIG_STORE_DIR`/`PNPM_CONFIG_CACHE_DIR`/`PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE`,
-`KONAN_DATA_DIR`, `GRADLE_USER_HOME`, `UV_LINK_MODE`, plus `TZ`, the locale and the git
+`KONAN_DATA_DIR`, `RUSTUP_HOME`, `GRADLE_USER_HOME`, `UV_LINK_MODE`, plus `TZ`, the locale and the git
 identity. An unusable value (relative, `/`, a missing directory) fails loudly in both modes.
 Docker itself comes from `PATH` (see Troubleshooting). `stateDir`, `homeVolume`, `extraArgs`,
 `capAdd` and `rwRootfs` are container-only knobs — the direct variant masks its own state

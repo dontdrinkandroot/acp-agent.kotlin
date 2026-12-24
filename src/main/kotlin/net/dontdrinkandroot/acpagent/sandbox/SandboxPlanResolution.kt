@@ -19,6 +19,7 @@ private val CONTAINER_CACHE_DESTINATIONS: Map<String, String> = mapOf(
     "pnpm-store" to "$CONTAINER_HOME/.local/share/pnpm/store",
     "pnpm-cache" to "$CONTAINER_HOME/.cache/pnpm",
     "konan" to "$CONTAINER_HOME/.konan",
+    "rustup" to "$CONTAINER_HOME/.rustup",
 )
 
 /**

@@ -46,6 +46,7 @@ object SandboxPins {
         pnpmStoreAndCacheDirsAreIdentityMountedAndForwarded(),
         pnpmGlobalVirtualStoreIsForwardedWhenSet(),
         pnpmDefaultCandidatesAreMountedAtTheContainerDefaults(),
+        rustupDefaultCandidateIsMountedAtTheContainerDefault(),
         mountCachesZeroIgnoresExplicitCacheConfigEntirely(),
         readAxisFileIsMaskedWithTheEmptyMaskFile(),
         readAxisDirectoryIsMaskedWithTheEmptyMaskDirectory(),
@@ -319,6 +320,15 @@ private fun pnpmDefaultCandidatesAreMountedAtTheContainerDefaults() = pin(
     mount("type=bind,src=/fixtures/xdg-cache/pnpm,dst=$CONTAINER_HOME/.cache/pnpm")
     envValue("PNPM_CONFIG_STORE_DIR", "$CONTAINER_HOME/.local/share/pnpm/store")
     envValue("PNPM_CONFIG_CACHE_DIR", "$CONTAINER_HOME/.cache/pnpm")
+}
+
+private fun rustupDefaultCandidateIsMountedAtTheContainerDefault() = pin(
+    "rustup default candidate is mounted at the container default",
+    fixtureDirectories = listOf("$FIXTURE_HOME/.rustup"),
+) {
+    // The toolchains live at the tool's in-container default; the host path is not kept.
+    mount("type=bind,src=$FIXTURE_HOME/.rustup,dst=$CONTAINER_HOME/.rustup")
+    envValue("RUSTUP_HOME", "$CONTAINER_HOME/.rustup")
 }
 
 private fun mountCachesZeroIgnoresExplicitCacheConfigEntirely() = pin(
@@ -893,7 +903,7 @@ internal val ALLOWED_ENV_KEYS = setOf(
     "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_NAME",
     "GOMODCACHE", "GRADLE_USER_HOME", "HF_HOME", "HOME", "KONAN_DATA_DIR",
     "NPM_CONFIG_CACHE", "NUGET_PACKAGES", "PIP_CACHE_DIR", "PNPM_CONFIG_CACHE_DIR",
-    "PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE", "PNPM_CONFIG_STORE_DIR", "PUB_CACHE",
+    "PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE", "PNPM_CONFIG_STORE_DIR", "PUB_CACHE", "RUSTUP_HOME",
     "TERM", "TZ", "UV_CACHE_DIR", "UV_LINK_MODE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
     "XDG_DATA_HOME", "XDG_STATE_HOME", "YARN_CACHE_FOLDER",
 )

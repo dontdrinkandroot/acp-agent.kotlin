@@ -27,6 +27,7 @@ val TOOL_CACHE_ENTRIES: List<ToolCacheEntry> = listOf(
     ToolCacheEntry("pnpm-store", "PNPM_CONFIG_STORE_DIR", listOf("%data%/pnpm/store")),
     ToolCacheEntry("pnpm-cache", "PNPM_CONFIG_CACHE_DIR", listOf("%cache%/pnpm")),
     ToolCacheEntry("konan", "KONAN_DATA_DIR", listOf("%home%/.konan")),
+    ToolCacheEntry("rustup", "RUSTUP_HOME", listOf("%home%/.rustup")),
 )
 
 /** Expands the `%home%`/`%cache%`/`%data%` placeholders of the table against [facts]. */
