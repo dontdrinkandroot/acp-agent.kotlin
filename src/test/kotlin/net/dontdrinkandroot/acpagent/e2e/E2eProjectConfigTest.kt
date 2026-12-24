@@ -24,7 +24,7 @@ import kotlin.test.*
  * the process level by `SandboxSupervisorTest`; here the agent's decision is the subject.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
-@Pins("configuration", "The project overlay is resolved from the session's project")
+@Pins("configuration", "The project overlay is resolved per session")
 class E2eProjectConfigTest : E2eAgentTest() {
 
     private fun overlay(readable: File): String =

@@ -517,7 +517,9 @@ class SandboxSupervisorTest {
     }
 
     @Test
-    fun `a project overlay naming a missing directory refuses the sandbox`() {
+    fun `a project overlay naming a missing directory is refused by the host probes`() {
+        // The parser no longer rejects a missing directory (the agent warns and ignores it);
+        // the supervisor keeps its own plan-level refusal of a missing host path.
         val missing = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "overlay-missing-")
             .resolve("gone")
         val fixture = fixture(
@@ -528,8 +530,8 @@ class SandboxSupervisorTest {
             val run = run(fixture)
             assertEquals(1, run.exitCode)
             assertTrue(
-                run.stderr.contains("'$missing' does not exist or is not a directory"),
-                "expected the overlay's refusal naming the path, stderr: ${run.stderr}",
+                run.stderr.contains("'$missing' does not exist on the host"),
+                "expected the plan's refusal naming the path, stderr: ${run.stderr}",
             )
             assertTrue(!Files.exists(fixture.log), "a refused startup must never compose a docker run")
         } finally {

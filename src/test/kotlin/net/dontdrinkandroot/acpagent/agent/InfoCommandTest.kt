@@ -1,13 +1,12 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.model.ContentBlock
-import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.config.Secret
-import net.dontdrinkandroot.acpagent.config.UnlistedPaths
+import net.dontdrinkandroot.acpagent.config.*
 import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.*
 
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("agent-process", "Ignored permission directories are reported by /info")
 @Pins("inner-sandbox", "The state is reported by /info")
 class InfoCommandTest {
 
@@ -125,6 +124,44 @@ class InfoCommandTest {
             "- Scratch: `/tmp/scratch`",
             "- Project file: (none)",
         ).forEach { expected -> assertContains(rendered, expected) }
+    }
+
+    @Test
+    fun `ignored directories are reported with reason and source`() {
+        val withIgnored = snapshot().copy(
+            config = config().copy(
+                ignoredDirectories = listOf(
+                    IgnoredDirectory(
+                        "/srv/gone",
+                        IgnoredDirectoryReason.MISSING,
+                        "/home/me/.config/ddr-acp-agent/config.json"
+                    ),
+                    IgnoredDirectory(
+                        "/srv/file",
+                        IgnoredDirectoryReason.NOT_A_DIRECTORY,
+                        "/project/.ddr-acp-agent/config.json"
+                    ),
+                ),
+            )
+        )
+        val rendered = renderInfo(withIgnored)
+        assertContains(rendered, "## Ignored directories")
+        assertContains(
+            rendered,
+            "- `/srv/gone` (does not exist) - `/home/me/.config/ddr-acp-agent/config.json`",
+        )
+        assertContains(
+            rendered,
+            "- `/srv/file` (is not a directory) - `/project/.ddr-acp-agent/config.json`",
+        )
+    }
+
+    @Test
+    fun `no ignored directories means no section`() {
+        assertFalse(
+            renderInfo(snapshot()).contains("## Ignored directories"),
+            "a clean configuration must not grow an empty section",
+        )
     }
 
     @Test

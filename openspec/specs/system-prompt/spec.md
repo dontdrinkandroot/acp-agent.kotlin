@@ -79,7 +79,8 @@ bash mode. An absent or unreadable file SHALL leave the section out.
 When read or write tiers are configured, the prompt SHALL list the trusted paths: the
 working directory as implicitly readable and writable, the read-only tier as available in
 every mode, and the write tier as available in build and bash mode. When unlisted paths are
-denied, it SHALL state that paths outside every tier are refused without a prompt.
+denied, it SHALL state that paths outside every tier are refused without a prompt. Only
+effective entries SHALL be listed.
 
 #### Scenario: Tiers are listed
 - **WHEN** readable and writable directories are configured
@@ -92,6 +93,11 @@ denied, it SHALL state that paths outside every tier are refused without a promp
 #### Scenario: No tiers, no section
 - **WHEN** neither tier is configured
 - **THEN** the prompt carries no trusted-paths section
+
+#### Scenario: An ignored directory is not listed
+
+- **WHEN** a readable or writable tier entry does not exist or is not a directory
+- **THEN** the prompt never names that path, while the remaining effective entries are listed
 
 ### Requirement: Excluded files are announced with their escape hatch
 

@@ -53,7 +53,8 @@ the tier check as a whole.
 ### Requirement: The readable and writable tiers grant prompt-free access
 The read-only path tools (`read_file`, `list_dir`, `glob`, `grep`) SHALL run without asking
 when all targets lie inside the readable or writable tier. The mutating path tools SHALL run
-without asking when all targets lie inside the writable tier.
+without asking when all targets lie inside the writable tier. A configured directory that was
+warned about and ignored SHALL NOT count as a tier.
 
 #### Scenario: A read under the readable tier
 - **WHEN** `grep` is called for a path under a configured readable directory
@@ -66,6 +67,11 @@ without asking when all targets lie inside the writable tier.
 #### Scenario: Siblings are not covered
 - **WHEN** the target is a sibling of a configured tier, not inside it
 - **THEN** the call asks
+
+#### Scenario: An ignored directory grants no access
+
+- **WHEN** a configured directory was missing at resolution and the target lies under it after it appears
+- **THEN** the call follows `permissions.unlistedPaths` instead of running prompt-free
 
 ### Requirement: A path outside every tier follows the configured policy
 With `permissions.unlistedPaths = prompt` the agent SHALL ask. With `deny` it SHALL refuse

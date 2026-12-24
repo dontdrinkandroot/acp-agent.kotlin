@@ -95,6 +95,14 @@ public data class Config(
      * host mode either. `Config.load` always sets it.
      */
     val mountCaches: Boolean = true,
+    /**
+     * Configured readable/writable directory entries that were warned about and ignored
+     * because they do not exist or are not a directory. Kept apart from the effective
+     * tiers so `/info` can report why a grant is not active; policy and prompt only ever
+     * see the effective lists. Base entries carry the global config file as source,
+     * overlay entries the project config file.
+     */
+    val ignoredDirectories: List<IgnoredDirectory> = emptyList(),
 ) {
 
     /**
@@ -106,22 +114,40 @@ public data class Config(
      * session that asked for it - a checkout's grant file must never be half applied,
      * and must never take the whole agent down either (other projects share it).
      *
+     * A directory entry in the overlay that does not exist or is not a directory is
+     * warned about via [warnings] and dropped from the effective tiers: it never
+     * becomes a trust root and never reaches the prompt. The warning fires on every
+     * session that resolves the overlay, because the overlay is resolved per session.
+     *
      * The result is resolved once per session and immutable: its tiers are part of
      * the cached prompt prefix, so an overlay edit applies to the **next** session,
      * the same cadence `AGENTS.md` has.
      */
-    public fun withProjectOverlay(cwd: Path): Config {
+    public fun withProjectOverlay(cwd: Path, warnings: (String) -> Unit = {}): Config {
         val overlay = readProjectConfig(cwd) ?: return this
+        val source = overlay.file.toString()
+        val permissions = overlay.config.permissions
+        val (overlayReadable, ignoredReadable) =
+            filterUsableDirectories(permissions.readableDirectories, source)
+        val (overlayWritable, ignoredWritable) =
+            filterUsableDirectories(permissions.writableDirectories, source)
+        val filteredPermissions = permissions.copy(
+            readableDirectories = overlayReadable,
+            writableDirectories = overlayWritable,
+        )
         val tiers = mergePermissionTiers(
             PermissionTiers(readableDirectories, writableDirectories, unlistedPaths),
-            overlay.config.permissions,
+            filteredPermissions,
         )
+        val ignored = ignoredReadable + ignoredWritable
+        ignored.forEach { warnings(ignoredDirectoryMessage(it)) }
         return copy(
             readableDirectories = tiers.readableDirectories,
             writableDirectories = tiers.writableDirectories,
             unlistedPaths = tiers.unlistedPaths,
             agentsMdBudget = agentsMdBudget.overriddenBy(overlay.config.agentsMdBudget),
-            projectConfigFile = overlay.file.toString(),
+            projectConfigFile = source,
+            ignoredDirectories = ignoredDirectories + ignored,
         )
     }
 
@@ -162,8 +188,9 @@ public data class Config(
          * file-only, and a `DDR_ACP_AGENT_*` variable is deliberately inert
          * (issue #84).
          *
-         * [warnings] receives non-fatal findings (a configured directory that
-         * does not exist); they never fail the startup.
+         * [warnings] receives non-fatal findings (a configured directory that does
+         * not exist or is not a directory, which is ignored and reported in `/info`);
+         * they never fail the startup.
          */
         public fun load(
             env: Map<String, String> = platformEnv(),
@@ -172,8 +199,20 @@ public data class Config(
             warnings: (String) -> Unit = {},
         ): Config {
             val sources = readBaseConfigSources(env, home, profile?.let { profileFileName(it) })
+            val configFile = sources.configFile?.toString() ?: CONFIG_FILE_NAME
+            val basePermissions = sources.base.permissions
+            val (readable, ignoredReadable) =
+                filterUsableDirectories(basePermissions?.readableDirectories, configFile)
+            val (writable, ignoredWritable) =
+                filterUsableDirectories(basePermissions?.writableDirectories, configFile)
             // No overlay here: the process configuration is what every session starts from.
-            val tiers = mergePermissionTiers(base = sources.base.permissions, project = null)
+            val tiers = PermissionTiers(
+                readable,
+                writable,
+                basePermissions?.unlistedPaths ?: UnlistedPaths.PROMPT,
+            )
+            val ignored = ignoredReadable + ignoredWritable
+            ignored.forEach { warnings(ignoredDirectoryMessage(it)) }
             val apiKey = resolveApiKey(sources.base.openRouter?.apiKeyFile, sources.configDir)
 
             return Config(
@@ -193,15 +232,9 @@ public data class Config(
                 agentsMdBudget = AgentsMdBudget().overriddenBy(sources.base.tools?.agentsMdBudget),
                 openRouterApiKeyFile = apiKey.path.toString(),
                 mountCaches = sources.base.sandbox?.mountCaches ?: true,
-            ).also { config -> config.directoryWarnings().forEach(warnings) }
+                ignoredDirectories = ignored,
+            )
         }
-
-        /** Warnings for configured directories that do not exist yet (not fatal). */
-        internal fun Config.directoryWarnings(): List<String> =
-            (readableDirectories + writableDirectories)
-                .distinct()
-                .filterNot { Files.isDirectory(Path.of(it)) }
-                .map { "configured directory '$it' does not exist" }
 
         /**
          * The config directory: `$XDG_CONFIG_HOME/ddr-acp-agent`, or
@@ -356,6 +389,8 @@ internal data class ConfigSources(
     val base: ConfigFile,
     /** The project overlay of the launch directory, or null when it has none (supervisor only). */
     val project: ProjectConfigSource?,
+    /** The selected base config file (`config.json` or a profile file) inside [configDir]. */
+    val configFile: Path? = null,
 )
 
 /**
@@ -373,6 +408,7 @@ internal fun readBaseConfigSources(
         configDir = directory,
         base = Config.readConfigFile(configFileName, directory),
         project = null,
+        configFile = directory.resolve(configFileName ?: Config.CONFIG_FILE_NAME),
     )
 }
 
@@ -434,3 +470,51 @@ internal fun mergePermissionTiers(
 /** Base entries first, project additions appended; `distinct()` keeps the first occurrence. */
 private fun unionDirectories(base: List<String>?, project: List<String>?): List<String> =
     (base.orEmpty() + project.orEmpty()).distinct()
+
+/** Why a configured permission directory was ignored. */
+public enum class IgnoredDirectoryReason {
+    MISSING,
+    NOT_A_DIRECTORY,
+}
+
+/** A configured readable/writable entry that was warned about and dropped from the tiers. */
+public data class IgnoredDirectory(
+    val path: String,
+    val reason: IgnoredDirectoryReason,
+    /** The configuration file the entry came from, so the user knows which file to edit. */
+    val source: String,
+)
+
+/** Human-readable reason, shared by the startup warning and `/info`. */
+internal val IgnoredDirectoryReason.label: String
+    get() = when (this) {
+        IgnoredDirectoryReason.MISSING -> "does not exist"
+        IgnoredDirectoryReason.NOT_A_DIRECTORY -> "is not a directory"
+    }
+
+internal fun ignoredDirectoryMessage(ignored: IgnoredDirectory): String =
+    "configured directory '${ignored.path}' ${ignored.reason.label} (in ${ignored.source}), ignoring it"
+
+/**
+ * Splits a configured directory list into entries usable as trust roots and entries that
+ * cannot be used. Only the filesystem state is checked (exists, is a directory) - no
+ * permission-bit probe: that depends on the process and the sandbox view, not the config.
+ * Pure enough to unit-test; the caller emits the warnings and keeps the ignored entries
+ * for `/info`.
+ */
+internal fun filterUsableDirectories(
+    directories: List<String>?,
+    source: String,
+): Pair<List<String>, List<IgnoredDirectory>> {
+    val usable = mutableListOf<String>()
+    val ignored = mutableListOf<IgnoredDirectory>()
+    directories.orEmpty().forEach { path ->
+        val entry = Path.of(path)
+        when {
+            Files.isDirectory(entry) -> usable += path
+            Files.exists(entry) -> ignored += IgnoredDirectory(path, IgnoredDirectoryReason.NOT_A_DIRECTORY, source)
+            else -> ignored += IgnoredDirectory(path, IgnoredDirectoryReason.MISSING, source)
+        }
+    }
+    return usable to ignored
+}

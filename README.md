@@ -367,20 +367,20 @@ configuration key is added without its schema entry.
 
 Every key above is documented in the example — the most important ones:
 
-| Key                               | Default                        | Description                                                                                                                                                                                                                                                |
-|-----------------------------------|--------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `openRouter.defaultModel`         | `openrouter/auto`              | Initial model; switchable per session.                                                                                                                                                                                                                     |
-| `openRouter.baseUrl`              | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint (e.g. a proxy).                                                                                                                                                                                                                 |
-| `tools.maxTurnRequests`           | `100`                          | Tool-calling LLM iterations per prompt before a final text-only summary (>= 1).                                                                                                                                                                            |
-| `tools.fsProxy`                   | `true`                         | `false` forces local file access even when the client offers the fs proxy.                                                                                                                                                                                 |
-| `tools.bash.timeoutSeconds`       | `600`                          | Shell command timeout, 1-3600 seconds (whole process tree is killed).                                                                                                                                                                                      |
-| `tools.webFetch.allowPrivate`     | `false`                        | `true` lets `web_fetch` reach private/loopback/CGNAT/ULA hosts (non-public addresses are blocked by default to prevent SSRF).                                                                                                                              |
-| `tools.agentsMdBudget`            | `{"lines": 500, "kib": 48}`    | Budget the `check_agents_md_budget` tool reports against (both fields at least 1; override field by field in `.ddr-acp-agent/config.json`). No off switch - set a value the file never reaches.                                                            |
-| `mcp.trustAnnotations`            | `true`                         | `false` treats all MCP tools as untrusted: always ask, even when the server claims read-only.                                                                                                                                                              |
-| `permissions.readableDirectories` | *(none)*                       | Absolute paths (never `/`): the read-only path tools run there without a prompt. Under the docker sandbox this list **is** the read-only mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session).                    |
-| `permissions.writableDirectories` | *(none)*                       | Absolute paths (never `/`): the mutating path tools run there without a prompt (implies readable). Under the docker sandbox this list **is** the read-write mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session). |
-| `permissions.unlistedPaths`       | `prompt`                       | `prompt` asks via `session/request_permission`; `deny` refuses outright, naming the config entry that would have covered the path.                                                                                                                         |
-| `scratchDir`                      | `/tmp/ddr-acp-agent`           | The agent's own scratch directory, read-trusted like a readable directory. Must be absolute and not `/`; created `0700` and verified at session start. Never cleaned up.                                                                                   |
+| Key                               | Default                        | Description                                                                                                                                                                                                                                                                                                                                   |
+|-----------------------------------|--------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `openRouter.defaultModel`         | `openrouter/auto`              | Initial model; switchable per session.                                                                                                                                                                                                                                                                                                        |
+| `openRouter.baseUrl`              | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint (e.g. a proxy).                                                                                                                                                                                                                                                                                                    |
+| `tools.maxTurnRequests`           | `100`                          | Tool-calling LLM iterations per prompt before a final text-only summary (>= 1).                                                                                                                                                                                                                                                               |
+| `tools.fsProxy`                   | `true`                         | `false` forces local file access even when the client offers the fs proxy.                                                                                                                                                                                                                                                                    |
+| `tools.bash.timeoutSeconds`       | `600`                          | Shell command timeout, 1-3600 seconds (whole process tree is killed).                                                                                                                                                                                                                                                                         |
+| `tools.webFetch.allowPrivate`     | `false`                        | `true` lets `web_fetch` reach private/loopback/CGNAT/ULA hosts (non-public addresses are blocked by default to prevent SSRF).                                                                                                                                                                                                                 |
+| `tools.agentsMdBudget`            | `{"lines": 500, "kib": 48}`    | Budget the `check_agents_md_budget` tool reports against (both fields at least 1; override field by field in `.ddr-acp-agent/config.json`). No off switch - set a value the file never reaches.                                                                                                                                               |
+| `mcp.trustAnnotations`            | `true`                         | `false` treats all MCP tools as untrusted: always ask, even when the server claims read-only.                                                                                                                                                                                                                                                 |
+| `permissions.readableDirectories` | *(none)*                       | Absolute paths (never `/`): the read-only path tools run there without a prompt. Under the docker sandbox this list **is** the read-only mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session). A directory that does not exist or is not a directory is warned about and ignored.                    |
+| `permissions.writableDirectories` | *(none)*                       | Absolute paths (never `/`): the mutating path tools run there without a prompt (implies readable). Under the docker sandbox this list **is** the read-write mount list. A project can add entries via `.ddr-acp-agent/config.json` (resolved per session). A directory that does not exist or is not a directory is warned about and ignored. |
+| `permissions.unlistedPaths`       | `prompt`                       | `prompt` asks via `session/request_permission`; `deny` refuses outright, naming the config entry that would have covered the path.                                                                                                                                                                                                            |
+| `scratchDir`                      | `/tmp/ddr-acp-agent`           | The agent's own scratch directory, read-trusted like a readable directory. Must be absolute and not `/`; created `0700` and verified at session start. Never cleaned up.                                                                                                                                                                      |
 
 ### Inspecting the effective configuration (`/info`)
 
@@ -390,7 +390,9 @@ configuration it actually resolved: agent version and build, the session's cwd,
 mode and model, the effective reasoning/provider selection, the behaviour
 switches, and the trusted paths including the API key **file** (never the key
 itself) and the project overlay that was applied to this session (`(none)` when
-the session's directory has none).
+the session's directory has none). Configured directories that were ignored because
+they are missing or not a directory appear in an `Ignored directories` section with
+their reason and source file.
 
 The command is answered locally: it spends no tokens, does not call the model
 and does not become part of the conversation (not stored in the session record,
@@ -504,8 +506,8 @@ make a policy file writable.
 mounted read-only, a writable one read-write, at the identical in-container path, so
 the agent trusts exactly what is mounted. The supervisor reads the same files
 (`config.json` plus the project overlay) and composes the mounts from the merged
-`permissions.*`; a configured directory that does not exist aborts the sandbox
-(docker cannot mount it).
+`permissions.*`; a configured directory that does not exist aborts the sandbox (docker cannot mount it). (The agent
+itself warns about and ignores such a directory.)
 
 **Both sandboxes mask the excluded entries.** The supervisor walks the project and the
 tiers at container start with the same policy the file tools use and composes one
@@ -547,10 +549,10 @@ legacy `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored - there is 
   `lines` or `kib` replaces that field, an absent one keeps the global value, and an
   empty group changes nothing — so a project can lower its line limit without
   touching the inherited size limit.
-* **Absolute paths only, never `/`**, and every named directory must exist — a
-  missing directory fails startup naming the path. (The global lists only warn
-  about a missing directory, because they may name mounts of another machine; this
-  file is part of the checkout.)
+* **Absolute paths only, never `/`**. A directory that does not exist or is not a
+  directory is warned about and ignored, exactly like in the global lists: it never
+  becomes a trust root, never appears in the system prompt and is reported in `/info`
+  so you can see why a grant is not active. A relative path or `/` is still refused.
 * **Merged entries look like global entries** for the session: prompt-free access,
   the system prompt's trusted-paths section and the inner sandbox's mount view all
   come from the same merged lists. `/info` names the project file when one was
@@ -567,7 +569,8 @@ legacy `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored - there is 
   process in is not a configuration input (JetBrains launches every local agent
   inside `~/.cache/JetBrains/<IDE>/air/acp-process/`). A session opened elsewhere
   therefore runs under *its own* overlay, and a broken overlay fails that session (`-32603`, naming the file) instead of
-  the process - other projects keep working.
+  the process - other projects keep working. A missing directory is not broken: it warns
+  on every session that resolves the overlay and is ignored.
   An overlay edit applies to the next session, like `AGENTS.md`.
 
 ### Project MCP servers

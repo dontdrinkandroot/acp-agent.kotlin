@@ -11,7 +11,7 @@ import kotlin.test.*
  * `.aiignore` chain and its strict line format, the ancestor rule, the
  * read/write split of the policy files and the per-turn cache.
  */
-@Pins("configuration", "The project overlay is resolved from the session's project")
+@Pins("configuration", "The project overlay is resolved per session")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
 @Pins("file-tools", "The coded env secret spares dev and test overrides")
 @Pins("file-tools", "Glob groups alternate between branches")

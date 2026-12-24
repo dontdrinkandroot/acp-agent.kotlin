@@ -3,7 +3,6 @@ package net.dontdrinkandroot.acpagent.config
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import net.dontdrinkandroot.acpagent.config.Config.Companion.directoryWarnings
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -162,14 +161,13 @@ internal val PROJECT_AGENTS_MD_BUDGET_KEYS: Set<String> = setOf("lines", "kib")
 
 /**
  * Reads the overlay from the project directory. A missing file means "no change"
- * (`null`); everything else fails loudly (unreadable file, wrong type, unknown key, a
- * relative path, a named directory that is not there).
+ * (`null`); everything else that is wrong with the file fails loudly (unreadable file,
+ * wrong type, unknown key, a relative path).
  *
- * The directory check is deliberately stricter than [Config.directoryWarnings]: the
- * overlay is checked in with the repository, so a path it names is a claim about *this*
- * checkout - a missing one is a broken file, not a mount another machine lacks. It runs
- * after the parse (the value rules) and needs the filesystem, which is why it lives here
- * and not in the pure parser.
+ * A named directory that does not exist or is not a directory is *not* a parse error: the
+ * tiers are resolved elsewhere, where the check is applied uniformly to both config sources
+ * and the unusable entry is warned about and ignored (never a trust root, never in the
+ * prompt, but reported in `/info`).
  */
 internal fun readProjectConfig(cwd: Path): ProjectConfigSource? {
     val file = cwd.resolve(PROJECT_CONFIG_DIR).resolve(PROJECT_CONFIG_FILE)
@@ -180,22 +178,9 @@ internal fun readProjectConfig(cwd: Path): ProjectConfigSource? {
             throw IllegalArgumentException("project file '$file' cannot be read: ${failure.message}", failure)
         }
     val config = try {
-        parseProjectConfig(text).also { requireExistingDirectories(it.permissions) }
+        parseProjectConfig(text)
     } catch (e: IllegalArgumentException) {
         throw IllegalArgumentException("project file '$file': ${e.message}", e)
     }
     return ProjectConfigSource(file = file, config = config)
-}
-
-/** A named directory must exist: this file is part of the checkout, not the user's laptop. */
-private fun requireExistingDirectories(permissions: ConfigFile.Permissions) {
-    fun requireDirectories(label: String, directories: List<String>?) {
-        directories.orEmpty().forEach { directory ->
-            if (!Files.isDirectory(Path.of(directory))) {
-                throw IllegalArgumentException("$label: '$directory' does not exist or is not a directory")
-            }
-        }
-    }
-    requireDirectories("permissions.readableDirectories", permissions.readableDirectories)
-    requireDirectories("permissions.writableDirectories", permissions.writableDirectories)
 }

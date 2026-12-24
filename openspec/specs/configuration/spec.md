@@ -115,9 +115,8 @@ and `mcp.trustAnnotations` (enabled).
 
 ### Requirement: The permission tiers are configuration
 `permissions.readableDirectories` and `permissions.writableDirectories` SHALL hold absolute
-paths, never `/`, with a trailing slash normalized away. A missing directory SHALL be reported
-as a warning in a direct run. `permissions.unlistedPaths` SHALL accept `prompt` (default) and
-`deny`.
+paths, never `/`, with a trailing slash normalized away. `permissions.unlistedPaths` SHALL
+accept `prompt` (default) and `deny`.
 
 #### Scenario: Invalid entries are refused
 - **WHEN** a tier entry is relative or `/`
@@ -128,8 +127,9 @@ as a warning in a direct run. `permissions.unlistedPaths` SHALL accept `prompt` 
 - **THEN** it names the same directory as without it
 
 #### Scenario: A missing directory only warns
-- **WHEN** a configured directory does not exist in a direct run
-- **THEN** a warning is logged and the agent starts
+
+- **WHEN** a configured directory does not exist or is not a directory
+- **THEN** a warning naming the configuration file is logged, the entry is ignored, and the agent starts
 
 ### Requirement: The sandbox group is not agent configuration
 The `sandbox` group of `config.json` SHALL be read only by the sandbox supervisor; the agent
@@ -198,14 +198,42 @@ the keys their parsers refuse.
 - **THEN** it requires `mcpServers`, accepts `$schema` and the three server shapes and rejects every other key or type,
   exactly as the parser does
 
-### Requirement: The project overlay is resolved from the session's project
+### Requirement: A configured directory that cannot be used is warned and ignored
+
+A `permissions.readableDirectories` or `permissions.writableDirectories` entry that does not
+exist or is not a directory SHALL produce a warning naming the source configuration file and be
+ignored: it SHALL NOT become a trust root, SHALL NOT be listed in the system prompt and SHALL
+NOT be mounted. The check SHALL run when its source is resolved - at startup for the global
+file, on every session for the project overlay.
+
+#### Scenario: A missing global directory warns and is ignored
+
+- **WHEN** the global file names a directory that does not exist
+- **THEN** a warning naming that file is logged and the path is not a trust root and is absent from the system prompt
+
+#### Scenario: An entry that is not a directory warns and is ignored
+
+- **WHEN** a tier entry points at a regular file
+- **THEN** the warning says it is not a directory and the entry is ignored like a missing one
+
+#### Scenario: The project overlay warns per session
+
+- **WHEN** a project overlay names a directory that does not exist
+- **THEN** each session resolving that overlay logs a warning naming the overlay file and starts without that grant
+
+#### Scenario: A directory appearing later stays untrusted
+
+- **WHEN** a configured directory was missing at resolution and is created afterwards
+- **THEN** it stays ignored until its source is resolved again - at the next startup for the global file, at the next
+  session for the overlay
+
+### Requirement: The project overlay is resolved per session
 
 `.ddr-acp-agent/config.json` in the session's cwd SHALL be resolved at session creation, load and
 resume; the launch directory SHALL NOT be consulted. The file MAY contain only `permissions.*`,
 `tools.agentsMdBudget` and `$schema`; any other or unknown key SHALL fail that session, naming
 where the key belongs. Directory lists SHALL union with the global lists, `unlistedPaths` SHALL
-replace the global value, and a named directory SHALL be absolute, not `/`, and exist, or the
-session fails.
+replace the global value, and a named directory SHALL be absolute and not `/`.
 
 #### Scenario: The overlay adds a directory
 
@@ -244,10 +272,10 @@ session fails.
 - **WHEN** the project file carries a `$schema` that is not a string
 - **THEN** the session fails naming that key
 
-#### Scenario: A missing directory fails
+#### Scenario: A missing directory warns and is ignored
 
-- **WHEN** the project file names a directory that does not exist
-- **THEN** the session fails naming the path, because the file belongs to this checkout
+- **WHEN** the project file names a directory that does not exist or is not a directory
+- **THEN** a warning naming the overlay file is logged, the entry grants no access, and the session starts
 
 #### Scenario: The overlay is a file-tool exclusion
 

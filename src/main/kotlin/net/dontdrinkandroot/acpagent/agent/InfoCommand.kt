@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.AvailableCommand
 import com.agentclientprotocol.model.ContentBlock
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.label
 import net.dontdrinkandroot.acpagent.tools.formatBytes
 
 /** The advertised command name; the spec carries names without the leading slash. */
@@ -112,6 +113,14 @@ internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     appendLine("- Writable: ${paths(config.writableDirectories)}")
     appendLine("- Unlisted paths: ${config.unlistedPaths.name.lowercase()}")
     appendLine("- Scratch: ${code(snapshot.scratchDir)}")
+    if (config.ignoredDirectories.isNotEmpty()) {
+        appendLine()
+        appendLine("## Ignored directories")
+        appendLine()
+        config.ignoredDirectories.forEach { entry ->
+            appendLine("- ${code(entry.path)} (${entry.reason.label}) - ${code(entry.source)}")
+        }
+    }
 }.trimEnd()
 
 private fun onOff(enabled: Boolean): String = if (enabled) "on" else "off"

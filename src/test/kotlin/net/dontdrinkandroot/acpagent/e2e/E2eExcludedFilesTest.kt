@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * hide excluded entries instead of surfacing their existence.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
-@Pins("configuration", "The project overlay is resolved from the session's project")
+@Pins("configuration", "The project overlay is resolved per session")
 @Pins("file-tools", "Excluded files are unreachable through the file tools")
 @Pins("file-tools", "Listing and searching bound their results and hide excluded files")
 @Pins("system-prompt", "Excluded files are announced with their escape hatch")

@@ -125,7 +125,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         // every local agent inside its cache tree, where no project overlay exists.
         // Resolved before any host write, so a broken overlay fails the session
         // without leaving prepared artifacts behind (issue #97).
-        val sessionConfig = config.withProjectOverlay(Path.of(sessionCwd))
+        val sessionConfig = config.withProjectOverlay(Path.of(sessionCwd), warnings = { logger.warn { it } })
         logger.info {
             sessionConfig.projectConfigFile?.let { "Project overlay '$it' applied to session $sessionId" }
                 ?: "No project overlay in '$sessionCwd' (session $sessionId)"

@@ -14,7 +14,7 @@ import kotlin.test.*
  * and to pin the one budget a checkout sets for itself, and a silently ignored key would look
  * like a grant that is not there.
  */
-@Pins("configuration", "The project overlay is resolved from the session's project")
+@Pins("configuration", "The project overlay is resolved per session")
 @Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
 @Pins("configuration", "The sandbox group is not agent configuration")
 class ProjectConfigTest {
@@ -174,21 +174,26 @@ class ProjectConfigTest {
     }
 
     @Test
-    fun `a named directory must exist`() {
+    fun `a named directory that is missing is not a parse error`() {
+        // The directory check lives where the tiers are resolved (global and project alike),
+        // not in the parser: a missing or non-directory entry is warned about and ignored.
         val missing = cwd.resolve("missing-tier")
+        write("""{"permissions": {"readableDirectories": ["$missing"]}}""")
+        val source = readProjectConfig(cwd)
         assertEquals(
-            "permissions.readableDirectories: '$missing' does not exist or is not a directory",
-            refusal("""{"permissions": {"readableDirectories": ["$missing"]}}"""),
-            "a checked-in overlay naming a missing directory is a broken file, not a machine-dependent mount",
+            listOf(missing.toString()),
+            source?.config?.permissions?.readableDirectories,
+            "the parser keeps the entry; the resolver decides whether it is usable",
         )
     }
 
     @Test
-    fun `a named path that is a file is refused`() {
+    fun `a named path that is a file is not a parse error`() {
         val file = cwd.resolve("not-a-tier").apply { writeText("x") }
+        write("""{"permissions": {"writableDirectories": ["$file"]}}""")
         assertEquals(
-            "permissions.writableDirectories: '$file' does not exist or is not a directory",
-            refusal("""{"permissions": {"writableDirectories": ["$file"]}}"""),
+            listOf(file.toString()),
+            readProjectConfig(cwd)?.config?.permissions?.writableDirectories,
         )
     }
 

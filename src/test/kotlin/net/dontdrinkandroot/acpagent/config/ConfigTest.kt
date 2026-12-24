@@ -17,6 +17,7 @@ import kotlin.test.*
 @Pins("configuration", "The configuration file lives in the XDG config home")
 @Pins("configuration", "The parser is strict about values and lenient about unknown keys")
 @Pins("configuration", "The permission tiers are configuration")
+@Pins("configuration", "A configured directory that cannot be used is warned and ignored")
 @Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
 @Pins("configuration", "The sandbox group is not agent configuration")
 class ConfigTest {
@@ -50,7 +51,7 @@ class ConfigTest {
         if (projectJson != null) writeProjectConfig(projectJson)
         writeKeyFile(configDir.resolve(Config.DEFAULT_API_KEY_FILE_NAME), "sk-default")
         val config = Config.load(env = env, home = home, profile = profile, warnings = { warnings += it })
-        return if (projectJson == null) config else config.withProjectOverlay(cwd)
+        return if (projectJson == null) config else config.withProjectOverlay(cwd) { warnings += it }
     }
 
     /** Writes the project overlay into this test's session directory. */
@@ -284,22 +285,25 @@ class ConfigTest {
 
     @Test
     fun `path lists and scratch directory come from the file`() {
+        val readable = Files.createTempDirectory("acp-readable").toString()
+        val writable = Files.createTempDirectory("acp-writable").toString()
         val config = load(
             configJson = """
                 {
-                  "permissions": {"readableDirectories": ["/srv/data"], "writableDirectories": ["/srv/w"]},
+                  "permissions": {"readableDirectories": ["$readable"], "writableDirectories": ["$writable"]},
                   "scratchDir": "/var/scratch"
                 }
             """.trimIndent()
         )
-        assertEquals(listOf("/srv/data"), config.readableDirectories)
-        assertEquals(listOf("/srv/w"), config.writableDirectories)
+        assertEquals(listOf(readable), config.readableDirectories)
+        assertEquals(listOf(writable), config.writableDirectories)
         assertEquals("/var/scratch", config.scratchDir)
     }
 
     @Test
-    fun `configured directories that do not exist warn but do not fail`() {
+    fun `configured directories that do not exist warn and are ignored`() {
         val warnings = mutableListOf<String>()
+        val configFile = home.resolve(".config").resolve(Config.APP_CONFIG_DIR).resolve(Config.CONFIG_FILE_NAME)
         val config = load(
             configJson = """
                 {
@@ -311,8 +315,32 @@ class ConfigTest {
             """.trimIndent(),
             warnings = warnings,
         )
-        assertEquals(listOf("/does/not/exist"), config.readableDirectories)
-        assertEquals(listOf("configured directory '/does/not/exist' does not exist"), warnings)
+        assertEquals(emptyList(), config.readableDirectories, "a missing directory must not become a trust root")
+        assertEquals(listOf(home.toString()), config.writableDirectories)
+        assertEquals(
+            listOf("configured directory '/does/not/exist' does not exist (in $configFile), ignoring it"),
+            warnings,
+        )
+        assertEquals(
+            listOf(IgnoredDirectory("/does/not/exist", IgnoredDirectoryReason.MISSING, configFile.toString())),
+            config.ignoredDirectories,
+        )
+    }
+
+    @Test
+    fun `an entry that is not a directory warns and is ignored`() {
+        val warnings = mutableListOf<String>()
+        val file = home.resolve("not-a-dir").apply { writeText("x") }
+        val config = load(
+            configJson = """{"permissions": {"readableDirectories": ["$file"]}}""",
+            warnings = warnings,
+        )
+        assertEquals(emptyList(), config.readableDirectories)
+        assertTrue(
+            warnings.single().contains("configured directory '$file' is not a directory") &&
+                    warnings.single().contains("ignoring it"),
+            warnings.toString(),
+        )
     }
 
     @Test
@@ -468,22 +496,66 @@ class ConfigTest {
     }
 
     @Test
-    fun `a project directory that does not exist fails while a base one only warns`() {
+    fun `a project overlay naming a missing directory warns and ignores it like the base file`() {
         val warnings = mutableListOf<String>()
+        val missing = cwd.resolve("missing-tier")
         val config = load(
-            configJson = """{"permissions": {"readableDirectories": ["/does/not/exist"]}}""",
+            projectJson = """{"permissions": {"readableDirectories": ["$missing"]}}""",
             warnings = warnings,
         )
-        assertEquals(listOf("/does/not/exist"), config.readableDirectories)
-        assertEquals(listOf("configured directory '/does/not/exist' does not exist"), warnings)
-
-        val missing = cwd.resolve("missing-tier")
-        val message = assertFailsWith<IllegalArgumentException> {
-            load(projectJson = """{"permissions": {"readableDirectories": ["$missing"]}}""")
-        }.message
-        assertTrue(
-            message!!.contains("'$missing' does not exist or is not a directory"),
-            "the overlay is part of the checkout, so its paths must exist: $message",
+        assertEquals(emptyList(), config.readableDirectories)
+        val overlayFile = cwd.resolve(PROJECT_CONFIG_DIR).resolve(PROJECT_CONFIG_FILE)
+        assertEquals(
+            listOf("configured directory '$missing' does not exist (in $overlayFile), ignoring it"),
+            warnings,
         )
+        assertEquals(
+            listOf(IgnoredDirectory(missing.toString(), IgnoredDirectoryReason.MISSING, overlayFile.toString())),
+            config.ignoredDirectories,
+        )
+    }
+
+    @Test
+    fun `an overlay directory that is not a directory warns and is ignored`() {
+        val warnings = mutableListOf<String>()
+        val file = cwd.resolve("not-a-tier").apply { writeText("x") }
+        val config = load(
+            projectJson = """{"permissions": {"writableDirectories": ["$file"]}}""",
+            warnings = warnings,
+        )
+        assertEquals(emptyList(), config.writableDirectories)
+        assertTrue(warnings.single().contains("'$file' is not a directory"), warnings.toString())
+    }
+
+    @Test
+    fun `a directory created after resolution stays untrusted until the source is resolved again`() {
+        val late = home.resolve("late-tier")
+        val configJson = """{"permissions": {"readableDirectories": ["$late"]}}"""
+        val config = load(configJson = configJson)
+        assertEquals(emptyList(), config.readableDirectories)
+        late.createDirectories()
+        assertEquals(
+            emptyList(),
+            config.readableDirectories,
+            "the resolved configuration must not re-probe the filesystem",
+        )
+        assertEquals(
+            listOf(late.toString()),
+            load(configJson = configJson).readableDirectories,
+            "a fresh resolution trusts the directory now that it exists",
+        )
+    }
+
+    @Test
+    fun `an ignored entry keeps its base-entry warnings across a session overlay`() {
+        val warnings = mutableListOf<String>()
+        val missing = "/does/not/exist"
+        val config = load(
+            configJson = """{"permissions": {"readableDirectories": ["$missing"]}}""",
+            projectJson = """{"permissions": {"unlistedPaths": "deny"}}""",
+            warnings = warnings,
+        )
+        assertEquals(emptyList(), config.readableDirectories)
+        assertTrue(config.ignoredDirectories.any { it.path == missing }, "the global drop survives the overlay")
     }
 }

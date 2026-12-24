@@ -48,11 +48,12 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   reads) the scratch dir; `unlistedPaths = deny` refuses instead of prompting (`permissions`).
 - **A project's grants belong to the session, not to the process.** `config.json` is read once at
   startup; the overlay (`.ddr-acp-agent/config.json`) and the project MCP declaration (`.ddr-acp-agent/mcp.json`) are
-  resolved per session from the **session cwd**,
-  because a client may launch the process anywhere (JetBrains: its cache tree). The legacy
-  `.ai/ddr-acp-agent.json` and `.ai/run.json` paths are ignored (no fallback). The launch
-  directory is no configuration input; a broken overlay or MCP declaration fails that session,
-  never the process (`configuration`, `mcp-consumption`).
+  resolved per session from the **session cwd**, because a client
+  may launch the process anywhere (JetBrains: its cache tree). The legacy `.ai/ddr-acp-agent.json`
+  and `.ai/run.json` paths are ignored (no fallback). The launch directory is no configuration
+  input; a broken overlay or MCP declaration fails that session, never the process (`configuration`, `mcp-consumption`).
+  A missing or non-directory configured tier entry is warned
+  about and ignored in both files - never a trust root, never in the prompt, reported in `/info`.
 - **Exclusions are a second, independent layer** - a path a tier permits can still be excluded
   by the `.aiignore` chain or the code floor, and the chain never changes what runs prompt-free (`file-tools`). The
   prompt states the mechanism and names no rule; only the refusal does.

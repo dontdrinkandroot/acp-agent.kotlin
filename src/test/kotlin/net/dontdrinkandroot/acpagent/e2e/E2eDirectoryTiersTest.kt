@@ -1,17 +1,17 @@
 package net.dontdrinkandroot.acpagent.e2e
 
+import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.model.ContentBlock
 import com.agentclientprotocol.model.SessionConfigId
 import com.agentclientprotocol.model.SessionConfigOptionValue
-import java.io.File
-import java.nio.file.Files
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.SessionUpdate
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.spec.Pins
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.*
 
 /**
  * The directory permission tiers of `config.json` (issue #50), end to end:
@@ -30,6 +30,8 @@ import net.dontdrinkandroot.acpagent.spec.Pins
 @Pins("permissions", "A path outside every tier follows the configured policy")
 @Pins("permissions", "The readable and writable tiers grant prompt-free access")
 @Pins("system-prompt", "Trusted paths are rendered from the access tiers")
+@Pins("agent-process", "Ignored permission directories are reported by /info")
+@Pins("configuration", "A configured directory that cannot be used is warned and ignored")
 class E2eDirectoryTiersTest : E2eAgentTest() {
 
     private fun directoryConfig(readable: File, writable: File): String =
@@ -108,6 +110,51 @@ class E2eDirectoryTiersTest : E2eAgentTest() {
         } finally {
             readableDir.deleteRecursively()
             writableDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a configured directory that does not exist is ignored and reported in info`() = runBlocking {
+        val missing = Files.createTempDirectory("acp-e2e-tier-missing").toFile().resolve("gone")
+        val targetDir = Files.createTempDirectory("acp-e2e-tier-target").toFile()
+        try {
+            val target = targetDir.resolve("notes.txt").apply { writeText("unlisted content") }
+            withE2eAgent(
+                "tiers-missing",
+                MockOpenAiServer("unused", toolCall = MockToolCall("read_file", readFileArgs(target.absolutePath))),
+            ) {
+                val connection =
+                    connect(configJson = """{"permissions": {"readableDirectories": ["${missing.absolutePath}"]}}""")
+                try {
+                    connection.client.initialize(testClientInfo())
+                    val ops = TestClientOperations()
+                    val session = newSession(connection.client, projectDir, ops)
+                    collectPrompt(session, listOf(ContentBlock.Text("Read the file")))
+                    assertEquals(
+                        1,
+                        ops.permissionRequests.size,
+                        "a directory that is not there must not become a trust root",
+                    )
+                    assertFalse(
+                        llmMock.requestBodies.first().contains(missing.absolutePath),
+                        "the ignored directory must not be advertised in the system prompt",
+                    )
+
+                    val infoEvents = collectPrompt(session, listOf(ContentBlock.Text("/info")))
+                    val infoText = infoEvents.filterIsInstance<Event.SessionUpdateEvent>()
+                        .map { it.update }
+                        .filterIsInstance<SessionUpdate.AgentMessageChunk>()
+                        .joinToString("") { (it.content as ContentBlock.Text).text }
+                    assertContains(infoText, "## Ignored directories")
+                    assertContains(infoText, missing.absolutePath)
+                    println("[ok] a missing configured directory was ignored and reported by /info")
+                } finally {
+                    connection.close()
+                }
+            }
+        } finally {
+            targetDir.deleteRecursively()
+            missing.parentFile?.deleteRecursively()
         }
     }
 

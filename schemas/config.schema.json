@@ -133,14 +133,14 @@
           "items": {
             "$ref": "#/definitions/absolutePath"
           },
-          "description": "Directories the read-only path tools (read_file, list_dir, glob, grep) may access without a prompt. Under the docker sandbox this list is the read-only mount list."
+            "description": "Directories the read-only path tools (read_file, list_dir, glob, grep) may access without a prompt. Under the docker sandbox this list is the read-only mount list. A directory that does not exist or is not a directory is warned about and ignored."
         },
         "writableDirectories": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/absolutePath"
           },
-          "description": "Directories the mutating path tools (write_file, edit_file, move_*, delete_*) may access without a prompt; writable implies readable. Under the docker sandbox this list is the read-write mount list."
+            "description": "Directories the mutating path tools (write_file, edit_file, move_*, delete_*) may access without a prompt; writable implies readable. Under the docker sandbox this list is the read-write mount list. A directory that does not exist or is not a directory is warned about and ignored."
         },
         "unlistedPaths": {
           "type": "string",

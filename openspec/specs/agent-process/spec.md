@@ -162,3 +162,19 @@ a turn interrupted by the disconnect is not lost.
 #### Scenario: Only live sessions are flushed
 - **WHEN** the shutdown flush runs
 - **THEN** sessions that were deleted or closed are not written again
+
+### Requirement: Ignored permission directories are reported by /info
+
+`/info` SHALL list every configured readable or writable directory entry that was warned about
+and ignored, with its path, its reason (does not exist, or not a directory) and the source
+configuration file it came from. When no entry was ignored, the section SHALL be omitted.
+
+#### Scenario: An ignored entry is listed
+
+- **WHEN** a configured directory was missing or not a directory
+- **THEN** `/info` carries a section naming the path, the reason and the source file, while the effective lists omit it
+
+#### Scenario: No ignored entries, no section
+
+- **WHEN** every configured directory entry is usable
+- **THEN** `/info` carries no ignored-directories section
