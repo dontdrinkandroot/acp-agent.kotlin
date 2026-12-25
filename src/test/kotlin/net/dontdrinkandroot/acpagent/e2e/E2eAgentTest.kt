@@ -17,7 +17,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
-import net.dontdrinkandroot.acpagent.config.*
+import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
+import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.DEFAULT_PROFILE_NAME
+import net.dontdrinkandroot.acpagent.config.SESSIONS_DIR_NAME
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -84,9 +87,8 @@ abstract class E2eAgentTest {
     ) {
         val stateHome: File get() = stateDir.toFile()
         val sessionsStoreDir: Path = stateDir.resolve(APP_STATE_DIR)
-            .resolve(PROFILES_DIR_NAME)
-            .resolve(DEFAULT_PROFILE_NAME)
             .resolve(SESSIONS_DIR_NAME)
+            .resolve(DEFAULT_PROFILE_NAME)
 
         /**
          * Starts an agent against this context. [configJson] is a JSON object *fragment*

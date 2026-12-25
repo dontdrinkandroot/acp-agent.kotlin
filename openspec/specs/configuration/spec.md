@@ -147,10 +147,11 @@ SHALL ignore it and the project overlay SHALL NOT set it.
 
 ### Requirement: Session state lives in the XDG state home
 
-Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/`,
-falling back to `~/.local/state/ddr-acp-agent/profiles/<profile>/sessions/`, one file per
+Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/<profile>/`,
+falling back to `~/.local/state/ddr-acp-agent/sessions/<profile>/`, one file per
 session, where `<profile>` is the selected profile name or `default` when no profile was
-selected. The former shared `ddr-acp-agent/sessions/` directory SHALL NOT be read.
+selected. Records directly in the legacy shared `sessions/` directory or below
+`profiles/<profile>/sessions/` SHALL NOT be read.
 
 #### Scenario: The state home is honoured
 - **WHEN** `XDG_STATE_HOME` points at a directory
@@ -159,16 +160,21 @@ selected. The former shared `ddr-acp-agent/sessions/` directory SHALL NOT be rea
 #### Scenario: No profile selects the default store
 
 - **WHEN** the agent starts without `--profile`
-- **THEN** its session records live under `.../ddr-acp-agent/profiles/default/sessions/`
+- **THEN** its session records live under `.../ddr-acp-agent/sessions/default/`
 
 #### Scenario: A selected profile owns its store
 
 - **WHEN** the agent starts with `--profile work`
-- **THEN** its session records live under `.../ddr-acp-agent/profiles/work/sessions/`
+- **THEN** its session records live under `.../ddr-acp-agent/sessions/work/`
 
 #### Scenario: The legacy shared store is ignored
 
-- **WHEN** a record exists only in the former `.../ddr-acp-agent/sessions/` directory
+- **WHEN** a record exists directly in the former `.../ddr-acp-agent/sessions/` directory
+- **THEN** no profile lists or loads it
+
+#### Scenario: The previous profile-tree store is ignored
+
+- **WHEN** a record exists only in `.../ddr-acp-agent/profiles/<profile>/sessions/`
 - **THEN** no profile lists or loads it
 
 ### Requirement: The project overlay overrides the AGENTS.md budget field by field

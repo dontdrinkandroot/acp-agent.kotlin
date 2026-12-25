@@ -35,7 +35,7 @@ class InfoCommandTest {
         scratchDir = "/tmp/scratch",
         innerSandbox = "active (bubblewrap 0.11.1)",
         profile = "default",
-        sessionStoreDir = "/state/ddr-acp-agent/profiles/default/sessions",
+        sessionStoreDir = "/state/ddr-acp-agent/sessions/default",
         discardedText = discardedText,
     )
 
@@ -127,7 +127,7 @@ class InfoCommandTest {
             "- Unlisted paths: deny",
             "- Scratch: `/tmp/scratch`",
             "- Project file: (none)",
-            "- Session store: `/state/ddr-acp-agent/profiles/default/sessions`",
+            "- Session store: `/state/ddr-acp-agent/sessions/default`",
         ).forEach { expected -> assertContains(rendered, expected) }
     }
 

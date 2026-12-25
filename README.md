@@ -700,8 +700,8 @@ fails with a named error and `/info` says `unavailable`. Start the agent once wi
 
 ## Sessions
 
-Session records live under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/`
-(fallback `~/.local/state/ddr-acp-agent/profiles/<profile>/sessions/`), one JSON file per
+Session records live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/<profile>/`
+(fallback `~/.local/state/ddr-acp-agent/sessions/<profile>/`), one JSON file per
 session, where `<profile>` is the selected `--profile` name or `default` when no profile was
 selected. Every profile — the default included — owns its own directory, so `session/list`,
 `session/load`, `session/resume` and `session/delete` only see that profile's sessions; an id
@@ -714,10 +714,8 @@ session list; sessions currently open in the running agent are marked via the `_
 or agent restart; work in progress can also be continued from the persisted plan. `/info`
 reports the active profile and the session store directory.
 
-**Upgrading:** the former shared `$XDG_STATE_HOME/ddr-acp-agent/sessions/` directory is no
-longer read. Old records carry no profile marker, so the agent cannot assign them; move the
-files you want to keep into `profiles/default/sessions/` (or the matching profile directory)
-by hand.
+**Upgrading:** records directly in the former shared `$XDG_STATE_HOME/ddr-acp-agent/sessions/`
+directory and records under `profiles/<profile>/sessions/` are not read or migrated.
 
 ## Troubleshooting
 

@@ -17,7 +17,7 @@ class SessionStoreDirectoryTest {
     @Test
     fun `no profile selects the default store below the state home`() {
         assertEquals(
-            Path.of("/state/ddr-acp-agent/profiles/default/sessions"),
+            Path.of("/state/ddr-acp-agent/sessions/default"),
             sessionStoreDir(null, stateEnv, home),
         )
     }
@@ -25,7 +25,7 @@ class SessionStoreDirectoryTest {
     @Test
     fun `a selected profile owns its own store`() {
         assertEquals(
-            Path.of("/state/ddr-acp-agent/profiles/work/sessions"),
+            Path.of("/state/ddr-acp-agent/sessions/work"),
             sessionStoreDir("work", stateEnv, home),
         )
     }
@@ -33,20 +33,24 @@ class SessionStoreDirectoryTest {
     @Test
     fun `the state home falls back to the home directory`() {
         assertEquals(
-            home.resolve(".local/state/ddr-acp-agent/profiles/default/sessions"),
+            home.resolve(".local/state/ddr-acp-agent/sessions/default"),
             sessionStoreDir(null, emptyMap(), home),
         )
     }
 
     @Test
-    fun `the legacy shared sessions directory is never resolved`() {
-        val legacy = Path.of("/state/ddr-acp-agent/sessions")
-        assertNotEquals(legacy, sessionStoreDir(null, stateEnv, home))
-        assertNotEquals(legacy, sessionStoreDir("work", stateEnv, home))
+    fun `legacy store layouts are never resolved`() {
+        val legacyShared = Path.of("/state/ddr-acp-agent/sessions")
+        val previousDefault = Path.of("/state/ddr-acp-agent/profiles/default/sessions")
+        val previousWork = Path.of("/state/ddr-acp-agent/profiles/work/sessions")
+        assertNotEquals(legacyShared, sessionStoreDir(null, stateEnv, home))
+        assertNotEquals(legacyShared, sessionStoreDir("work", stateEnv, home))
+        assertNotEquals(previousDefault, sessionStoreDir(null, stateEnv, home))
+        assertNotEquals(previousWork, sessionStoreDir("work", stateEnv, home))
     }
 
     @Test
-    fun `a store path never escapes the profiles directory`() {
+    fun `a store path never escapes the sessions directory`() {
         assertFailsWith<IllegalArgumentException> { sessionStoreDir("../evil", stateEnv, home) }
         assertFailsWith<IllegalArgumentException> { sessionStoreDir("a/b", stateEnv, home) }
     }

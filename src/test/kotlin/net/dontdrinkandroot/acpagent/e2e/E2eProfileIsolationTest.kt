@@ -5,17 +5,18 @@ import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.Event
 import com.agentclientprotocol.common.SessionCreationParameters
 import com.agentclientprotocol.model.ContentBlock
+import com.agentclientprotocol.model.SessionId
 import com.agentclientprotocol.model.SessionUpdate
 import com.agentclientprotocol.protocol.AcpExpectedError
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import net.dontdrinkandroot.acpagent.agent.SessionRecord
 import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
-import net.dontdrinkandroot.acpagent.config.PROFILES_DIR_NAME
 import net.dontdrinkandroot.acpagent.config.SESSIONS_DIR_NAME
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.*
 
 /**
@@ -39,25 +40,40 @@ class E2eProfileIsolationTest : E2eAgentTest() {
     fun `e2e two profiles sharing a state home keep their sessions apart`() = runBlocking {
         withE2eAgent("profile-isolation", MockOpenAiServer("unused", textOnly = true)) {
             val workStoreDir = stateDir.resolve(APP_STATE_DIR)
-                .resolve(PROFILES_DIR_NAME)
-                .resolve("work")
                 .resolve(SESSIONS_DIR_NAME)
+                .resolve("work")
 
-            // A record in the legacy shared directory is ignored by every profile.
-            val legacyDir = stateDir.resolve(APP_STATE_DIR).resolve("sessions")
-            Files.createDirectories(legacyDir)
+            fun writeRecord(directory: Path, id: String, title: String) {
+                Files.createDirectories(directory)
+                Files.writeString(
+                    directory.resolve("$id.json"),
+                    llmWireJson.encodeToString(
+                        SessionRecord(
+                            sessionId = id,
+                            cwd = projectDir.absolutePath,
+                            mode = "plan",
+                            title = title,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    ),
+                )
+            }
+
+            // Records in both previous layouts are ignored by every profile.
             val legacyId = "sess_aaaaaaaaaaaaaaaa"
-            Files.writeString(
-                legacyDir.resolve("$legacyId.json"),
-                llmWireJson.encodeToString(
-                    SessionRecord(
-                        sessionId = legacyId,
-                        cwd = projectDir.absolutePath,
-                        mode = "plan",
-                        title = "Legacy shared record",
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                ),
+            writeRecord(
+                stateDir.resolve(APP_STATE_DIR).resolve(SESSIONS_DIR_NAME),
+                legacyId,
+                "Legacy shared record",
+            )
+            val previousLayoutId = "sess_bbbbbbbbbbbbbbbb"
+            writeRecord(
+                stateDir.resolve(APP_STATE_DIR)
+                    .resolve("profiles")
+                    .resolve("work")
+                    .resolve(SESSIONS_DIR_NAME),
+                previousLayoutId,
+                "Previous profile-tree record",
             )
 
             val defaultConnection = connect()
@@ -74,15 +90,25 @@ class E2eProfileIsolationTest : E2eAgentTest() {
                 assertEndTurn(collectPrompt(workSession, listOf(ContentBlock.Text("Work profile"))))
                 val workId = workSession.sessionId
 
+                for (ignoredId in listOf(legacyId, previousLayoutId)) {
+                    assertFailsWith<AcpExpectedError>("loading record $ignoredId from a previous layout must fail") {
+                        workConnection.client.loadSession(
+                            SessionId(ignoredId),
+                            SessionCreationParameters(cwd = projectDir.absolutePath, mcpServers = emptyList()),
+                            ClientOperationsFactory { _, _ -> TestClientOperations() },
+                        )
+                    }
+                }
+
                 assertEquals(
                     listOf(defaultId),
                     defaultConnection.client.listSessions(projectDir.absolutePath).toList().map { it.sessionId },
-                    "the default profile must list only its own session (and not the legacy record)",
+                    "the default profile must list only its own session (and no legacy records)",
                 )
                 assertEquals(
                     listOf(workId),
                     workConnection.client.listSessions(projectDir.absolutePath).toList().map { it.sessionId },
-                    "the work profile must list only its own session (and not the legacy record)",
+                    "the work profile must list only its own session (and no legacy records)",
                 )
                 assertTrue(Files.exists(sessionsStoreDir.resolve("${defaultId.value}.json")))
                 assertTrue(Files.exists(workStoreDir.resolve("${workId.value}.json")))

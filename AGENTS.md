@@ -73,11 +73,11 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   whitelisted mount view, a rebuilt environment), never who may run what: the permission decision
   stays agent-side and precedes execution. A command the user approved runs with the reach it
   would have had in the container; kernel hardening and network isolation are non-goals (`inner-sandbox`).
-- **No session-record migration; sessions are per profile and prompt-gated.** An old-dialect record
-  decodes but fails at its first turn; do not add a compat shim (`session-lifecycle`). Records live
-  under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/` (`default` without `--profile`,
-  `--profile default` reserved, legacy shared `sessions/` ignored); `persist()` writes only after a
-  user message, so abandoned client sessions leave no empty records (`/info` reports profile+store).
+- **No session-record migration; sessions are per profile and prompt-gated.** Old-dialect records fail at their first
+  turn; no compat shim (`session-lifecycle`).
+  Records live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/<profile>/` (`default` implicit/reserved; earlier layouts
+  ignored).
+  `persist()` writes only after a user message, so abandoned sessions leave no records (`/info` reports profile+store).
 
 ## Conventions
 

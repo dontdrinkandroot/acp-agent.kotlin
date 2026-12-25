@@ -9,9 +9,6 @@ public const val APP_STATE_DIR: String = "ddr-acp-agent"
 public const val DEFAULT_PROFILE_NAME: String = "default"
 
 /** The directory below the app state dir that holds one session store per profile. */
-public const val PROFILES_DIR_NAME: String = "profiles"
-
-/** The directory below a profile's state dir that holds its session records. */
 public const val SESSIONS_DIR_NAME: String = "sessions"
 
 /**
@@ -28,17 +25,16 @@ public fun stateHome(env: Map<String, String>, home: Path): Path {
 
 /**
  * The session store directory of [profile] (`null` = the implicit default profile):
- * `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/`.
+ * `$XDG_STATE_HOME/ddr-acp-agent/sessions/<profile>/`.
  *
  * Every profile - the default included - owns its own directory, so two profiles can never
  * list, load or delete each other's records. The profile name is validated here as well, so a
- * direct construction cannot leave the profiles directory.
+ * direct construction cannot leave the sessions directory.
  */
 public fun sessionStoreDir(profile: String?, env: Map<String, String>, home: Path): Path {
     val name = profile?.let { requireProfileName(it) } ?: DEFAULT_PROFILE_NAME
     return stateHome(env, home)
         .resolve(APP_STATE_DIR)
-        .resolve(PROFILES_DIR_NAME)
-        .resolve(name)
         .resolve(SESSIONS_DIR_NAME)
+        .resolve(name)
 }
