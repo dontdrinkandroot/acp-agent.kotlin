@@ -178,3 +178,14 @@ configuration file it came from. When no entry was ignored, the section SHALL be
 
 - **WHEN** every configured directory entry is usable
 - **THEN** `/info` carries no ignored-directories section
+
+### Requirement: The profile and the session store are reported by /info
+
+`/info` SHALL report the active profile name and the directory the session records are stored
+in.
+
+#### Scenario: The reply names the profile and the store directory
+
+- **WHEN** `/info` is sent
+- **THEN** the reply carries the active profile (`default` without `--profile`) and the session
+  store directory of that profile

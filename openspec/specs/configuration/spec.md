@@ -31,8 +31,9 @@ The agent SHALL read `$XDG_CONFIG_HOME/ddr-acp-agent/config.json`, falling back 
 
 ### Requirement: A profile selects another configuration file
 `--profile <name>` SHALL select `<name>.json` in the configuration directory. The value
-SHALL be a bare name (a `.json` suffix is rejected), a selected profile SHALL exist, and a
-missing default file SHALL mean "all defaults".
+SHALL be a bare name (a `.json` suffix is rejected), a selected profile SHALL exist, the name
+`default` SHALL be reserved for the implicit default profile, and a missing default file SHALL
+mean "all defaults".
 
 #### Scenario: A profile file is selected
 - **WHEN** the agent starts with `--profile work`
@@ -45,6 +46,11 @@ missing default file SHALL mean "all defaults".
 #### Scenario: A missing profile fails
 - **WHEN** the selected profile file does not exist
 - **THEN** startup fails instead of silently using defaults
+
+#### Scenario: The default profile name is reserved
+
+- **WHEN** the agent starts with `--profile default`
+- **THEN** startup fails with a message naming the reserved name
 
 #### Scenario: No default file means defaults
 - **WHEN** no configuration file exists and no profile was selected
@@ -140,12 +146,30 @@ SHALL ignore it and the project overlay SHALL NOT set it.
 - **THEN** the agent starts normally
 
 ### Requirement: Session state lives in the XDG state home
-Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/`, falling back to
-`~/.local/state/ddr-acp-agent/sessions/`, one file per session.
+
+Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/`,
+falling back to `~/.local/state/ddr-acp-agent/profiles/<profile>/sessions/`, one file per
+session, where `<profile>` is the selected profile name or `default` when no profile was
+selected. The former shared `ddr-acp-agent/sessions/` directory SHALL NOT be read.
 
 #### Scenario: The state home is honoured
 - **WHEN** `XDG_STATE_HOME` points at a directory
-- **THEN** records are written below it
+- **THEN** records are written below it, under the active profile's directory
+
+#### Scenario: No profile selects the default store
+
+- **WHEN** the agent starts without `--profile`
+- **THEN** its session records live under `.../ddr-acp-agent/profiles/default/sessions/`
+
+#### Scenario: A selected profile owns its store
+
+- **WHEN** the agent starts with `--profile work`
+- **THEN** its session records live under `.../ddr-acp-agent/profiles/work/sessions/`
+
+#### Scenario: The legacy shared store is ignored
+
+- **WHEN** a record exists only in the former `.../ddr-acp-agent/sessions/` directory
+- **THEN** no profile lists or loads it
 
 ### Requirement: The project overlay overrides the AGENTS.md budget field by field
 

@@ -17,8 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
-import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
-import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.*
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -84,7 +83,10 @@ abstract class E2eAgentTest {
         val llmMock: MockOpenAiServer,
     ) {
         val stateHome: File get() = stateDir.toFile()
-        val sessionsStoreDir: Path = stateDir.resolve(APP_STATE_DIR).resolve("sessions")
+        val sessionsStoreDir: Path = stateDir.resolve(APP_STATE_DIR)
+            .resolve(PROFILES_DIR_NAME)
+            .resolve(DEFAULT_PROFILE_NAME)
+            .resolve(SESSIONS_DIR_NAME)
 
         /**
          * Starts an agent against this context. [configJson] is a JSON object *fragment*
@@ -98,8 +100,12 @@ abstract class E2eAgentTest {
          * default of "wherever the test JVM happens to run" would let this repository's own
          * `.ddr-acp-agent/config.json` leak into every scenario.
          */
-        suspend fun connect(configJson: String? = null, workingDir: File? = projectDir): AgentConnection =
-            startConnectedAgent(llmMock.port, stateHome, configJson, workingDir)
+        suspend fun connect(
+            configJson: String? = null,
+            workingDir: File? = projectDir,
+            profile: String? = null,
+        ): AgentConnection =
+            startConnectedAgent(llmMock.port, stateHome, configJson, workingDir, profile = profile)
     }
 
     /**
@@ -158,6 +164,8 @@ abstract class E2eAgentTest {
          * is still written here, so the harness keeps configuring `config.json` only.
          */
         configHome: File? = null,
+        /** The `--profile <name>` to launch with, or null for the default profile. */
+        profile: String? = null,
     ): Process {
         // An isolated config home: no host config.json, no host key may leak in. The agent
         // resolves `$XDG_CONFIG_HOME/ddr-acp-agent`; the key sits at its default location
@@ -171,11 +179,14 @@ abstract class E2eAgentTest {
             keyFile.toPath(),
             java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
         )
-        configDir.resolve(Config.CONFIG_FILE_NAME).writeText(
-            harnessConfig(llmPort, configJson?.let { Json.parseToJsonElement(it).jsonObject })
-        )
+        val configText = harnessConfig(llmPort, configJson?.let { Json.parseToJsonElement(it).jsonObject })
+        configDir.resolve(Config.CONFIG_FILE_NAME).writeText(configText)
+        if (profile != null) {
+            // A selected profile must exist; it carries the same harness config.
+            configDir.resolve("$profile.json").writeText(configText)
+        }
         ownConfigHome.deleteOnExitRecursively()
-        return ProcessBuilder(listOf(binaryPath) + agentArguments())
+        return ProcessBuilder(listOf(binaryPath) + agentArguments() + profileArguments(profile))
             .apply {
                 workingDir?.let { directory(it) }
                 // The agent's settings are file-only; the family is stripped so a leaked
@@ -205,6 +216,10 @@ abstract class E2eAgentTest {
      * ([E2eInnerSandboxTest]) exercises the enabled layer and skips on an unusable host.
      */
     internal open fun agentArguments(): List<String> = listOf("--no-inner-sandbox")
+
+    /** The `--profile` argument pair for [profile], empty for the default profile. */
+    internal fun profileArguments(profile: String?): List<String> =
+        if (profile == null) emptyList() else listOf("--profile", profile)
 
     /**
      * Registers this file/directory and every descendant for deletion at JVM exit. Children are
@@ -247,7 +262,9 @@ abstract class E2eAgentTest {
         configJson: String? = null,
         workingDir: File? = null,
         configHome: File? = null,
-    ): AgentConnection = connectProcess(startAgent(llmPort, xdgStateHome, configJson, workingDir, configHome))
+        profile: String? = null,
+    ): AgentConnection =
+        connectProcess(startAgent(llmPort, xdgStateHome, configJson, workingDir, configHome, profile))
 
     /**
      * Wraps an already started agent [process] in the real ACP client. Split out

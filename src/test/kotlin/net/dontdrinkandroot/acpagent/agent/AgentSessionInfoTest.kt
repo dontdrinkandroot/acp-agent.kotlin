@@ -23,6 +23,7 @@ import kotlin.test.*
  * own state, never through the LLM, never persisted.
  */
 @Pins("agent-process", "/info is advertised and answered locally")
+@Pins("agent-process", "The profile and the session store are reported by /info")
 @Pins("inner-sandbox", "The state is reported by /info")
 class AgentSessionInfoTest {
 
@@ -143,6 +144,25 @@ class AgentSessionInfoTest {
     @Test
     fun `the dump never contains the API key`() = runBlocking {
         assertFalse(infoText(session()).contains(key), "the key value must never reach the client")
+    }
+
+    @Test
+    fun `the dump reports the profile and the session store directory`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-info-store")
+        val store = SessionStore(dir)
+        val session = AgentSessionImpl(
+            sessionId = SessionId("sess_0000000000000001"),
+            cwd = "/project",
+            toolRegistry = ToolRegistry(),
+            config = Config(Secret(key), "test-model", "http://127.0.0.1:1"),
+            llm = LlmClient(key, "http://127.0.0.1:1"),
+            todayProvider = { "2026-09-04" },
+            sessionStore = store,
+            profile = "work",
+        )
+        val text = infoText(session)
+        assertContains(text, "- Profile: work")
+        assertContains(text, "- Session store: `${dir}`")
     }
 
     @Test

@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.SessionId
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
+import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart.InputImage
 import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import kotlin.test.*
@@ -70,5 +71,15 @@ class SessionStateTitleTest {
 
         assertEquals(73, announced.length, "72 code points plus the ellipsis")
         assertTrue(announced.endsWith("…"), announced)
+    }
+
+    @Test
+    fun `a first message without text is titled as an empty message`() {
+        val state = state()
+        state.appendToHistory(
+            HistoryItem.UserMessage(listOf(InputImage("data:image/png;base64,AAAA")))
+        )
+
+        assertEquals("(empty message)", state.takeTitleAnnouncement())
     }
 }

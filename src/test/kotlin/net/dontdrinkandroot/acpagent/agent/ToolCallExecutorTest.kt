@@ -215,6 +215,8 @@ class ToolCallExecutorTest {
             sessionStore = store,
             closeResources = {},
         )
+        // A tool call only happens inside a turn: the session already has its user message.
+        state.appendToHistory(userMessageItem("go"))
         val tool = PathTool("write", mutating = true)
         val registry = ToolRegistry().apply { register(tool) }
         val executor = ToolCallExecutor(registry, state)

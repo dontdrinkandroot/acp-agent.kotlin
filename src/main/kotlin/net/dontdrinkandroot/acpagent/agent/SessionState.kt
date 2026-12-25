@@ -379,16 +379,27 @@ internal class SessionState(
     fun permissionDecisionFor(toolName: String): Boolean? = permissionGrants[toolName]
 
     /**
-     * Writes the session record to disk. Failures are logged but never
-     * propagate, so persistence never blocks or fails session work.
+     * Writes the session record to disk once the conversation has a user message.
+     *
+     * A session without a user message is not a conversation: clients that allocate a session
+     * up front would otherwise leave empty, untitled records behind from mode/model changes,
+     * close or the shutdown flush. The gate lives here so every persistence path obeys it.
+     * Failures are logged but never propagate, so persistence never blocks or fails session
+     * work.
      */
     suspend fun persist() {
         val store = sessionStore ?: return
         persistMutex.withLock {
             if (deleted) return
+            if (!hasUserMessage()) return
             runCatching { store.save(buildRecord()) }
                 .onFailure { logger.warn(it) { "Failed to persist session ${sessionId.value}" } }
         }
+    }
+
+    /** Whether the history already holds a user message - the gate of [persist]. */
+    private fun hasUserMessage(): Boolean = synchronized(historyLock) {
+        history.any { it.isUserMessage }
     }
 
     /**
@@ -409,12 +420,16 @@ internal class SessionState(
         closeResources()
     }
 
-    private fun deriveTitle(history: List<HistoryItem>): String? =
-        history.asSequence()
+    private fun deriveTitle(history: List<HistoryItem>): String? {
+        val firstUserText = history.asSequence()
             .mapNotNull { it.userTextOrNull() }
             .firstOrNull()
             ?.trim()
-            ?.let { trimmed -> truncatedTitle(trimmed.ifEmpty { "(empty message)" }) }
+        if (firstUserText != null) return truncatedTitle(firstUserText.ifEmpty { "(empty message)" })
+        // A user message without text (e.g. an image-only prompt) still titles the session:
+        // an empty title would surface as the raw session id in clients.
+        return if (history.any { it.isUserMessage }) "(empty message)" else null
+    }
 
     private fun truncatedTitle(title: String): String =
         if (title.codePointCount(0, title.length) <= MAX_TITLE_LENGTH) title

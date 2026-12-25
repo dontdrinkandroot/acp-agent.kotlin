@@ -42,6 +42,14 @@ class AgentArgumentsTest {
     }
 
     @Test
+    fun `the default profile name is reserved`() {
+        assertEquals(
+            "--profile must not be 'default': that is the implicit default profile",
+            assertFailsWith<IllegalArgumentException> { parseAgentArguments(listOf("--profile", "default")) }.message,
+        )
+    }
+
+    @Test
     fun `a json suffix is rejected so the suffix cannot double`() {
         assertEquals(
             "--profile takes a profile name, not a file name; pass 'work' instead of 'work.json'",

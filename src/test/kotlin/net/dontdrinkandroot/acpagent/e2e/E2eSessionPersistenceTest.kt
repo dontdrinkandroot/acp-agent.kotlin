@@ -574,6 +574,9 @@ class E2eSessionPersistenceTest : E2eAgentTest() {
                     "closing an unknown id must not create a record",
                 )
                 val session = newSession(connection.client, projectDir, TestClientOperations())
+                // A session is only persisted once it has a user message; prompt first so a
+                // record exists whose stability the repeated close can be checked against.
+                assertEndTurn(collectPrompt(session, listOf(ContentBlock.Text("Say hello"))))
                 session.close()
                 val recordFile = sessionsStoreDir.resolve("${session.sessionId.value}.json")
                 val recordAfterClose = Files.readString(recordFile)

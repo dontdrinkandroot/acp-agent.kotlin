@@ -107,7 +107,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             hostPath = environment["PATH"].orEmpty(),
         )
     }
-    val sessionStore = SessionStore()
+    val sessionStore = SessionStore(arguments.profile)
 
     val localRegistry = ToolRegistry().apply { registerAll(localTools()) }
 
@@ -235,6 +235,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
                 llm.close()
             },
             sessionStore = sessionStore,
+            profile = arguments.profileName,
             restored = restored,
             replayOnLoad = replay,
             models = models,

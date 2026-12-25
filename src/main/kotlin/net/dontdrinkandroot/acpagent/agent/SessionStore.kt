@@ -2,8 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.SerializationException
-import net.dontdrinkandroot.acpagent.config.APP_STATE_DIR
-import net.dontdrinkandroot.acpagent.config.stateHome
+import net.dontdrinkandroot.acpagent.config.sessionStoreDir
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.tools.STALE_TEMP_AGE_MILLIS
 import net.dontdrinkandroot.acpagent.tools.TEMP_SUFFIX
@@ -16,7 +15,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal const val SESSION_ID_PREFIX = "sess_"
 internal const val SESSION_ID_LENGTH = SESSION_ID_PREFIX.length + 16
-private const val SESSIONS_DIR = "sessions"
 private const val SESSION_TEMP_PREFIX = "session-"
 
 /**
@@ -33,15 +31,15 @@ internal fun isValidSessionId(id: String): Boolean =
             id.drop(SESSION_ID_PREFIX.length).all { it in "0123456789abcdef" }
 
 /**
- * Persists session records under the XDG state directory, one file per session.
- * Writes are atomic (temp file + move) and best-effort POSIX-restricted.
+ * Persists session records for one profile under the XDG state directory, one file per
+ * session. Writes are atomic (temp file + move) and best-effort POSIX-restricted.
  */
 internal class SessionStore(
-    private val sessionsDir: Path,
+    val sessionsDir: Path,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
 
-    constructor() : this(resolveSessionsDir())
+    constructor(profile: String?) : this(resolveSessionsDir(profile))
 
     private val logger = KotlinLogging.logger {}
 
@@ -126,7 +124,9 @@ internal class SessionStore(
     }
 }
 
-private fun resolveSessionsDir(): Path =
-    stateHome(System.getenv(), Path.of(System.getProperty("user.home")))
-        .resolve(APP_STATE_DIR)
-        .resolve(SESSIONS_DIR)
+private fun resolveSessionsDir(profile: String?): Path =
+    sessionStoreDir(
+        profile,
+        System.getenv(),
+        Path.of(System.getProperty("user.home")),
+    )

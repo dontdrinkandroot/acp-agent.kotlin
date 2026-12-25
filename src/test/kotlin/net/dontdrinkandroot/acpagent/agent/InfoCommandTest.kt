@@ -7,6 +7,7 @@ import kotlin.test.*
 
 @Pins("agent-process", "/info is advertised and answered locally")
 @Pins("agent-process", "Ignored permission directories are reported by /info")
+@Pins("agent-process", "The profile and the session store are reported by /info")
 @Pins("inner-sandbox", "The state is reported by /info")
 class InfoCommandTest {
 
@@ -33,6 +34,8 @@ class InfoCommandTest {
         provider = "auto",
         scratchDir = "/tmp/scratch",
         innerSandbox = "active (bubblewrap 0.11.1)",
+        profile = "default",
+        sessionStoreDir = "/state/ddr-acp-agent/profiles/default/sessions",
         discardedText = discardedText,
     )
 
@@ -104,6 +107,7 @@ class InfoCommandTest {
             "- Id: sess_0000000000000001",
             "- Cwd: `/project`",
             "- Mode: plan (Read-only: research the code and present an implementation plan)",
+            "- Profile: default",
             "- Base URL: https://openrouter.example/api/v1",
             "- Default model: openrouter/auto",
             "- Session model: test-model",
@@ -123,6 +127,7 @@ class InfoCommandTest {
             "- Unlisted paths: deny",
             "- Scratch: `/tmp/scratch`",
             "- Project file: (none)",
+            "- Session store: `/state/ddr-acp-agent/profiles/default/sessions`",
         ).forEach { expected -> assertContains(rendered, expected) }
     }
 

@@ -25,6 +25,9 @@ public data class AgentArguments(
 
     /** The config file name the selected profile resolves to, or null for the default file. */
     public val configFileName: String? get() = profile?.let { profileFileName(it) }
+
+    /** The profile identity the process acts under: the selected name or [DEFAULT_PROFILE_NAME]. */
+    public val profileName: String get() = profile?.let { requireProfileName(it) } ?: DEFAULT_PROFILE_NAME
 }
 
 public fun parseAgentArguments(args: List<String>): AgentArguments {
@@ -85,7 +88,14 @@ internal fun AgentArguments.requireConsumableKey() {
  * so a doubled suffix cannot happen silently; the name is a bare file name, so it resolves
  * identically on the host and inside the container.
  */
-internal fun profileFileName(profile: String): String {
+internal fun profileFileName(profile: String): String = "${requireProfileName(profile)}.json"
+
+/**
+ * Validates and normalizes a profile name: a bare name, never a path and never the reserved
+ * `default`. Shared by the config file selection and the session store directory, so both
+ * resolve the same profile identity.
+ */
+internal fun requireProfileName(profile: String): String {
     val name = profile.trim()
     require(name.isNotEmpty()) { "--profile requires a profile name, got a blank value" }
     require(!name.endsWith(".json")) {
@@ -94,5 +104,8 @@ internal fun profileFileName(profile: String): String {
     }
     require(!name.contains('/')) { "--profile must be a profile name, not a path, got '$name'" }
     require(name != "." && name != "..") { "--profile must be a profile name, got '$name'" }
-    return "$name.json"
+    require(name != DEFAULT_PROFILE_NAME) {
+        "--profile must not be '$DEFAULT_PROFILE_NAME': that is the implicit default profile"
+    }
+    return name
 }

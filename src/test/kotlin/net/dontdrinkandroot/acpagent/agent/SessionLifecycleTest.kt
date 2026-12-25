@@ -2,19 +2,20 @@ package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.client.ClientInfo
 import com.agentclientprotocol.common.SessionCreationParameters
+import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
+import kotlinx.coroutines.runBlocking
+import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.Secret
+import net.dontdrinkandroot.acpagent.config.sessionStoreDir
+import net.dontdrinkandroot.acpagent.llm.LlmClient
+import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import java.nio.file.Files
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import kotlinx.coroutines.runBlocking
-import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.config.Secret
-import net.dontdrinkandroot.acpagent.llm.LlmClient
-import net.dontdrinkandroot.acpagent.spec.Pins
-import net.dontdrinkandroot.acpagent.tools.ToolRegistry
-import com.agentclientprotocol.model.*
 import kotlin.test.*
 
 @Pins("agent-process", "Shutdown flushes the live sessions")
@@ -28,6 +29,7 @@ import kotlin.test.*
 @Pins("session-lifecycle", "The record is persisted at every durable point")
 @Pins("session-lifecycle", "The session cwd must be a usable directory")
 @Pins("session-lifecycle", "The session list filters, sorts and formats")
+@Pins("session-lifecycle", "Sessions are scoped to the profile")
 class SessionLifecycleTest {
 
     private val storeDir = Files.createTempDirectory("acp-agent-lifecycle-test")
@@ -51,7 +53,14 @@ class SessionLifecycleTest {
         cwd: String = "/project",
         mode: String = "plan",
         title: String = "Fix the bug",
-    ) = SessionRecord(sessionId = sessionId, cwd = cwd, mode = mode, title = title, updatedAt = 1_700_000_000_000)
+    ) = SessionRecord(
+        sessionId = sessionId,
+        cwd = cwd,
+        mode = mode,
+        title = title,
+        updatedAt = 1_700_000_000_000,
+        history = wireHistory(userMessage(title)),
+    )
 
     /**
      * The lifecycle scenarios drive sessions with synthetic working directories
@@ -62,6 +71,7 @@ class SessionLifecycleTest {
     private fun support(
         zoneId: ZoneId = ZoneId.of("UTC"),
         cwdProblem: (String) -> String? = { null },
+        store: SessionStore = this.store,
     ): Pair<AgentSupportImpl, DelegatingSessionFactory> {
         val factory = DelegatingSessionFactory { sessionId, cwd, restored, replay ->
             session(sessionId, cwd, restored, replay)
@@ -89,16 +99,31 @@ class SessionLifecycleTest {
     }
 
     @Test
-    fun `mode changes persist the session record`() = runBlocking {
+    fun `a session without a user message writes no record`() = runBlocking {
         val (support, _) = support()
         val created = support.createSession(SessionCreationParameters(cwd = "/project", mcpServers = emptyList()))
         created.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"), null)
+        assertNull(store.load(created.sessionId.value), "early mode changes must not write a record")
+
+        created.close(null)
+        assertNull(store.load(created.sessionId.value), "close must not write a record without a user message")
+    }
+
+    @Test
+    fun `mode changes persist the session record once a user message exists`() = runBlocking {
+        val (support, _) = support()
+        val created = support.createSession(SessionCreationParameters(cwd = "/project", mcpServers = emptyList()))
+        created.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"), null)
+        // The dead LLM port makes the turn fail after the user message was appended; the
+        // interrupted-turn persist must carry the early mode change.
+        runCatching { created.prompt(listOf(ContentBlock.Text("Hello"))).collect { } }
 
         val record = store.load(created.sessionId.value)
         assertNotNull(record)
         assertEquals("/project", record.cwd)
         assertEquals("build", record.mode)
         assertEquals("m", record.model)
+        assertEquals("Hello", record.title)
     }
 
     @Test
@@ -131,7 +156,7 @@ class SessionLifecycleTest {
     fun `delete removes the record, closes resources and refuses later work`() = runBlocking {
         val (support, _) = support()
         val created = support.createSession(SessionCreationParameters(cwd = "/project", mcpServers = emptyList()))
-        created.setMode(SessionModeId("build"), null)
+        store.save(record(sessionId = created.sessionId.value))
         assertNotNull(store.load(created.sessionId.value))
 
         support.deleteSession(SessionId(created.sessionId.value), null)
@@ -211,6 +236,49 @@ class SessionLifecycleTest {
             }
         }
         assertEquals(JsonRpcErrorCode.INVALID_PARAMS.code, e.code)
+    }
+
+    @Test
+    fun `sessions are scoped to the profile`() = runBlocking {
+        val stateRoot = Files.createTempDirectory("acp-agent-profile-isolation")
+        val env = mapOf("XDG_STATE_HOME" to stateRoot.toString())
+        val home = Files.createTempDirectory("acp-agent-profile-home")
+        val defaultStore = SessionStore(sessionStoreDir(null, env, home))
+        val workStore = SessionStore(sessionStoreDir("work", env, home))
+        val (defaultSupport, _) = support(store = defaultStore)
+        val (workSupport, _) = support(store = workStore)
+        val parameters = SessionCreationParameters(cwd = "/project", mcpServers = emptyList())
+
+        defaultStore.save(record("sess_0000000000000001", title = "Default session"))
+        workStore.save(record("sess_0000000000000002", title = "Work session"))
+
+        assertEquals(
+            listOf("sess_0000000000000001"),
+            defaultSupport.listSessions("/project", null, null).map { it.sessionId.value }.toList(),
+        )
+        assertEquals(
+            listOf("sess_0000000000000002"),
+            workSupport.listSessions("/project", null, null).map { it.sessionId.value }.toList(),
+        )
+
+        for (block in listOf<suspend () -> Unit>(
+            { workSupport.loadSession(SessionId("sess_0000000000000001"), parameters) },
+            { workSupport.resumeSession(SessionId("sess_0000000000000001"), parameters) },
+        )) {
+            val error = assertFailsWith<JsonRpcException> { block() }
+            assertEquals(JsonRpcErrorCode.INVALID_PARAMS.code, error.code)
+            assertTrue(
+                error.message.orEmpty().contains("unknown session"),
+                "a foreign profile's id must be unknown, got: ${error.message}",
+            )
+        }
+
+        workSupport.deleteSession(SessionId("sess_0000000000000001"), null)
+        assertNotNull(
+            defaultStore.load("sess_0000000000000001"),
+            "deleting through another profile must not remove the record",
+        )
+        Unit
     }
 
     @Test

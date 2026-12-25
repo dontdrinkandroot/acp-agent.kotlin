@@ -80,10 +80,12 @@ persisted.
 - **THEN** it decodes and replays, with absent outcomes treated as completed
 
 ### Requirement: The record is persisted at every durable point
-The agent SHALL persist the session after every completed turn, after every mode, model,
-reasoning or provider change, after every executed or denied tool call, when a turn is
-interrupted, on `session/close` and at shutdown. A failed write SHALL be logged and SHALL
-NOT fail the turn or the request.
+
+Once a session has a user message, the agent SHALL persist it after every completed turn, every
+mode, model, reasoning or provider change, every executed or denied tool call, an interrupted
+turn, `session/close` and shutdown. Before the first user message no record SHALL be written;
+existing records are never removed. A failed write SHALL be logged and SHALL NOT fail the turn
+or the request.
 
 #### Scenario: An interrupted turn is persisted
 - **WHEN** `session/cancel` cancels a running turn, or the client closes stdin mid-turn
@@ -100,6 +102,17 @@ NOT fail the turn or the request.
 #### Scenario: Persistence failures do not fail the turn
 - **WHEN** the record cannot be written
 - **THEN** the turn completes and the failure is reported on stderr only
+
+#### Scenario: A session without a user message writes no record
+
+- **WHEN** a session is created, its mode or model is changed, and it is closed or the agent
+  shuts down without a prompt
+- **THEN** no session record exists
+
+#### Scenario: Early changes survive the first prompt
+
+- **WHEN** the mode or model changes before the first user message and a prompt follows
+- **THEN** the persisted record carries the changed selection
 
 ### Requirement: Record writes are atomic and sweep crash orphans
 A record SHALL be written to a temporary file and moved over the target. Temp files
@@ -271,3 +284,30 @@ record, and drop the session from the process's live set.
 #### Scenario: Delete closes resources
 - **WHEN** the client deletes an active session
 - **THEN** its record is gone and its resources are closed
+
+### Requirement: Sessions are scoped to the profile
+
+`session/list`, `session/load`, `session/resume` and `session/delete` SHALL only see the
+session records of the running process's profile. A session id of another profile SHALL be
+treated as unknown: it is absent from the list, load and resume answer `-32602`, and delete
+leaves its record untouched. Two profiles SHALL never share a record, even for the same cwd.
+
+#### Scenario: The list shows only the own profile's sessions
+
+- **WHEN** two processes with different profiles share a state home and one created a session
+- **THEN** only that profile's `session/list` contains the session
+
+#### Scenario: A foreign profile's session id is unknown
+
+- **WHEN** a process loads or resumes a session id created under another profile
+- **THEN** the request fails with `-32602` naming the session id as unknown
+
+#### Scenario: Deleting a foreign profile's id leaves the record untouched
+
+- **WHEN** a process deletes a session id created under another profile
+- **THEN** the request succeeds and the other profile's record still loads
+
+#### Scenario: Two profiles on one cwd stay isolated
+
+- **WHEN** both profiles create sessions in the same cwd
+- **THEN** each profile lists and loads only its own session

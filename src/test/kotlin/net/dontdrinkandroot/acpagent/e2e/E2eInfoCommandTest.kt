@@ -64,6 +64,8 @@ class E2eInfoCommandTest : E2eAgentTest() {
                 assertEndTurn(events)
                 val text = agentText(events)
                 assertContains(text, "- Cwd: `${projectDir.absolutePath}`")
+                assertContains(text, "- Profile: default")
+                assertContains(text, "- Session store: `${sessionsStoreDir}`")
                 assertContains(text, "- Session model: test-model")
                 assertContains(text, "- Base URL: http://127.0.0.1:${llmMock.port}")
                 assertContains(text, "- Inner sandbox: disabled (--no-inner-sandbox)")

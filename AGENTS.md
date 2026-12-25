@@ -73,8 +73,11 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   whitelisted mount view, a rebuilt environment), never who may run what: the permission decision
   stays agent-side and precedes execution. A command the user approved runs with the reach it
   would have had in the container; kernel hardening and network isolation are non-goals (`inner-sandbox`).
-- **No session-record migration.** An old-dialect record decodes but fails at its first turn; do
-  not add a compat shim (`session-lifecycle`).
+- **No session-record migration; sessions are per profile and prompt-gated.** An old-dialect record
+  decodes but fails at its first turn; do not add a compat shim (`session-lifecycle`). Records live
+  under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/` (`default` without `--profile`,
+  `--profile default` reserved, legacy shared `sessions/` ignored); `persist()` writes only after a
+  user message, so abandoned client sessions leave no empty records (`/info` reports profile+store).
 
 ## Conventions
 
@@ -108,9 +111,10 @@ around it. Each names the capability spec that owns it (`openspec/specs/<name>/s
   user explicitly asks. The generic `git` run config is mutating (build/bash
   only, any subcommand); read-only inspection uses the fixed non-mutating
   `git_status`/`git_diff`/`git_diff_staged`/`git_log`/`git_show` configs.
-* **Commit messages are always a single line**: `<type>(<scope>): <summary>`,
-  optionally ending in `(closes #N)` / `(fixes #N)` — no body, no trailing
-  paragraphs (e.g. `fix(tools): keep .git out of tree-mutation diff evidence (fixes #79)`).
+* **Commit messages: a one-line description plus a one-paragraph body**:
+  `<type>(<scope>): <summary>` (optionally ending in `(closes #N)` / `(fixes #N)`), a
+  blank line and one prose paragraph - no further paragraphs (e.g. `fix(tools): keep .git out of
+  tree-mutation diff evidence (fixes #79)`).
 * **Backward compatibility is not a constraint**: This project is evolving rapidly; backward compatibility (including
   for sessions) is not a primary consideration during ongoing development—the only requirement is to keep
   users appropriately informed.
@@ -197,11 +201,10 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   Dockerfile tests, `FakeDocker`; `src/test/.../e2e/` - the black-box harness and its mocks;
   `src/test/.../launcher/` - the wrapper and install/prune contract; `src/test/.../spec/` -
   `SpecPinsTest`, the gate over the OpenSpec pin index.
-- `bin/`, `build-docker`, `Dockerfile` - launch wrappers and the install helper, local image
-  build, multi-stage image. Installs land in the gitignored `dist/agent/`.
-- `schemas/` - the published draft-07 JSON Schemas of `config.json`, the project overlay and
-  project MCP declaration, referenced via a `$schema` directive and gated against their parsers by
-  `ConfigSchemasTest` (a configuration key added in one place needs its entry in the other).
+- `bin/`, `build-docker`, `Dockerfile` - wrappers, install helper, local image build; installs land in gitignored
+  `dist/agent/`.
+- `schemas/` - the published draft-07 JSON Schemas of `config.json`, the project overlay and project
+  MCP declaration, gated against their parsers by `ConfigSchemasTest` (a new key needs both sides).
 - `.ddr-acp-agent/run.json`, `.ddr-acp-agent/scripts/` - run configurations and `show-test-failures.sh`.
 - `README.md` - user-facing docs; `openspec/` - the behaviour specs and in-flight changes.
 
@@ -216,9 +219,8 @@ change, and never restate unchanged requirements in a delta.
 Drive the CLI through the `spec_*` run configurations (`spec_list`, `spec_status`,
 `spec_instructions`, `spec_validate` read; `spec_new_change`, `spec_archive` mutate); the folder
 is plain Markdown, so `list_dir`/`read_file` also answer "which artifact is next".
-`openspec/changes/archive/` is gitignored - an archived change stays local: what it decided is
-merged into `openspec/specs/`, so the folder is working material, not a record. Durable reasoning
-belongs in the open change's `design.md`, in a boundary here, or in KDoc.
+`openspec/changes/archive/` is gitignored - an archived change stays local: its decisions are
+merged into `openspec/specs/`; durable reasoning belongs in the change's `design.md`, here, or KDoc.
 
 Workflow: GitHub issue -> *propose* writes the change folder, no source code -> user reviews ->
 *apply* works `tasks.md`, ticking each box -> archive, close the issue with a comment on the
@@ -299,18 +301,17 @@ equal strength; an e2e failure without a behavioral change is a test-design smel
 effect-based assertions ("load makes no LLM calls") over exact counts.
 
 **Inner sandbox in e2e**: the harness disables the layer (`E2eAgentTest.agentArguments()` returns
-`--no-inner-sandbox`) because the suite must test the agent, not the host's namespace permissions.
-`E2eInnerSandboxTest` overrides it and skips (stating the reason) when no usable `bwrap` exists or
-the test already runs inside a user namespace; a nested sandbox is not supported.
+`--no-inner-sandbox`) because the suite must test the agent, not the host's namespace permissions;
+`E2eInnerSandboxTest` overrides it and skips when no usable `bwrap` exists or the test already runs
+inside a user namespace (a nested sandbox is not supported).
 
 **Manual validation** (outside the run configurations): `lint_scripts` for `bash -n` +
 `shellcheck` on the wrappers and `build-docker`; then smoke-test both launch paths by piping an
 `initialize` request into them (keep stdin open briefly) with the key file in place. Client-side
 rendering (`/info`, tool-call titles) is verified by hand in the JetBrains client. For the inner
 sandbox, run one real `run` of the `compile` configuration and compare it with a
-`--no-inner-sandbox` start - it shows whether the host's toolchain lives inside the view (a
-`~/.sdkman`/`~/.nvm`/`/opt/jdk` toolchain needs a tier) and what the per-command cold Gradle
-daemon costs.
+`--no-inner-sandbox` start - it shows whether the host toolchain lives inside the view (`~/.sdkman`/
+`~/.nvm`/`/opt/jdk` needs a tier) and what a per-command cold Gradle daemon costs.
 
 **ACP SDK upgrade checklist** (`com.agentclientprotocol:acp`): read the release notes and
 re-verify against the resolved sources (`sources` unpacks `acp-jvm-<version>/`): (1)

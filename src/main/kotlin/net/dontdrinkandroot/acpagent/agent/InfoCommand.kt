@@ -3,6 +3,7 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.AvailableCommand
 import com.agentclientprotocol.model.ContentBlock
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.DEFAULT_PROFILE_NAME
 import net.dontdrinkandroot.acpagent.config.label
 import net.dontdrinkandroot.acpagent.tools.formatBytes
 
@@ -62,6 +63,10 @@ internal data class InfoSnapshot(
      * assembled, so the answer is never unknown.
      */
     val innerSandbox: String,
+    /** The profile identity the process acts under (`default` when no `--profile` was given). */
+    val profile: String = DEFAULT_PROFILE_NAME,
+    /** The directory the session records are stored in; null when this session persists none. */
+    val sessionStoreDir: String? = null,
     /** Text the invocation discarded (everything after the command), empty when none. */
     val discardedText: String = "",
 )
@@ -85,6 +90,7 @@ internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     appendLine("- Id: ${snapshot.sessionId}")
     appendLine("- Cwd: ${code(snapshot.cwd)}")
     appendLine("- Mode: ${oneLine(snapshot.mode)}${modeSuffix(snapshot.modeDescription)}")
+    appendLine("- Profile: ${oneLine(snapshot.profile)}")
     appendLine()
     appendLine("## Model")
     appendLine("- Base URL: ${oneLine(config.openRouterBaseUrl)}")
@@ -109,6 +115,7 @@ internal fun renderInfo(snapshot: InfoSnapshot): String = buildString {
     appendLine("## Paths")
     appendLine("- API key: ${keyFile(config.openRouterApiKeyFile)}")
     appendLine("- Project file: ${projectFile(config.projectConfigFile)}")
+    appendLine("- Session store: ${sessionStore(snapshot.sessionStoreDir)}")
     appendLine("- Readable: ${paths(config.readableDirectories)}")
     appendLine("- Writable: ${paths(config.writableDirectories)}")
     appendLine("- Unlisted paths: ${config.unlistedPaths.name.lowercase()}")
@@ -146,5 +153,8 @@ private fun keyFile(path: String?): String = if (path == null) "(unknown)" else 
  * names the file once - "why can this session read `/srv/data`?" stays answerable.
  */
 private fun projectFile(path: String?): String = if (path == null) "(none)" else code(path)
+
+/** The session store directory, or `(none)` for a session that persists no records. */
+private fun sessionStore(path: String?): String = if (path == null) "(none)" else code(path)
 
 private fun modeSuffix(description: String): String = if (description.isBlank()) "" else " (${oneLine(description)})"

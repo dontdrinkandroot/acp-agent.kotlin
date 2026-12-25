@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.Config
+import net.dontdrinkandroot.acpagent.config.DEFAULT_PROFILE_NAME
 import net.dontdrinkandroot.acpagent.llm.ChatCompleter
 import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
 import net.dontdrinkandroot.acpagent.llm.forModel
@@ -59,6 +60,8 @@ internal class AgentSessionImpl(
     private val todayProvider: () -> String,
     private val closeResources: suspend () -> Unit = {},
     private val sessionStore: SessionStore? = null,
+    /** The profile identity this process acts under; `/info` reports it. */
+    private val profile: String = DEFAULT_PROFILE_NAME,
     private val restored: SessionRecord? = null,
     private val replayOnLoad: Boolean = false,
     private val models: List<OpenRouterModel> = emptyList(),
@@ -360,6 +363,8 @@ internal class AgentSessionImpl(
             provider = sessionConfigOptions.providerStatus(),
             scratchDir = scratchDir ?: config.scratchDir,
             innerSandbox = commandSandbox.resolveState().infoLine(),
+            profile = profile,
+            sessionStoreDir = sessionStore?.sessionsDir?.toString(),
             discardedText = discardedText,
         )
     }

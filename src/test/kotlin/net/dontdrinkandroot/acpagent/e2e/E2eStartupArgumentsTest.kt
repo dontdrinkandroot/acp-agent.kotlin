@@ -118,6 +118,16 @@ class E2eStartupArgumentsTest {
     }
 
     @Test
+    fun `the reserved default profile name is refused at startup`() {
+        val (exit, output) = runAgent(listOf("--profile", "default"))
+        assertEquals(2, exit, "the reserved profile name must fail startup: $output")
+        assertTrue(
+            output.contains("--profile must not be 'default'"),
+            "the error must name the reserved profile: $output",
+        )
+    }
+
+    @Test
     fun `a selected profile is the file that gets read`() {
         val configHome = isolatedConfigHome("""{"tools": {"maxTurnRequests": 7}}""")
         // The default file is valid; the selected profile is broken, so only reading the

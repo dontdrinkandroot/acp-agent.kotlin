@@ -203,6 +203,14 @@ internal fun HistoryItem.userTextOrNull(): String? = when (this) {
     else -> null
 }
 
+/**
+ * True for a user message, typed or verbatim-captured. Structural on purpose: an image-only or
+ * otherwise textless prompt is still a user message (unlike [userTextOrNull]).
+ */
+internal val HistoryItem.isUserMessage: Boolean
+    get() = this is HistoryItem.UserMessage ||
+            (this is HistoryItem.Captured && raw.isInputMessage && raw.stringField("role") == "user")
+
 /** The text of a mode status message, typed or captured (lossless parse). */
 internal fun HistoryItem.systemTextOrNull(): String? = when (this) {
     is HistoryItem.SystemMessage -> text

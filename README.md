@@ -293,9 +293,12 @@ in the same directory (e.g. `--profile work` reads `work.json`) — a bare profi
 name, no path, so it resolves identically on the host and inside the docker
 container. A `.json`-suffixed value is rejected (the suffix is added by the
 agent), a selected profile must exist, and a missing default file simply means
-"all defaults". The argument parser is strict: any other argument ends startup
-with an error naming it, so a mistyped `--profil work` can never silently run on
-the default profile.
+"all defaults". The name `default` is reserved for the implicit default profile
+and rejected as a `--profile` value. A profile also owns its own session store (see Sessions), so two client entries
+with different profiles never see each
+other's conversations. The argument parser is strict: any other argument ends
+startup with an error naming it, so a mistyped `--profil work` can never
+silently run on the default profile.
 
 ```json
 {
@@ -635,7 +638,7 @@ the default.
 | Key           | Default                         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 |---------------|---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `network`     | `host`                          | Docker network. The default `host` shares the host network namespace: this is what makes Gradle's cross-process cache locking work (the lock handover is a loopback UDP ping that does not cross network namespaces, so a bridge-networked container fails with `Timeout waiting to lock` after ~60s), and it lets the container reach host loopback services. Set e.g. `development` to restore isolation — compose service names then resolve again through Docker's embedded DNS.                                                 |
-| `stateDir`    | `$XDG_STATE_HOME/ddr-acp-agent` | Host directory for session state (mounted at the container's `~/.local/state/ddr-acp-agent`). Absolute path. Useful when your home is fscrypt-encrypted (see Troubleshooting).                                                                                                                                                                                                                                                                                                                                                       |
+| `stateDir`    | `$XDG_STATE_HOME/ddr-acp-agent` | Host directory for agent state (all profiles' session stores, mounted at the container's `~/.local/state/ddr-acp-agent`). Absolute path. Useful when your home is fscrypt-encrypted (see Troubleshooting).                                                                                                                                                                                                                                                                                                                           |
 | `mountCaches` | `true`                          | `false` disables sharing host tool caches (uv, cargo, …, and the Android user home) inside a sandbox - the container's mounts *and* the direct variant's command view, so `false` means no cross-command cache reuse in host mode either. Gradle is special in both: only its content-addressed cache leaves are shared rw - and only while this is `true` - never the whole `~/.gradle`; the daemon registry/logs and per-version state live in a private `.gradle` (a container tmpfs, or a per-command tmpfs over the host path). |
 | `homeVolume`  | *(tmpfs)*                       | Named Docker volume for the container home instead of a tmpfs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `extraArgs`   | `[]`                            | Additional `docker run` arguments (a JSON array of literal tokens, never word-split).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -697,13 +700,24 @@ fails with a named error and `/info` says `unavailable`. Start the agent once wi
 
 ## Sessions
 
-Session records live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/`
-(fallback `~/.local/state/ddr-acp-agent/sessions/`), one JSON file per session, and
-are filtered by project directory in the client's session list; sessions currently open
-in the running agent are marked via the `_meta` field (`net.dontdrinkandroot/active`).
-Use the client's UI (or `session/list`, `session/load`, `session/resume`, `session/close`,
-`session/delete`) to pick conversations back up after an IDE or agent restart; work in
-progress can also be continued from the persisted plan.
+Session records live under `$XDG_STATE_HOME/ddr-acp-agent/profiles/<profile>/sessions/`
+(fallback `~/.local/state/ddr-acp-agent/profiles/<profile>/sessions/`), one JSON file per
+session, where `<profile>` is the selected `--profile` name or `default` when no profile was
+selected. Every profile — the default included — owns its own directory, so `session/list`,
+`session/load`, `session/resume` and `session/delete` only see that profile's sessions; an id
+from another profile behaves like an unknown session. A session is only persisted once it has
+a user message, so opening a client's New Session composer without prompting leaves no empty
+`session/list` entries behind. Records are filtered by project directory in the client's
+session list; sessions currently open in the running agent are marked via the `_meta` field
+(`net.dontdrinkandroot/active`). Use the client's UI (or `session/list`, `session/load`,
+`session/resume`, `session/close`, `session/delete`) to pick conversations back up after an IDE
+or agent restart; work in progress can also be continued from the persisted plan. `/info`
+reports the active profile and the session store directory.
+
+**Upgrading:** the former shared `$XDG_STATE_HOME/ddr-acp-agent/sessions/` directory is no
+longer read. Old records carry no profile marker, so the agent cannot assign them; move the
+files you want to keep into `profiles/default/sessions/` (or the matching profile directory)
+by hand.
 
 ## Troubleshooting
 
