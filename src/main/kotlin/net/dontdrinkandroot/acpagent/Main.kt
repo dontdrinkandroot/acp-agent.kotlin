@@ -24,7 +24,6 @@ import net.dontdrinkandroot.acpagent.mcp.createMcpClientInfo
 import net.dontdrinkandroot.acpagent.mounts.resolveHostFacts
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderRouting
 import net.dontdrinkandroot.acpagent.tools.*
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
 import kotlin.system.exitProcess
@@ -44,22 +43,13 @@ public fun main(args: Array<String>) {
 }
 
 /**
- * Resolves the configuration from the launch cwd and runs the agent until the transport
- * closes. A broken config file (base or project overlay) is a startup input error: it is
- * reported as one `acp-agent: <message>` line and exits with code 2, the same shape as an
- * argument error - the file and JSON path must not be buried under a stack trace.
+ * Resolves the selected global configuration and runs the agent until the transport closes.
+ * Project overlays are resolved per session. A broken global config file is a startup input
+ * error: it is reported as one `acp-agent: <message>` line and exits with code 2, the same
+ * shape as an argument error - the file and JSON path must not be buried under a stack trace.
  */
 public fun runAgent(arguments: AgentArguments = AgentArguments()) {
     val logger = KotlinLogging.logger {}
-
-    // The pairing rule again, because this entry point is also called directly (tests, a future
-    // launcher): a lone --consume-api-key must never delete the user's real key.
-    try {
-        arguments.requireConsumableKey()
-    } catch (e: IllegalArgumentException) {
-        System.err.println("acp-agent: ${e.message}")
-        exitProcess(2)
-    }
 
     val config = try {
         Config.load(
@@ -67,34 +57,15 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             warnings = { logger.warn { it } },
         )
     } catch (e: IllegalArgumentException) {
-        // A broken config file (global or project overlay) is a startup input error, not a
-        // crash: report it in the same one-line shape as an argument error instead of
-        // burying the file and JSON path under a stack trace.
+        // A broken global config file is a startup input error, not a crash: report it in the
+        // same one-line shape as an argument error instead of burying the file and JSON path
+        // under a stack trace.
         System.err.println("acp-agent: ${e.message}")
         exitProcess(2)
     }
-    // The container's supervisor starts the agent with --consume-api-key: the key file it
-    // resolved lives in the supervisor's private config copy, so deleting it is what makes the
-    // key unreachable for every process inside the container (one namespace). Logged by path,
-    // never by value - and a key file that cannot be removed refuses startup naming it.
-    if (arguments.consumeApiKey) {
-        val keyFile = config.openRouterApiKeyFile
-        if (keyFile == null) {
-            System.err.println("acp-agent: --consume-api-key was given, but no API key file was resolved")
-            exitProcess(1)
-        }
-        try {
-            Files.delete(Path.of(keyFile))
-        } catch (e: Exception) {
-            System.err.println("acp-agent: cannot remove the consumed API key file '$keyFile': ${e.message}")
-            exitProcess(1)
-        }
-        logger.info { "Consumed API key file '$keyFile'" }
-    }
-
     val environment = System.getenv()
     val home = Path.of(System.getProperty("user.home"))
-    val commandSandbox = if (arguments.noInnerSandbox) {
+    val commandSandbox = if (arguments.noSandbox) {
         CommandSandbox.disabled()
     } else {
         CommandSandbox.enabled(

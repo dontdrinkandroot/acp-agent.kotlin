@@ -49,7 +49,7 @@ class CommandSandboxTest {
     }
 
     private fun base() = InnerSandboxBase(
-        hostFacts = HostFacts(uid = 1001, gid = 1001, home = root.resolve("home").toString()),
+        hostFacts = HostFacts(home = root.resolve("home").toString()),
         stateDir = stateDir.toString(),
         apiKeyFile = null,
         mountCaches = true,
@@ -65,7 +65,7 @@ class CommandSandboxTest {
         fakeHelper()
         val sandbox = CommandSandbox.disabled()
         assertEquals(InnerSandboxState.Disabled, sandbox.resolveState())
-        assertEquals("disabled (--no-inner-sandbox)", sandbox.resolveState().infoLine())
+        assertEquals("disabled (--no-sandbox)", sandbox.resolveState().infoLine())
         assertEquals(0, invocations(), "the disabled state must probe nothing")
         assertFalse(sandbox.enabled)
     }
@@ -88,7 +88,7 @@ class CommandSandboxTest {
         assertTrue(state.cause.contains("bwrap") && state.cause.contains("not on PATH"), state.cause)
         assertTrue(state.remedy.contains("bubblewrap"), state.remedy)
         val failure = assertFailsWith<InnerSandboxUnavailableException> { enabled().requireHelper() }
-        assertTrue(failure.message!!.contains("--no-inner-sandbox"), failure.message)
+        assertTrue(failure.message!!.contains("--no-sandbox"), failure.message)
     }
 
     @Test
@@ -143,7 +143,7 @@ class CommandSandboxTest {
         assertTrue(elapsed < 20_000, "the probe budget must bound the wait, took ${elapsed}ms")
         assertTrue(
             assertFailsWith<InnerSandboxUnavailableException> { enabled().requireHelper() }
-                .message!!.contains("--no-inner-sandbox"),
+                .message!!.contains("--no-sandbox"),
             "a hanging helper must fail the command, never run it unsandboxed",
         )
     }
@@ -183,7 +183,7 @@ class CommandSandboxTest {
         assertNotNull(message, "a bwrap-prefixed stderr must be recognized")
         assertTrue(message.startsWith("bwrap: Can't bind mount / on /: Permission denied"), message)
         assertTrue(message.contains("bwrap: setting up uid failed"), message)
-        assertTrue(message.contains("--no-inner-sandbox"), "the remedy and the escape must be appended: $message")
+        assertTrue(message.contains("--no-sandbox"), "the remedy and the escape must be appended: $message")
     }
 
     @Test

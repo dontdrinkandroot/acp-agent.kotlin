@@ -1,8 +1,6 @@
 package net.dontdrinkandroot.acpagent.mounts
 
-import com.sun.security.auth.module.UnixSystem
 import net.dontdrinkandroot.acpagent.config.Config
-import net.dontdrinkandroot.acpagent.config.stateHome
 import java.nio.file.Path
 
 /**
@@ -42,33 +40,20 @@ private fun gitIdentity(): GitIdentity? {
 }
 
 /**
- * Host-side facts both sandbox renderers read. Every value is a plain input so a composition can
- * be pinned with fixture facts (`uid=1001`, fixture paths) instead of the ambient host.
+ * Host-side facts read while composing a command view. Every value is a plain input so a
+ * composition can be pinned with fixture facts instead of the ambient host.
  *
- * Deliberately holds no working directory: the command view takes the session cwd as an
- * argument, the container view keeps its launch directory - the one value the two modes must be
- * able to resolve differently.
+ * Deliberately holds no working directory: the command view takes the session cwd as an argument.
  */
 data class HostFacts(
-    /**
-     * The host user's *real* ids: the container runs as `--user uid:gid` and its files belong
-     * to them (`UnixSystem`). A normally launched JVM coincides with the effective ones.
-     */
-    val uid: Int,
-    val gid: Int,
     val home: String,
     val xdgCacheHome: String = "$home/.cache",
     val xdgDataHome: String = "$home/.local/share",
-    val xdgStateHome: String = "$home/.local/state",
-    /**
-     * The agent's config directory. Filled from the agent's own `Config.configDir` resolver,
-     * so the directory the supervisor mounts and the one the containerized agent reads can
-     * never diverge.
-     */
+    /** The agent's config directory, masked wherever a command view would otherwise expose it. */
     val configDir: String = "$home/.config/${Config.APP_CONFIG_DIR}",
     /** `TERM` forwarded verbatim (may be empty). */
     val term: String = "",
-    /** `TZ` forwarded verbatim when set - the container wall clock must follow the host zone. */
+    /** `TZ` forwarded verbatim when set, so the command follows the host wall clock. */
     val timeZone: String? = null,
     val gitIdentity: GitIdentity? = null,
     /**
@@ -84,25 +69,16 @@ data class HostFacts(
 )
 
 /**
- * Collects the host facts both renderers read. `uid`/`gid` are the *real* ids (`UnixSystem`); a
- * normally launched JVM coincides with the effective ones (`id -u`/`id -g`).
- *
- * `$HOME` is the JVM's `user.home` (on Linux that *is* `$HOME`); the XDG roots and the config
- * directory come from the shared resolvers, so they agree with what the agent resolves.
+ * Collects the host facts used by the command view. `$HOME` is the JVM's `user.home` (on Linux
+ * that *is* `$HOME`); the XDG roots and config directory come from the shared resolvers.
  */
 fun resolveHostFacts(env: Map<String, String>, home: Path): HostFacts {
-    val unix = UnixSystem()
     val xdgCacheHome = env["XDG_CACHE_HOME"]?.takeIf { it.isNotBlank() } ?: home.resolve(".cache").toString()
     val xdgDataHome = env["XDG_DATA_HOME"]?.takeIf { it.isNotBlank() } ?: home.resolve(".local/share").toString()
     return HostFacts(
-        uid = unix.uid.toInt(),
-        gid = unix.gid.toInt(),
         home = home.toString(),
         xdgCacheHome = xdgCacheHome,
         xdgDataHome = xdgDataHome,
-        xdgStateHome = stateHome(env, home).toString(),
-        // The agent's own resolver, not a mirrored precedence rule: the mount and the read
-        // agree by construction.
         configDir = Config.configDir(env, home).toString(),
         term = env["TERM"].orEmpty(),
         timeZone = env["TZ"]?.takeIf { it.isNotBlank() },

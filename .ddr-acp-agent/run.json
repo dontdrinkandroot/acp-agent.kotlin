@@ -17,15 +17,15 @@
     },
     "install_dist": {
         "command": "timeout 180 ./gradlew installDist",
-        "description": "Produce build/install/acp-agent/bin/{acp-agent,acp-agent-sandbox}"
+        "description": "Produce build/install/acp-agent/bin/acp-agent"
     },
     "dependency_updates": {
         "command": "timeout 180 ./gradlew dependencyUpdates",
         "description": "Dependency update audit: stable-only candidates, report-only (not wired into check)"
     },
     "lint_scripts": {
-        "command": "bash -n bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ddr-acp-agent/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/acp-agent-sandbox bin/build-agent bin/agent-install.sh build-docker .ddr-acp-agent/scripts/show-test-failures.sh",
-        "description": "Validate the wrapper, build and .ai helper scripts"
+        "command": "bash -n bin/acp-agent bin/build-agent bin/agent-install.sh .ddr-acp-agent/scripts/show-test-failures.sh && shellcheck bin/acp-agent bin/build-agent bin/agent-install.sh .ddr-acp-agent/scripts/show-test-failures.sh",
+        "description": "Validate the launch wrapper, release builder and helper scripts"
     },
     "show_failures": {
         "command": "bash .ddr-acp-agent/scripts/show-test-failures.sh",
@@ -84,7 +84,7 @@
     },
     "install_agent": {
         "command": "timeout 300 ./bin/build-agent",
-        "description": "Build and install a new agent release into dist/agent (the launch wrappers exec the installed release; they never build)",
+        "description": "Build and install a new agent release into dist/agent (the launch wrapper execs the installed release; it never builds)",
         "mutating": true
     },
     "git_status": {

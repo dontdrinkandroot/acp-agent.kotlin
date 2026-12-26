@@ -16,6 +16,7 @@ import kotlin.test.*
  * reads the filesystem, so a probe double cannot serve here). No process is started.
  */
 @Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
+@Pins("inner-sandbox", "The Android SDK is shared only when it is real")
 @Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
 @Pins("inner-sandbox", "The credentials stay out of the view")
 @Pins("inner-sandbox", "The view holds the caches, with a private Gradle home")
@@ -52,12 +53,9 @@ class InnerSandboxViewTest {
         toolEnv: Map<String, String> = emptyMap(),
         gitIdentity: GitIdentity? = GitIdentity("Test User", "test@example.com"),
     ) = HostFacts(
-        uid = 1001,
-        gid = 1001,
         home = home,
         xdgCacheHome = "$home/.cache",
         xdgDataHome = "$home/.local/share",
-        xdgStateHome = root.resolve("state").toString(),
         configDir = configDir,
         term = "xterm-256color",
         timeZone = "Europe/Berlin",
@@ -129,6 +127,12 @@ class InnerSandboxViewTest {
     fun `tiers keep their mode and a tier containing the cwd leaves it writable`() {
         val view = compose(session = session(readable = listOf(tier.toString()), writable = listOf(tier.toString())))
         assertEquals(listOf("--bind", tier.toString(), tier.toString()), view.bind(tier.toString()))
+        assertEquals(
+            1,
+            view.operations.filterIsInstance<RwBind>().count { it.destination == tier.toString() },
+            "a path in both tiers must produce exactly one read-write mount",
+        )
+        assertTrue(view.operations.filterIsInstance<RoBind>().none { it.destination == tier.toString() })
         val writableOnly = compose(session = session(writable = listOf(tier.toString())))
         assertEquals(listOf("--bind", tier.toString(), tier.toString()), writableOnly.bind(tier.toString()))
         // A read-only tier containing the narrower cwd: the cwd's own mount lands after it.
@@ -161,7 +165,7 @@ class InnerSandboxViewTest {
         val failure = assertFailsWith<InnerSandboxException> { compose(session(cwd = home.toString())) }
         assertTrue(failure.message!!.contains("home directory"), failure.message)
         assertTrue(
-            failure.message!!.contains("--no-inner-sandbox"),
+            failure.message!!.contains("--no-sandbox"),
             "the refusal must name the escape: ${failure.message}"
         )
         val nested = home.resolve("dotfiles").createDirectories()
@@ -178,7 +182,7 @@ class InnerSandboxViewTest {
                 compose(session(cwd = ancestor))
             }
             assertTrue(failure.message!!.contains(ancestor.trimEnd('/').ifEmpty { "/" }), failure.message)
-            assertTrue(failure.message!!.contains("--no-inner-sandbox"), failure.message)
+            assertTrue(failure.message!!.contains("--no-sandbox"), failure.message)
         }
     }
 
@@ -535,8 +539,22 @@ class InnerSandboxViewTest {
         assertTrue(!view.environment.containsKey("UV_CACHE_DIR"), "no cache variable, was ${view.environment}")
         assertTrue(
             !view.environment.containsKey("UV_LINK_MODE"),
-            "the non-path cache settings follow the switch too, as in the container, was ${view.environment}",
+            "the non-path cache settings follow the switch too, was ${view.environment}",
         )
+    }
+
+    @Test
+    fun `an explicit cache is identity bound and forwarded with its configured spelling`() {
+        val cache = root.resolve("explicit-cache").createDirectories()
+        val configured = "$cache/"
+        val view = compose(base(cwdHomeAware = facts(toolEnv = mapOf("UV_CACHE_DIR" to configured))))
+        assertEquals(listOf("--bind", cache.toString(), cache.toString()), view.bind(cache.toString()))
+        assertEquals(
+            1,
+            view.operations.filterIsInstance<RwBind>().count { it.destination == cache.toString() },
+            "the normalized host path must be mounted exactly once",
+        )
+        assertEquals(configured, view.environment["UV_CACHE_DIR"])
     }
 
     @Test
@@ -551,6 +569,112 @@ class InnerSandboxViewTest {
             "the default candidate is bound where it lies, argv: ${view.tokens()}",
         )
         assertEquals(cache.toString(), view.environment["UV_CACHE_DIR"], "the variable must name the mount")
+    }
+
+    @Test
+    fun `an explicit android sdk is identity bound and both variables are pinned`() {
+        val sdk = root.resolve("android-sdk").createDirectories()
+        val configured = "$sdk/"
+        val view = compose(base(cwdHomeAware = facts(toolEnv = mapOf("ANDROID_HOME" to configured))))
+        assertEquals(listOf("--bind", sdk.toString(), sdk.toString()), view.bind(sdk.toString()))
+        assertEquals(configured, view.environment["ANDROID_HOME"])
+        assertEquals(configured, view.environment["ANDROID_SDK_ROOT"])
+    }
+
+    @Test
+    fun `android home wins over android sdk root`() {
+        val sdk = root.resolve("android-home").createDirectories()
+        val other = root.resolve("android-sdk-root").createDirectories()
+        val view = compose(
+            base(
+                cwdHomeAware = facts(
+                    toolEnv = mapOf("ANDROID_HOME" to sdk.toString(), "ANDROID_SDK_ROOT" to other.toString()),
+                ),
+            ),
+        )
+        assertEquals(sdk.toString(), view.environment["ANDROID_HOME"])
+        assertEquals(sdk.toString(), view.environment["ANDROID_SDK_ROOT"])
+        assertTrue(view.bind(sdk.toString()) != null)
+        assertTrue(view.bind(other.toString()) == null, "the non-selected SDK must not be mounted")
+    }
+
+    @Test
+    fun `an unusable android home does not fall back to android sdk root`() {
+        val validRoot = root.resolve("valid-sdk-root").createDirectories()
+        val missingHome = root.resolve("missing-android-home").toString()
+        val failure = assertFailsWith<InnerSandboxException> {
+            compose(
+                base(
+                    cwdHomeAware = facts(
+                        toolEnv = mapOf(
+                            "ANDROID_HOME" to missingHome,
+                            "ANDROID_SDK_ROOT" to validRoot.toString(),
+                        ),
+                    ),
+                ),
+            )
+        }
+        assertEquals("ANDROID_HOME: $missingHome is not a directory on the host", failure.message)
+    }
+
+    @Test
+    fun `the default android sdk is bound where it lies`() {
+        val sdk = home.resolve("Android/Sdk").createDirectories()
+        val view = compose()
+        assertEquals(listOf("--bind", sdk.toString(), sdk.toString()), view.bind(sdk.toString()))
+        assertEquals(sdk.toString(), view.environment["ANDROID_HOME"])
+        assertEquals(sdk.toString(), view.environment["ANDROID_SDK_ROOT"])
+    }
+
+    @Test
+    fun `an android sdk inside the cwd needs no additional mount but keeps its host path`() {
+        val sdk = project.resolve("android-sdk").createDirectories()
+        val view = compose(base(cwdHomeAware = facts(toolEnv = mapOf("ANDROID_HOME" to sdk.toString()))))
+        assertTrue(view.bind(sdk.toString()) == null, "the cwd mount already covers the SDK")
+        assertEquals(sdk.toString(), view.environment["ANDROID_HOME"])
+        assertEquals(sdk.toString(), view.environment["ANDROID_SDK_ROOT"])
+    }
+
+    @Test
+    fun `a missing default android sdk composes no mount or variable`() {
+        val view = compose()
+        assertFalse(home.resolve("Android/Sdk").toFile().exists())
+        assertTrue(view.tokens().none { it.contains("Android/Sdk") })
+        assertFalse(view.environment.containsKey("ANDROID_HOME"))
+        assertFalse(view.environment.containsKey("ANDROID_SDK_ROOT"))
+    }
+
+    @Test
+    fun `an unusable selected android sdk fails naming its variable`() {
+        val missing = root.resolve("missing-sdk").toString()
+        listOf(
+            Triple("ANDROID_HOME", "relative/sdk", "ANDROID_HOME: relative/sdk is not an absolute host path"),
+            Triple("ANDROID_HOME", "/", "ANDROID_HOME: / cannot be the Android SDK directory"),
+            Triple("ANDROID_HOME", "//", "ANDROID_HOME: / cannot be the Android SDK directory"),
+            Triple(
+                "ANDROID_SDK_ROOT",
+                missing,
+                "ANDROID_SDK_ROOT: $missing is not a directory on the host",
+            ),
+        ).forEach { (name, value, expected) ->
+            val failure = assertFailsWith<InnerSandboxException> {
+                compose(base(cwdHomeAware = facts(toolEnv = mapOf(name to value))))
+            }
+            assertEquals(expected, failure.message)
+        }
+    }
+
+    @Test
+    fun `the cache switch disables android sdk sharing and validation`() {
+        val view = compose(
+            base(
+                cwdHomeAware = facts(toolEnv = mapOf("ANDROID_HOME" to "relative/sdk")),
+                mountCaches = false,
+            ),
+        )
+        assertTrue(view.tokens().none { it.contains("sdk") })
+        assertFalse(view.environment.containsKey("ANDROID_HOME"))
+        assertFalse(view.environment.containsKey("ANDROID_SDK_ROOT"))
     }
 
     @Test

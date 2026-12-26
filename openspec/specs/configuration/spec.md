@@ -137,14 +137,6 @@ accept `prompt` (default) and `deny`.
 - **WHEN** a configured directory does not exist or is not a directory
 - **THEN** a warning naming the configuration file is logged, the entry is ignored, and the agent starts
 
-### Requirement: The sandbox group is not agent configuration
-The `sandbox` group of `config.json` SHALL be read only by the sandbox supervisor; the agent
-SHALL ignore it and the project overlay SHALL NOT set it.
-
-#### Scenario: Sandbox keys do not affect the agent
-- **WHEN** the configuration carries a `sandbox` group
-- **THEN** the agent starts normally
-
 ### Requirement: Session state lives in the XDG state home
 
 Session records SHALL live under `$XDG_STATE_HOME/ddr-acp-agent/sessions/<profile>/`,
@@ -326,3 +318,36 @@ replace the global value, and a named directory SHALL be absolute and not `/`.
 
 - **WHEN** a project holds only `.ai/ddr-acp-agent.json` and no `.ddr-acp-agent/config.json`
 - **THEN** the session is created and the legacy file grants nothing
+
+### Requirement: The sandbox group controls command cache sharing
+
+The only recognized key in the global `sandbox` group SHALL be `mountCaches` (boolean, default
+`true`), controlling cache-related sharing in the per-command sandbox. The agent SHALL read it; the
+project overlay SHALL NOT set `sandbox`. Other keys SHALL follow the global unknown-key rule.
+
+#### Scenario: Cache sharing is enabled by default
+
+- **WHEN** `sandbox.mountCaches` is absent
+- **THEN** the command sandbox shares eligible tool and Gradle caches and any real Android SDK/user home under the
+  existing view rules
+
+#### Scenario: The switch disables command cache sharing
+
+- **WHEN** the global configuration sets `sandbox.mountCaches` to `false`
+- **THEN** no cache-related mount or variable is composed for `bash` or `run`, including Gradle, the Android SDK and the
+  Android user home
+
+#### Scenario: A wrongly typed switch fails startup
+
+- **WHEN** `sandbox.mountCaches` is not a boolean
+- **THEN** startup fails naming `sandbox.mountCaches`
+
+#### Scenario: An unrecognized sandbox key is ignored
+
+- **WHEN** the global file carries an unrecognized `sandbox` key with any JSON value alongside a valid `mountCaches`
+- **THEN** startup succeeds, that key and its value have no effect, and `mountCaches` still applies
+
+#### Scenario: The project overlay cannot set the group
+
+- **WHEN** a project overlay carries a `sandbox` group
+- **THEN** the session fails naming `sandbox` as a global-only key

@@ -11,12 +11,13 @@ import kotlin.io.path.writeText
 import kotlin.test.*
 
 /**
- * The argv pin of the command view, in the shape the `docker run` pin table uses: rows per
- * mount kind, one per namespace flag, one for the mount order and one negative closure for "no
- * environment variable selects a mode". The composer is pure, so every row resolves from
+ * The argv pin of the command view: rows per mount kind, one per namespace flag, one for the
+ * mount order and one negative closure for "no environment variable selects a mode". The composer
+ * is pure, so every row resolves from
  * declared fixture facts - no process is started.
  */
 @Pins("inner-sandbox", "Commands run inside an inner sandbox unless it is disabled")
+@Pins("inner-sandbox", "The Android SDK is shared only when it is real")
 @Pins("inner-sandbox", "The view holds the system roots, the project and the tiers")
 @Pins("inner-sandbox", "A command receives a rebuilt environment")
 @Pins("inner-sandbox", "The Android user home persists between commands")
@@ -26,15 +27,11 @@ class InnerSandboxArgvPinTest {
     private fun facts(
         home: String = "/fixtures/home",
         configDir: String = "/fixtures/config/ddr-acp-agent",
-        stateHome: String = "/fixtures/state",
         toolEnv: Map<String, String> = emptyMap(),
     ) = HostFacts(
-        uid = 1001,
-        gid = 1001,
         home = home,
         xdgCacheHome = "$home/.cache",
         xdgDataHome = "$home/.local/share",
-        xdgStateHome = stateHome,
         configDir = configDir,
         term = "xterm-256color",
         timeZone = "Europe/Berlin",
@@ -280,7 +277,6 @@ class InnerSandboxArgvPinTest {
             val anchors = facts(
                 home = root.resolve("home").toString(),
                 configDir = configDir.toString(),
-                stateHome = root.resolve("state").toString(),
             )
             val anchorsView = view(
                 probes = net.dontdrinkandroot.acpagent.mounts.RealHostProbes(),
@@ -366,11 +362,7 @@ private class HostProbesDouble(
 
     override fun isDirectory(path: String): Boolean = path in directories
 
-    override fun exists(path: String): Boolean = path in directories || path in files
-
     override fun isRegularFile(path: String): Boolean = path in files
-
-    override fun createDirectories(path: String): Boolean = directories.add(path)
 
     override fun childDirectoryNames(parent: String): List<String> =
         directories.filter { it.substringBeforeLast('/') == parent }

@@ -168,6 +168,8 @@ abstract class E2eAgentTest {
         configHome: File? = null,
         /** The `--profile <name>` to launch with, or null for the default profile. */
         profile: String? = null,
+        /** Additional process environment for scenarios that pin environment inertness. */
+        extraEnvironment: Map<String, String> = emptyMap(),
     ): Process {
         // An isolated config home: no host config.json, no host key may leak in. The agent
         // resolves `$XDG_CONFIG_HOME/ddr-acp-agent`; the key sits at its default location
@@ -197,6 +199,7 @@ abstract class E2eAgentTest {
                 environment()["XDG_CONFIG_HOME"] = ownConfigHome.absolutePath
                 if (xdgStateHome != null) environment()["XDG_STATE_HOME"] = xdgStateHome.absolutePath
                 environment()[AGENT_ENV_SENTINEL] = "secret-sentinel"
+                environment().putAll(extraEnvironment)
                 // A leaked key location would fail Config.load loudly at agent startup, hanging the
                 // client-side initialize.
                 environment().remove("OPENROUTER_API_KEY")
@@ -217,7 +220,7 @@ abstract class E2eAgentTest {
      * host's namespace permissions, so the inner sandbox is disabled here. A dedicated class
      * ([E2eInnerSandboxTest]) exercises the enabled layer and skips on an unusable host.
      */
-    internal open fun agentArguments(): List<String> = listOf("--no-inner-sandbox")
+    internal open fun agentArguments(): List<String> = listOf("--no-sandbox")
 
     /** The `--profile` argument pair for [profile], empty for the default profile. */
     internal fun profileArguments(profile: String?): List<String> =
@@ -265,8 +268,11 @@ abstract class E2eAgentTest {
         workingDir: File? = null,
         configHome: File? = null,
         profile: String? = null,
+        extraEnvironment: Map<String, String> = emptyMap(),
     ): AgentConnection =
-        connectProcess(startAgent(llmPort, xdgStateHome, configJson, workingDir, configHome, profile))
+        connectProcess(
+            startAgent(llmPort, xdgStateHome, configJson, workingDir, configHome, profile, extraEnvironment),
+        )
 
     /**
      * Wraps an already started agent [process] in the real ACP client. Split out

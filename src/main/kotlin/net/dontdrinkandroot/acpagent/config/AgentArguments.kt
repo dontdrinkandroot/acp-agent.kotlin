@@ -2,25 +2,16 @@ package net.dontdrinkandroot.acpagent.config
 
 /**
  * The agent's command line: `--profile <name>` selects a profile from the config directory
- * (`work` -> `work.json`), `--no-inner-sandbox` turns the per-command sandbox off, and
- * `--consume-api-key` deletes the key file after it was loaded (the container's mode).
+ * (`work` -> `work.json`) and `--no-sandbox` turns the per-command sandbox off.
  *
  * Parsing is strict on purpose: a mistyped `--profil work` must not silently run on the
  * default profile, and a removed launcher flag must fail loudly instead of being ignored.
- * The sandbox supervisor parses the same flag independently (it needs the same file to
- * compose the mounts) and forwards it to the containerized agent, so both sides must agree
- * on the file-name convention - [profileFileName] is the single place that defines it.
- *
- * The two switches are repeatable (the supervisor adds its own occurrence on top of the
- * forwarded ones, and a user may pass either too), `--profile` stays at most once.
- * `--consume-api-key` is valid only together with `--no-inner-sandbox`: it deletes the file it
- * resolves, so a slip in a direct run would destroy the user's real key - the pairing rule
- * turns that typo into an exit code 2 instead.
+ * `--no-sandbox` is repeatable; `--profile` stays at most once. [profileFileName] is the single
+ * place that defines the profile's file-name convention.
  */
 public data class AgentArguments(
     val profile: String? = null,
-    val noInnerSandbox: Boolean = false,
-    val consumeApiKey: Boolean = false,
+    val noSandbox: Boolean = false,
 ) {
 
     /** The config file name the selected profile resolves to, or null for the default file. */
@@ -32,19 +23,13 @@ public data class AgentArguments(
 
 public fun parseAgentArguments(args: List<String>): AgentArguments {
     var profile: String? = null
-    var noInnerSandbox = false
-    var consumeApiKey = false
+    var noSandbox = false
     var index = 0
     while (index < args.size) {
         val argument = args[index]
         when (argument) {
-            "--no-inner-sandbox" -> {
-                noInnerSandbox = true
-                index++
-            }
-
-            "--consume-api-key" -> {
-                consumeApiKey = true
+            "--no-sandbox" -> {
+                noSandbox = true
                 index++
             }
 
@@ -60,33 +45,17 @@ public fun parseAgentArguments(args: List<String>): AgentArguments {
             }
 
             else -> throw IllegalArgumentException(
-                "unknown argument '$argument'; the agent accepts " +
-                        "--profile <name>, --no-inner-sandbox and --consume-api-key"
+                "unknown argument '$argument'; the agent accepts --profile <name> and --no-sandbox"
             )
         }
     }
-    return AgentArguments(
-        profile = profile,
-        noInnerSandbox = noInnerSandbox,
-        consumeApiKey = consumeApiKey,
-    ).also { it.requireConsumableKey() }
-}
-
-/**
- * The pairing rule of the key consumption, checked before any file is read (and before the key
- * could be deleted): consumption is supervisor-internal and only valid inside the container,
- * which always carries `--no-inner-sandbox`.
- */
-internal fun AgentArguments.requireConsumableKey() {
-    require(!consumeApiKey || noInnerSandbox) {
-        "--consume-api-key is valid only together with --no-inner-sandbox; refusing to delete the API key file"
-    }
+    return AgentArguments(profile = profile, noSandbox = noSandbox)
 }
 
 /**
  * `work` -> `work.json`. A `.json`-suffixed value is rejected instead of being normalized,
- * so a doubled suffix cannot happen silently; the name is a bare file name, so it resolves
- * identically on the host and inside the container.
+ * so a doubled suffix cannot happen silently; the name is a bare file name inside the
+ * configuration directory.
  */
 internal fun profileFileName(profile: String): String = "${requireProfileName(profile)}.json"
 

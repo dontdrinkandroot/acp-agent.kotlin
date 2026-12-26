@@ -69,7 +69,7 @@ class AgentSessionInfoTest {
             "- Reasoning: not supported by this model",
             "- Provider: auto",
             "- Scratch: `/tmp/ddr-acp-agent`",
-            "- Inner sandbox: disabled (--no-inner-sandbox)",
+            "- Inner sandbox: disabled (--no-sandbox)",
         ).forEach { expected -> assertContains(text, expected) }
     }
 
@@ -100,7 +100,7 @@ class AgentSessionInfoTest {
                 emptyMaskFile = "/state/empty-mask",
                 commandSandbox = CommandSandbox.enabled(
                     base = InnerSandboxBase(
-                        hostFacts = HostFacts(uid = 1001, gid = 1001, home = "/home/test"),
+                        hostFacts = HostFacts(home = "/home/test"),
                         stateDir = "/state",
                         apiKeyFile = null,
                         mountCaches = true,

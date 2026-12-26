@@ -1,9 +1,12 @@
 package net.dontdrinkandroot.acpagent.config
 
 import net.dontdrinkandroot.acpagent.spec.Pins
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
-@Pins("agent-process", "Startup arguments are strict")
+@Pins("agent-process", "Startup arguments are strict and limited to profile and sandbox control")
 @Pins("configuration", "A profile selects another configuration file")
 class AgentArgumentsTest {
 
@@ -13,27 +16,26 @@ class AgentArgumentsTest {
     }
 
     @Test
-    fun `the two switches are parsed and may be repeated`() {
-        val parsed = parseAgentArguments(listOf("--no-inner-sandbox", "--no-inner-sandbox"))
-        assertTrue(parsed.noInnerSandbox)
-        assertFalse(parsed.consumeApiKey)
-        // The supervisor adds its own occurrences on top of the forwarded ones.
-        val consumable = parseAgentArguments(
-            listOf("--profile", "work", "--no-inner-sandbox", "--consume-api-key", "--consume-api-key"),
-        )
-        assertEquals("work.json", consumable.configFileName)
-        assertTrue(consumable.noInnerSandbox)
-        assertTrue(consumable.consumeApiKey)
+    fun `no-sandbox is parsed and may be repeated`() {
+        val parsed = parseAgentArguments(listOf("--no-sandbox", "--no-sandbox"))
+        assertTrue(parsed.noSandbox)
     }
 
     @Test
-    fun `the key consumption is valid only with the disabled inner sandbox`() {
+    fun `the old inner sandbox spelling is rejected without an alias`() {
         assertEquals(
-            "--consume-api-key is valid only together with --no-inner-sandbox; refusing to delete the API key file",
-            assertFailsWith<IllegalArgumentException> { parseAgentArguments(listOf("--consume-api-key")) }.message,
+            "unknown argument '--no-inner-sandbox'; the agent accepts --profile <name> and --no-sandbox",
+            assertFailsWith<IllegalArgumentException> {
+                parseAgentArguments(listOf("--no-inner-sandbox"))
+            }.message,
         )
-        val paired = parseAgentArguments(listOf("--no-inner-sandbox", "--consume-api-key"))
-        assertTrue(paired.consumeApiKey)
+    }
+
+    @Test
+    fun `no-sandbox can be combined with a profile`() {
+        val parsed = parseAgentArguments(listOf("--profile", "work", "--no-sandbox"))
+        assertEquals("work.json", parsed.configFileName)
+        assertTrue(parsed.noSandbox)
     }
 
     @Test
@@ -60,12 +62,12 @@ class AgentArgumentsTest {
     @Test
     fun `an unknown argument is an error naming it`() {
         assertEquals(
-            "unknown argument '--profil'; the agent accepts --profile <name>, --no-inner-sandbox and --consume-api-key",
+            "unknown argument '--profil'; the agent accepts --profile <name> and --no-sandbox",
             assertFailsWith<IllegalArgumentException> { parseAgentArguments(listOf("--profil", "work")) }.message,
         )
         // The removed launcher flag is not special-cased either.
         assertEquals(
-            "unknown argument '--skip-pull'; the agent accepts --profile <name>, --no-inner-sandbox and --consume-api-key",
+            "unknown argument '--skip-pull'; the agent accepts --profile <name> and --no-sandbox",
             assertFailsWith<IllegalArgumentException> { parseAgentArguments(listOf("--skip-pull")) }.message,
         )
     }

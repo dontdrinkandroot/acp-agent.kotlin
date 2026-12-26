@@ -14,9 +14,8 @@ public const val SESSIONS_DIR_NAME: String = "sessions"
 /**
  * The XDG state root: `$XDG_STATE_HOME`, else `$HOME/.local/state`.
  *
- * Shared by the session store (where records live) and the sandbox plan (which mounts that
- * same directory into the container), so the two can never resolve different roots - a
- * divergence would mount one directory while the agent wrote to another.
+ * Shared by the session store and the command sandbox, which masks `$XDG_STATE_HOME/ddr-acp-agent`
+ * wherever a command view would otherwise expose it.
  */
 public fun stateHome(env: Map<String, String>, home: Path): Path {
     val xdgStateHome = env["XDG_STATE_HOME"]

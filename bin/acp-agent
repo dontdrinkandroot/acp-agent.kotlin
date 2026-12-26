@@ -2,7 +2,7 @@
 # Direct entry point: execs the installed release of the agent. It never builds - run
 # ./bin/build-agent after changing the sources, which installs a new release without touching the
 # one a running agent may still be loading classes from. Its `bash`/`run` commands execute inside
-# the inner sandbox unless `--no-inner-sandbox` is passed; everything else comes from the selected
+# the command sandbox unless `--no-sandbox` is passed; everything else comes from the selected
 # config.json. Nothing but the protocol may reach stdout.
 set -euo pipefail
 

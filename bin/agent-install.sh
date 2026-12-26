@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sourced by bin/build-agent and the launch wrappers, never executed directly.
+# Sourced by bin/build-agent and the launch wrapper, never executed directly.
 #
 # A launch must never rewrite the files the running JVM still loads classes from: the JVM loads
 # lazily from lib/*.jar, so a jar replaced under it turns the next still-unloaded class into a
@@ -7,7 +7,7 @@
 # cancelled turn's persist, for example) - cached for that JVM's life, and surfaced to the client
 # as an unhelpful internal error. Installing is therefore a separate verb from launching: a build
 # installs a NEW release into dist/agent/<label>/ and flips the `current` symlink atomically, while
-# the wrappers only resolve, lease and exec. Pruning only ever removes a release that is neither
+# the wrapper only resolves, leases and execs. Pruning only ever removes a release that is neither
 # current nor leased by a live launcher, so a reinstall cannot break a running session.
 #
 # Layout: <install root>/{current -> <label>, <label>/{bin,lib}, leases/<label>/<pid>, .lock}

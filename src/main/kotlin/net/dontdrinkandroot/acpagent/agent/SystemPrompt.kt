@@ -25,7 +25,7 @@ internal class SystemPromptBuilder(
      */
     private val permissionPolicy: PermissionPolicy = PermissionPolicy(),
     /**
-     * Whether the agent was started without `--no-inner-sandbox`. A startup fact, as durable as
+     * Whether the agent was started without `--no-sandbox`. A startup fact, as durable as
      * the tiers and the build hash, so the line costs one prompt re-bill per restart - never per
      * turn. When the layer is off the section is omitted rather than negated, because a cached
      * prefix should not carry a statement that is false.

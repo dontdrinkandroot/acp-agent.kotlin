@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * would fail with a different message than the named remedy - and the copy would be made under
  * `build/install`, which the test asserts stays absent.
  */
-@Pins("docker-sandbox", "The sandbox has its own entry point")
+@Pins("agent-process", "The direct launcher executes an installed release")
 class LauncherWrapperTest {
 
     private val sourceBin: Path = Path.of("bin").toAbsolutePath()
@@ -34,11 +34,11 @@ class LauncherWrapperTest {
     }
 
     /** A release the wrapper can exec: the fixture binary reports its argv instead of starting ACP. */
-    private fun installStubRelease(workspace: Path, label: String): Path {
+    private fun installStubRelease(workspace: Path, label: String, exitCode: Int = 0): Path {
         val release = workspace.resolve("dist/agent").resolve(label)
         val binary = release.resolve("bin/acp-agent")
         Files.createDirectories(binary.parent)
-        binary.toFile().writeText("#!/bin/bash\nprintf 'stub:%s\\n' \"\$*\"\n")
+        binary.toFile().writeText("#!/bin/bash\nprintf 'stub:%s\\n' \"\$*\"\nexit $exitCode\n")
         Files.setPosixFilePermissions(binary, PosixFilePermissions.fromString("rwxr-xr-x"))
         Files.createSymbolicLink(workspace.resolve("dist/agent/current"), Path.of(label))
         return release
@@ -80,5 +80,23 @@ class LauncherWrapperTest {
         val leases = workspace.resolve("dist/agent/leases/20260101T000000Z")
         assertEquals(1, leases.toFile().listFiles()?.size, "the launcher must lease the release it execs")
         assertFalse(Files.exists(workspace.resolve("build/install")), "the launch must not build")
+    }
+
+    @Test
+    fun `an unknown argument reaches the agent and keeps its exit code`() {
+        val workspace = checkout("unknown")
+        installStubRelease(workspace, "20260101T000000Z", exitCode = 2)
+
+        val run = run(workspace, listOf("--no-inner-sandbox"))
+
+        assertEquals(2, run.exitCode)
+        assertEquals("stub:--no-inner-sandbox", run.stdout)
+    }
+
+    @Test
+    fun `only the direct launch wrapper remains`() {
+        assertTrue(Files.isExecutable(sourceBin.resolve("acp-agent")))
+        assertTrue(Files.isExecutable(sourceBin.resolve("build-agent")))
+        assertFalse(Files.exists(sourceBin.resolve("acp-agent-sandbox")))
     }
 }

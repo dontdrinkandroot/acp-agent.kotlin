@@ -46,7 +46,7 @@ internal fun isWithin(sessionCwd: String, path: String): Boolean =
 /**
  * Reports whether the (resolved) [path] — always resolved against the session
  * working directory, exactly as the tool I/O will resolve it — lies inside any
- * of [roots] (absolute trusted paths, e.g. the extra docker mounts). Relative
+ * of [roots] (absolute trusted paths, such as the configured permission tiers). Relative
  * tool paths can only match by actually resolving into a root, and a symlink
  * escaping either the session cwd or a root is caught because resolution
  * follows the links. Unresolvable paths fail closed.

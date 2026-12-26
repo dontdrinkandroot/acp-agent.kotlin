@@ -24,9 +24,9 @@ private val MINIMUM_HELPER_VERSION = listOf(0, 7, 0)
 /** The name of the empty regular file bound over a read-axis file entry (design decision 4). */
 internal const val EMPTY_MASK_FILE_NAME = "empty-mask"
 
-/** The inner sandbox's state: one answer for `/info` and for every command. */
+/** The command sandbox's state: one answer for `/info` and for every command. */
 internal sealed interface InnerSandboxState {
-    /** `--no-inner-sandbox` was given: commands run directly, no helper is started. */
+    /** `--no-sandbox` was given: commands run directly, no helper is started. */
     data object Disabled : InnerSandboxState
 
     /** The helper answered and can start a sandbox. */
@@ -42,33 +42,33 @@ internal sealed interface InnerSandboxState {
 
 /** The one-line form `/info` reports. */
 internal fun InnerSandboxState.infoLine(): String = when (this) {
-    InnerSandboxState.Disabled -> "disabled (--no-inner-sandbox)"
+    InnerSandboxState.Disabled -> "disabled (--no-sandbox)"
     is InnerSandboxState.Active -> "active ($helperVersion)"
     is InnerSandboxState.Unavailable -> "unavailable ($cause)"
 }
 
 /**
- * The tool-facing failure of an unusable sandbox: the cause, a remedy and
- * `--no-inner-sandbox`. It never degrades into an unsandboxed run.
+ * The tool-facing failure of an unusable sandbox: the cause, a remedy and `--no-sandbox`.
+ * It never degrades into an unsandboxed run.
  */
 internal fun unavailableMessage(state: InnerSandboxState.Unavailable): String =
     "The inner sandbox cannot be used: ${state.cause}. ${state.remedy} " +
-            "Start the agent with --no-inner-sandbox to run commands without it."
+            "Start the agent with --no-sandbox to run commands without it."
 
 internal class InnerSandboxUnavailableException(message: String) : Exception(message)
 
 /**
- * The process-scoped inner-sandbox object (design decision 20): the memoized probe, the
- * `<state dir>/empty-mask` and the once-per-process dedupe of the composition findings live
- * here, because they are process-wide and not per session. `--no-inner-sandbox` constructs the
- * same object in the disabled state, so `/info` and the spawn path have one shape.
+ * The process-scoped command-sandbox object: the memoized probe, the `<state dir>/empty-mask`
+ * and the once-per-process dedupe of composition findings live here because they are process-wide.
+ * `--no-sandbox` constructs the same object in the disabled state, so `/info` and the spawn path
+ * have one shape.
  */
 internal class CommandSandbox private constructor(
     private val base: InnerSandboxBase?,
     private val pathVariable: String,
 ) {
 
-    /** True unless the agent was started with `--no-inner-sandbox`. */
+    /** True unless the agent was started with `--no-sandbox`. */
     val enabled: Boolean get() = base != null
 
     private val probeMutex = Mutex()
@@ -103,9 +103,8 @@ internal class CommandSandbox private constructor(
     }
 
     /**
-     * The helper's executable path: resolved from `PATH` exactly like the supervisor resolves
-     * `docker` - no absolute-path ladder and no configuration key, because the layer is a
-     * startup fact and a file must not be able to select the boundary.
+     * The helper's executable path is resolved from `PATH`: no absolute-path ladder and no
+     * configuration key, because the boundary is a startup fact and a file must not select it.
      */
     private fun helperExecutable(): String? {
         val name = "bwrap"
@@ -234,7 +233,7 @@ internal class CommandSandbox private constructor(
         /** The enabled sandbox; [hostPath] is where `bwrap` is resolved from. */
         fun enabled(base: InnerSandboxBase, hostPath: String): CommandSandbox = CommandSandbox(base, hostPath)
 
-        /** The `--no-inner-sandbox` state: one shape for `/info` and the spawn path. */
+        /** The `--no-sandbox` state: one shape for `/info` and the spawn path. */
         fun disabled(): CommandSandbox = CommandSandbox(null, pathVariable = "")
     }
 }

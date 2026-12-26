@@ -3,12 +3,11 @@ package net.dontdrinkandroot.acpagent.mounts
 /**
  * One tool cache of the shared table: the environment variable the tool reads its cache location
  * from (null when the tool has no such variable), and the default candidates on the host.
- * Deliberately holds no destination - the container relocates a default candidate to the tool's
- * in-container default while the command view binds it where it lies, but both read this list.
+ * Deliberately holds no destination: the command view binds each cache where it lies on the host.
  */
 data class ToolCacheEntry(val name: String, val envName: String?, val candidates: List<String>)
 
-/** Every shared tool cache, in the order both renderers compose their mounts. */
+/** Every shared tool cache, in command-view mount order. */
 val TOOL_CACHE_ENTRIES: List<ToolCacheEntry> = listOf(
     ToolCacheEntry("uv", "UV_CACHE_DIR", listOf("%cache%/uv")),
     ToolCacheEntry("pip", "PIP_CACHE_DIR", listOf("%cache%/pip")),
@@ -46,10 +45,8 @@ class CacheConfigurationException(message: String) : Exception(message)
  *   mount); its value equals the configured spelling's normalized form, so an explicit cache is
  *   identity-bound.
  * - [envValue] is what the tool's variable must carry (`null` = do not forward it). An explicit
- *   value travels verbatim (trailing slash included); a default candidate is forwarded at the
- *   destination the renderer mounts it on.
- * - [missingDefault] is the finding of a default candidate that does not exist, so only a caller
- *   that reports it (the command view) says so; the container keeps its silent skip.
+ *   value travels verbatim (trailing slash included); a default candidate uses its host path.
+ * - [missingDefault] is the finding for a default candidate that does not exist.
  */
 data class CacheResolution(
     val hostDir: String? = null,
@@ -58,16 +55,14 @@ data class CacheResolution(
 )
 
 /**
- * Resolves one cache entry against the host. An *explicit* cache variable is validated the same
- * way in both modes - absolute, not the root, an existing directory ([createMissing] lets the
- * container's supervisor create it; the command view must not write to the host) - while a
- * missing *default* candidate is not an error.
+ * Resolves one cache entry against the host without writing to it. An *explicit* cache variable
+ * must be absolute, not the root and an existing directory; a missing *default* candidate is not
+ * an error.
  */
 fun resolveCacheEntry(
     entry: ToolCacheEntry,
     facts: HostFacts,
     probes: HostProbes,
-    createMissing: Boolean,
 ): CacheResolution {
     val configured = entry.envName?.let { facts.toolEnv[it]?.takeIf(String::isNotEmpty) }
     if (configured != null) {
@@ -79,12 +74,7 @@ fun resolveCacheEntry(
             throw CacheConfigurationException("${entry.envName}: / cannot be used as a cache directory")
         }
         if (!probes.isDirectory(normalized)) {
-            if (!createMissing) {
-                throw CacheConfigurationException("${entry.envName}: $configured does not exist on the host")
-            }
-            if (!probes.createDirectories(normalized)) {
-                throw CacheConfigurationException("${entry.envName}: $configured could not be created on the host")
-            }
+            throw CacheConfigurationException("${entry.envName}: $configured does not exist on the host")
         }
         return CacheResolution(hostDir = normalized, envValue = configured)
     }
@@ -95,7 +85,7 @@ fun resolveCacheEntry(
                         "${entry.expandedCandidates(facts).joinToString(", ")}; no mount composed for it"
             },
         )
-    // The renderer supplies the destination-dependent env value.
+    // A default candidate's env value is its host path, filled in when the view is composed.
     return CacheResolution(hostDir = hostDir)
 }
 
@@ -106,16 +96,13 @@ val PASS_THROUGH_TOOL_ENV_NAMES: List<String> = listOf(
 )
 
 /**
- * The Gradle user home as both renderers consume it. The whole home is never shared: only the
- * content-addressed cache leaves are, over a private home the renderer composes itself
- * (a tmpfs in the container, a tmpfs over the host path in the command view).
+ * The Gradle user home as the command view consumes it. The whole home is never shared: only the
+ * content-addressed cache leaves are bound over a private tmpfs at the host path.
  */
 class GradleCacheLayout(
-    /** Existing or (container-only) created leaf directories, at their `home`-relative paths. */
+    /** Existing leaf directories, at their `home`-relative paths. */
     val leaves: List<GradleCacheLeaf>,
-    /** Gradle versions whose cache directory gets the shared, version-bound leaves. */
-    val versions: List<String>,
-    /** The existing or (container-only) created leaves inside `caches/<version>`. */
+    /** Existing leaves inside `caches/<version>`. */
     val versionLeaves: List<GradleCacheLeaf>,
 )
 
@@ -125,8 +112,7 @@ data class GradleCacheLeaf(val source: String, val relative: String)
 /**
  * The resolved Gradle home, or null when the host has none (and none is configured).
  *
- * A configured `GRADLE_USER_HOME` is validated fatally in both modes: a relative value or the
- * root would make one mode ignore a setting the other resolves.
+ * A configured `GRADLE_USER_HOME` must be absolute and must not name the filesystem root.
  */
 fun resolveGradleHome(facts: HostFacts, probes: HostProbes): String? {
     val configured = facts.toolEnv["GRADLE_USER_HOME"]?.takeIf(String::isNotEmpty)
@@ -143,24 +129,12 @@ fun resolveGradleHome(facts: HostFacts, probes: HostProbes): String? {
     return "${facts.home}/.gradle".takeIf { probes.isDirectory(it) }
 }
 
-/**
- * Resolves the shared Gradle cache leaves. [createMissing] is the container-only write seam
- * (its supervisor creates the current-format leaves so a first build can write through them);
- * the command view passes false and shares only what exists.
- */
+/** Resolves the existing shared Gradle cache leaves without creating host directories. */
 fun resolveGradleCacheLayout(
     gradleHome: String,
     probes: HostProbes,
-    createMissing: Boolean,
 ): GradleCacheLayout {
     val cachesDir = "$gradleHome/caches"
-    listOf(
-        "$cachesDir/modules-2",
-        "$cachesDir/jars-9",
-        "$cachesDir/build-cache-1",
-        "$gradleHome/wrapper/dists",
-        "$gradleHome/jdks",
-    ).forEach { if (createMissing) probes.createDirectories(it) }
 
     val leaves = mutableListOf<GradleCacheLeaf>()
     fun shareLeaf(relative: String) {
@@ -194,12 +168,11 @@ fun resolveGradleCacheLayout(
     versions.forEach { version ->
         val versionDir = "$cachesDir/$version"
         listOf("transforms", "generated-gradle-jars").forEach { leaf ->
-            if (createMissing) probes.createDirectories("$versionDir/$leaf")
             val source = "$versionDir/$leaf"
             if (probes.isDirectory(source)) versionLeaves += GradleCacheLeaf(source, "caches/$version/$leaf")
         }
     }
-    return GradleCacheLayout(leaves = leaves, versions = versions, versionLeaves = versionLeaves)
+    return GradleCacheLayout(leaves = leaves, versionLeaves = versionLeaves)
 }
 
 /** The Android SDK directory, when the host has (or is configured with) one. */
@@ -208,15 +181,12 @@ data class AndroidSdkResolution(
     val envValue: String,
     /** The host directory to bind. */
     val hostDir: String,
-    /** True for the `$HOME/Android/Sdk` candidate, which the container relocates. */
-    val defaultCandidate: Boolean,
 )
 
 /**
  * Resolves the host Android SDK: an explicit `ANDROID_HOME`/`ANDROID_SDK_ROOT` (first one set
- * wins, so it must be an existing directory) or an existing default candidate. The container
- * relocates a default candidate to its in-container default; the command view binds it where it
- * lies. Null when there is no SDK to share.
+ * wins, so it must be an existing directory) or an existing `$HOME/Android/Sdk`. The command view
+ * binds it where it lies. Null when there is no SDK to share.
  */
 fun resolveAndroidSdk(facts: HostFacts, probes: HostProbes): AndroidSdkResolution? {
     val explicitName = when {
@@ -229,25 +199,25 @@ fun resolveAndroidSdk(facts: HostFacts, probes: HostProbes): AndroidSdkResolutio
         if (!configured.startsWith("/")) {
             throw CacheConfigurationException("$explicitName: $configured is not an absolute host path")
         }
-        if (configured == "/") {
+        val normalized = configured.trimEnd('/')
+        if (normalized.isEmpty()) {
             throw CacheConfigurationException("$explicitName: / cannot be the Android SDK directory")
         }
-        if (!probes.isDirectory(configured)) {
+        if (!probes.isDirectory(normalized)) {
             throw CacheConfigurationException("$explicitName: $configured is not a directory on the host")
         }
-        val normalized = configured.trimEnd('/')
-        return AndroidSdkResolution(envValue = configured, hostDir = normalized, defaultCandidate = false)
+        return AndroidSdkResolution(envValue = configured, hostDir = normalized)
     }
     val candidate = "${facts.home}/Android/Sdk"
     if (!probes.isDirectory(candidate)) return null
-    return AndroidSdkResolution(envValue = candidate, hostDir = candidate, defaultCandidate = true)
+    return AndroidSdkResolution(envValue = candidate, hostDir = candidate)
 }
 
 /** The Android user home: the directory the SDK tools read, plus adb's own key directory. */
 data class AndroidUserHomeResolution(
     /** The host directory `ANDROID_USER_HOME` names (the default candidate when unset). */
     val preferencesDir: String,
-    /** The configured spelling forwarded verbatim; null for a default candidate, whose renderer pins it. */
+    /** The configured spelling forwarded verbatim; null for a default candidate, which the command view pins. */
     val configuredValue: String?,
     /**
      * adb's `$HOME/.android` when it exists and differs from [preferencesDir]: adb reads only

@@ -8,12 +8,11 @@ import kotlin.io.path.writeText
 import kotlin.test.*
 
 /**
- * The exclusion walk both renderers consume: every depth of the walked roots, the axis a mask
+ * The exclusion walk the command view consumes: every depth of the walked roots, the axis a mask
  * is derived from, and the two skips the search walker shares with it (a symlink is never
  * followed, `.git` is never entered).
  */
 @Pins("inner-sandbox", "Exclusions bound the command view")
-@Pins("docker-sandbox", "Only host facts, never agent configuration, are forwarded")
 class ExclusionWalkTest {
 
     private val root: Path = Files.createTempDirectory(Path.of("build").toAbsolutePath(), "exclusion-walk-")
@@ -150,9 +149,8 @@ class ExclusionWalkTest {
 
     @Test
     fun `a root covered by another root is walked once`() {
-        // The supervisor passes the project plus the raw tier list; a tier nested inside the
-        // project must not duplicate every finding, because two identical mask destinations
-        // fail the container start.
+        // A tier nested inside the project must not duplicate every finding: two identical mask
+        // destinations would make the command view ambiguous.
         val nested = project.resolve("inner").createDirectories()
         nested.resolve(".env.local").writeText("SECRET=1\n")
         val found = walkExcludedPaths(

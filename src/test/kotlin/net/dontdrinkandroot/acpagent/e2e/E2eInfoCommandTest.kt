@@ -68,7 +68,7 @@ class E2eInfoCommandTest : E2eAgentTest() {
                 assertContains(text, "- Session store: `${sessionsStoreDir}`")
                 assertContains(text, "- Session model: test-model")
                 assertContains(text, "- Base URL: http://127.0.0.1:${llmMock.port}")
-                assertContains(text, "- Inner sandbox: disabled (--no-inner-sandbox)")
+                assertContains(text, "- Inner sandbox: disabled (--no-sandbox)")
                 assertFalse(text.contains("sk-test-phase4"), "the API key value must never reach the client")
                 assertEquals(0, llmMock.requestCount.get(), "/info must not call the model")
                 assertTrue(recordsIn(sessionsStoreDir).isEmpty(), "a /info turn must not write a record")

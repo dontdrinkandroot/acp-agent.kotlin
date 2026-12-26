@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
  * reinstall must never remove the release a running launcher is using, while a superseded release
  * whose launchers are gone must not linger.
  */
-@Pins("docker-sandbox", "An installed release outlives the install that replaces it")
+@Pins("agent-process", "An installed release outlives the install that replaces it")
 class AgentInstallScriptTest {
 
     private val helper: Path = Path.of("bin/agent-install.sh").toAbsolutePath()

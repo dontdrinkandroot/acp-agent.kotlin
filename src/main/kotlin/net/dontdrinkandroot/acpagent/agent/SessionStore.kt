@@ -106,7 +106,7 @@ internal class SessionStore(
      * `save` runs after every executed tool call, so an unconditional scan
      * would rescan the same debris on every persist. The throttle still
      * self-heals against temp files of crashed sibling processes sharing this
-     * directory (host and container agents see one sessions directory).
+     * directory (processes sharing a profile and state home see one sessions directory).
      */
     private fun sweepStaleTempFilesIfDue() {
         val now = nowMillis()

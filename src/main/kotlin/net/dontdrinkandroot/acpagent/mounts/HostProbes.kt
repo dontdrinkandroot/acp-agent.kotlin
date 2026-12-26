@@ -8,18 +8,13 @@ import java.nio.file.Path
  * ([RealHostProbes]); tests answer from a fixture tree, so a pinned composition never depends on
  * the machine running the tests.
  *
- * Shared by both renderers: the container plan and the per-command view resolve the same cache
- * table and validate it the same way, so a cache cannot work in one mode and fail in the other.
+ * The command view uses these read-only queries to resolve caches and system roots without
+ * writing to the host during composition.
  */
 interface HostProbes {
     fun isDirectory(path: String): Boolean
 
-    fun exists(path: String): Boolean
-
     fun isRegularFile(path: String): Boolean
-
-    /** `mkdir -p`; false when the directory cannot be created. */
-    fun createDirectories(path: String): Boolean
 
     /** Child directory names of [parent], lexically sorted (the shell's glob order). */
     fun childDirectoryNames(parent: String): List<String>
@@ -35,12 +30,7 @@ interface HostProbes {
 class RealHostProbes : HostProbes {
     override fun isDirectory(path: String): Boolean = Files.isDirectory(Path.of(path))
 
-    override fun exists(path: String): Boolean = Files.exists(Path.of(path))
-
     override fun isRegularFile(path: String): Boolean = Files.isRegularFile(Path.of(path))
-
-    override fun createDirectories(path: String): Boolean =
-        runCatching { Files.createDirectories(Path.of(path)) }.isSuccess
 
     override fun childDirectoryNames(parent: String): List<String> =
         runCatching {

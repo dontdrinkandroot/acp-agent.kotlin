@@ -1,7 +1,6 @@
 package net.dontdrinkandroot.acpagent.config
 
 import kotlinx.serialization.json.*
-import net.dontdrinkandroot.acpagent.sandbox.SandboxSettings
 import net.dontdrinkandroot.acpagent.spec.Pins
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,9 +41,6 @@ class ConfigSchemasTest {
 
     /** The effective configuration of an agent with no configuration file: the documented defaults. */
     private val defaults: Config by lazy { resolvedDefaults() }
-
-    /** The supervisor's defaults, which own the `sandbox` group. */
-    private val sandboxDefaults = SandboxSettings()
 
     @Test
     fun `all schemas are draft-07 documents`() {
@@ -125,16 +121,10 @@ class ConfigSchemasTest {
         assertEquals(defaults.unlistedPaths.name.lowercase(), defaultOf("permissions", "unlistedPaths"))
         assertEquals(defaults.scratchDir, defaultOf("scratchDir"))
 
-        assertEquals(sandboxDefaults.network, defaultOf("sandbox", "network"))
-        assertEquals(sandboxDefaults.mountCaches, defaultOf("sandbox", "mountCaches"))
-        assertEquals(sandboxDefaults.rwRootfs, defaultOf("sandbox", "rwRootfs"))
-        assertEquals(sandboxDefaults.extraArgs, defaultOf("sandbox", "extraArgs"))
-        assertEquals(sandboxDefaults.capAdd, defaultOf("sandbox", "capAdd"))
+        assertEquals(defaults.mountCaches, defaultOf("sandbox", "mountCaches"))
 
         // A default for a key whose absence means "not configured" would be a lie.
         assertNoDefault("openRouter", "apiKeyFile")
-        assertNoDefault("sandbox", "stateDir")
-        assertNoDefault("sandbox", "homeVolume")
     }
 
     @Test
@@ -434,13 +424,7 @@ class ConfigSchemasTest {
         mcp = ConfigFile.Mcp(trustAnnotations = defaults.mcpTrustAnnotations),
         permissions = ConfigFile.Permissions(unlistedPaths = defaults.unlistedPaths),
         scratchDir = defaults.scratchDir,
-        sandbox = ConfigFile.Sandbox(
-            network = sandboxDefaults.network,
-            mountCaches = sandboxDefaults.mountCaches,
-            extraArgs = sandboxDefaults.extraArgs,
-            capAdd = sandboxDefaults.capAdd,
-            rwRootfs = sandboxDefaults.rwRootfs,
-        ),
+        sandbox = ConfigFile.Sandbox(mountCaches = defaults.mountCaches),
     )
 
     /** An agent launched in an empty directory and an empty `HOME`, with only a key file present. */

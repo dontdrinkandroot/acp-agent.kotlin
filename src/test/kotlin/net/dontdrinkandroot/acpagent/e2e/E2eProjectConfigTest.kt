@@ -20,8 +20,8 @@ import kotlin.test.*
  * launch directory's overlay grants nothing to another project, and the launch directory is no
  * configuration input at all.
  *
- * The sandbox side of the same file (its directories becoming the mount list) is pinned at
- * the process level by `SandboxSupervisorTest`; here the agent's decision is the subject.
+ * The command-view side of the same directories is pinned by the inner-sandbox composition tests;
+ * here the agent's permission decision is the subject.
  */
 @OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
 @Pins("configuration", "The project overlay is resolved per session")

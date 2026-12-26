@@ -56,22 +56,9 @@ public data class ConfigFile(
         val unlistedPaths: UnlistedPaths? = null,
     )
 
-    /**
-     * The `sandbox` group, read by the sandbox supervisor only (the agent's [Config] carries
-     * no sandbox field). Validated for **shape only** - types, absolute-path *form*, list
-     * values. Every check that needs a host fact (creating `stateDir`, probing cache dirs,
-     * mount sources existing) belongs to the sandbox plan resolution on the host: the host
-     * `config.json` is mounted read-only into the container, so a host path such as
-     * `stateDir` must never be able to fault the agent there.
-     */
+    /** The global command-sandbox settings; unknown keys are ignored like everywhere else. */
     public data class Sandbox(
-        val network: String? = null,
-        val stateDir: String? = null,
         val mountCaches: Boolean? = null,
-        val homeVolume: String? = null,
-        val extraArgs: List<String>? = null,
-        val capAdd: List<String>? = null,
-        val rwRootfs: Boolean? = null,
     )
 
     public companion object {
@@ -137,14 +124,7 @@ public data class ConfigFile(
                     ?.let { requireScratchDir(it, "scratchDir") },
                 sandbox = rootObject.group("sandbox")?.let {
                     Sandbox(
-                        network = it.nonBlankStringValue("sandbox", "network"),
-                        stateDir = it.stringValue("sandbox", "stateDir")
-                            ?.let { value -> requireAbsoluteMountPath("sandbox.stateDir", value) },
                         mountCaches = it.booleanValue("sandbox", "mountCaches"),
-                        homeVolume = it.nonBlankStringValue("sandbox", "homeVolume"),
-                        extraArgs = it.stringListValue("sandbox", "extraArgs", allowBlank = false),
-                        capAdd = it.stringListValue("sandbox", "capAdd", allowBlank = false),
-                        rwRootfs = it.booleanValue("sandbox", "rwRootfs"),
                     )
                 },
             )
@@ -168,28 +148,6 @@ internal fun JsonObject.stringValue(path: String, key: String): String? =
     primitive(path, key)?.also {
         if (!it.isString) throw IllegalArgumentException("${qualified(path, key)} must be a string")
     }?.content
-
-internal fun JsonObject.nonBlankStringValue(path: String, key: String): String? =
-    stringValue(path, key)?.also {
-        if (it.isBlank()) throw IllegalArgumentException("${qualified(path, key)} must not be blank")
-    }?.trim()
-
-/** An array of strings, trimmed; [allowBlank] entries are kept only when true. */
-internal fun JsonObject.stringListValue(path: String, key: String, allowBlank: Boolean = true): List<String>? {
-    val value = this[key] ?: return null
-    if (value is JsonNull) return null
-    val array = value as? JsonArray
-        ?: throw IllegalArgumentException("${qualified(path, key)} must be an array of strings")
-    return array.mapIndexed { index, item ->
-        val text = (item as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?: throw IllegalArgumentException("${qualified(path, key)}[$index] must be a string")
-        val trimmed = text.trim()
-        if (!allowBlank && trimmed.isEmpty()) {
-            throw IllegalArgumentException("${qualified(path, key)}[$index] must not be blank")
-        }
-        trimmed
-    }
-}
 
 internal fun JsonObject.booleanValue(path: String, key: String): Boolean? =
     primitive(path, key)?.let {
@@ -253,23 +211,10 @@ internal fun parseUnlistedPaths(label: String, value: String): UnlistedPaths =
         ?: throw IllegalArgumentException("$label must be 'prompt' or 'deny', got '$value'")
 
 /**
- * A mount path (`sandbox.stateDir`): absolute, never the filesystem root, trailing slashes
- * normalized. Only the *form* is checked - the directory's existence is a host fact and
- * belongs to the sandbox plan.
- */
-internal fun requireAbsoluteMountPath(label: String, value: String): String {
-    require(value.startsWith("/")) { "$label must be an absolute path, got '$value'" }
-    val stripped = value.trimEnd('/')
-    require(stripped.isNotEmpty()) { "$label must not be the filesystem root" }
-    return stripped
-}
-
-/**
  * A permission tier entry: absolute (no globbing, no `~`), slash-normalized so `/srv/`
  * and `/srv` collapse to one entry, deduped by the caller. The filesystem root is
- * refused in **both** files: as a tier it would make every path prompt-free in a direct
- * run, while the sandbox cannot mount it - the two readers would disagree about the same
- * entry, so it is rejected before either of them sees it.
+ * refused in **both** files: as a tier it would make every path prompt-free and would expose
+ * the whole host filesystem to file tools and command mounts.
  */
 internal fun requireAbsolutePath(label: String, value: String): String {
     require(value.startsWith("/")) { "$label entries must be absolute paths, got '$value'" }

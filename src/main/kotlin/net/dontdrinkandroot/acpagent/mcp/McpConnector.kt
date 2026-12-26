@@ -37,9 +37,8 @@ public suspend fun connectMcpServer(
  * basics only. Everything else - agent-owned variables, secrets, and whatever
  * else the IDE or the invoking shell put into the agent environment - stays out:
  * a server is spawned automatically at `session/new`, before any permission
- * decision, so an inherited environment is an unreviewed grant (issue #14). This
- * mirrors how the sandbox supervisor never puts the key into the agent env in the
- * first place.
+ * decision, so an inherited environment is an unreviewed grant (issue #14). The API key is
+ * file-only and is never put into the agent environment in the first place.
  */
 internal val MCP_INHERITED_ENV: List<String> = listOf(
     "PATH", "HOME", "TMPDIR", "TMP", "TEMP",

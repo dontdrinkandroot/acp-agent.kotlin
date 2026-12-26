@@ -1,9 +1,0 @@
-.git
-.idea
-.gradle
-.kotlin
-build/
-.env
-bin/
-dist/
-tmp/

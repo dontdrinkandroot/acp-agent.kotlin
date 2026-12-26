@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs a release of the agent for the launch wrappers: builds the distribution, copies it into
+# Installs a release of the agent for the launch wrapper: builds the distribution, copies it into
 # dist/agent/<label>/ (never touching an existing release), flips `current` atomically and prunes
 # superseded, unleased releases. Launching never builds - run this after changing the sources.
 set -euo pipefail

@@ -1,14 +1,15 @@
 package net.dontdrinkandroot.acpagent.config
 
+import net.dontdrinkandroot.acpagent.spec.Pins
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import net.dontdrinkandroot.acpagent.spec.Pins
 
 @Pins("agent-process", "A broken configuration ends startup with a readable error")
 @Pins("configuration", "Configuration comes from files only")
 @Pins("configuration", "The behaviour switches have validated defaults")
 @Pins("configuration", "The parser is strict about values and lenient about unknown keys")
+@Pins("configuration", "The sandbox group controls command cache sharing")
 class ConfigFileTest {
 
     @Test
@@ -178,8 +179,8 @@ class ConfigFileTest {
 
     @Test
     fun `permission path entries are slash-normalized so spelling variants collapse`() {
-        // Mount paths are slash-normalized like sandbox.stateDir: "/srv/" and "/srv" name the
-        // same mount, and a duplicate --mount would be a launcher bug (the last one wins).
+        // Permission paths are slash-normalized so spelling variants name the same trust root
+        // and cannot produce duplicate mounts in the command view.
         val file = ConfigFile.parse(
             """{"permissions": {"readableDirectories": ["/srv/", "/srv", "/mnt//"], "writableDirectories": ["/w/"]}}"""
         )
@@ -189,9 +190,7 @@ class ConfigFileTest {
 
     @Test
     fun `the filesystem root is refused as a permission path`() {
-        // A "/" tier would make every path prompt-free in a direct run, while the sandbox
-        // cannot mount it - the two readers would disagree about the same entry, so it is
-        // refused in the shared parser before either of them sees it.
+        // A "/" tier would make every path prompt-free and expose the whole host filesystem.
         assertEquals(
             "permissions.readableDirectories entries must not be the filesystem root",
             assertFailsWith<IllegalArgumentException> {
@@ -266,33 +265,56 @@ class ConfigFileTest {
     }
 
     @Test
-    fun `the sandbox group parses into the typed model`() {
-        val file = ConfigFile.parse(
-            """
-            {
-              "sandbox": {
-                "network": "development",
-                "stateDir": "/srv/state/ddr-acp-agent",
-                "mountCaches": false,
-                "homeVolume": "acp-agent-home",
-                "extraArgs": ["--label", "probe=1"],
-                "capAdd": ["SYS_PTRACE"],
-                "rwRootfs": true
-              }
-            }
-            """.trimIndent()
-        )
+    fun `mount caches parses as a boolean`() {
+        val file = ConfigFile.parse("""{"sandbox": {"mountCaches": false}}""")
+        assertEquals(ConfigFile.Sandbox(mountCaches = false), file.sandbox)
+    }
+
+    @Test
+    fun `the removed network key is ignored with its former validation`() {
         assertEquals(
-            ConfigFile.Sandbox(
-                network = "development",
-                stateDir = "/srv/state/ddr-acp-agent",
-                mountCaches = false,
-                homeVolume = "acp-agent-home",
-                extraArgs = listOf("--label", "probe=1"),
-                capAdd = listOf("SYS_PTRACE"),
-                rwRootfs = true,
-            ),
-            file.sandbox,
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"network": " "}}""").sandbox,
+        )
+    }
+
+    @Test
+    fun `the removed state directory key is ignored with its former validation`() {
+        assertEquals(
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"stateDir": "state"}}""").sandbox,
+        )
+    }
+
+    @Test
+    fun `the removed home volume key is ignored with its former validation`() {
+        assertEquals(
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"homeVolume": " "}}""").sandbox,
+        )
+    }
+
+    @Test
+    fun `the removed extra arguments key is ignored with its former validation`() {
+        assertEquals(
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"extraArgs": ["--label", 1]}}""").sandbox,
+        )
+    }
+
+    @Test
+    fun `the removed cap add key is ignored with its former validation`() {
+        assertEquals(
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"capAdd": [" "]}}""").sandbox,
+        )
+    }
+
+    @Test
+    fun `the removed rw rootfs key is ignored with its former validation`() {
+        assertEquals(
+            ConfigFile.Sandbox(),
+            ConfigFile.parse("""{"sandbox": {"rwRootfs": "yes"}}""").sandbox,
         )
     }
 
@@ -310,53 +332,5 @@ class ConfigFileTest {
                 ConfigFile.parse("""{"sandbox": {"mountCaches": "no"}}""")
             }.message,
         )
-        assertEquals(
-            "sandbox.stateDir must be an absolute path, got 'state'",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"stateDir": "state"}}""")
-            }.message,
-        )
-        assertEquals(
-            "sandbox.stateDir must not be the filesystem root",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"stateDir": "/"}}""")
-            }.message,
-        )
-        assertEquals(
-            "sandbox.extraArgs[1] must be a string",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"extraArgs": ["--label", 1]}}""")
-            }.message,
-        )
-        assertEquals(
-            "sandbox.capAdd[0] must not be blank",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"capAdd": ["  "]}}""")
-            }.message,
-        )
-        assertEquals(
-            "sandbox.extraArgs[1] must not be blank",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"extraArgs": ["--label", " "]}}""")
-            }.message,
-        )
-        assertEquals(
-            "sandbox.network must not be blank",
-            assertFailsWith<IllegalArgumentException> {
-                ConfigFile.parse("""{"sandbox": {"network": " "}}""")
-            }.message,
-        )
-    }
-
-    @Test
-    fun `sandbox path values are normalized but never resolved against host facts`() {
-        // Trailing slashes are normalized (never rejected); the directory itself is not
-        // probed here - a host-fact check would fault the containerized agent, which parses
-        // the same mounted file.
-        val file = ConfigFile.parse(
-            """{"sandbox": {"stateDir": "/srv/state/ddr-acp-agent//", "homeVolume": " vol "}}"""
-        )
-        assertEquals("/srv/state/ddr-acp-agent", file.sandbox?.stateDir)
-        assertEquals("vol", file.sandbox?.homeVolume)
     }
 }

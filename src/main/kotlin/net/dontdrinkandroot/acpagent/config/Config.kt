@@ -89,10 +89,9 @@ public data class Config(
      */
     val agentsMdBudget: AgentsMdBudget = AgentsMdBudget(),
     /**
-     * The effective `sandbox.mountCaches` switch. It governs whether host caches appear
-     * *inside a sandbox* - the container's mounts and the command view's cache mounts alike -
-     * not which sandbox is composed. `false` therefore means no cross-command cache reuse in
-     * host mode either. `Config.load` always sets it.
+     * The effective `sandbox.mountCaches` switch. It governs whether host tool caches, Gradle
+     * caches, the Android SDK and the Android user home appear in each command view. It does not
+     * disable the command sandbox. `Config.load` always sets it.
      */
     val mountCaches: Boolean = true,
     /**
@@ -173,9 +172,8 @@ public data class Config(
          *
          * The config file is `$XDG_CONFIG_HOME/ddr-acp-agent/config.json`
          * (fallback `~/.config`). [profile] selects `<profile>.json` *inside that
-         * directory* (see [profileFileName]), so the name resolves the same way on
-         * the host and inside the docker container. An absent default file means
-         * "all defaults"; a selected profile must exist.
+         * directory* (see [profileFileName]). An absent default file means "all defaults";
+         * a selected profile must exist.
          *
          * The project overlay is deliberately **not** read here: it belongs to a
          * project, and the process directory is not one - a client may launch the
@@ -248,11 +246,8 @@ public data class Config(
 
         /**
          * Reads and parses the config file. [configuredName] is a *file name inside
-         * the config directory* (already resolved from a profile), so the same name
-         * resolves to the same file wherever that directory lives (a host path would
-         * be meaningless inside the docker container). A selected file must exist;
-         * the default one may be absent. Parse and validation errors name the file
-         * and the JSON path.
+         * the config directory* (already resolved from a profile). A selected file must exist;
+         * the default one may be absent. Parse and validation errors name the file and the JSON path.
          */
         internal fun readConfigFile(configuredName: String?, configDir: Path): ConfigFile {
             val name = configuredName?.trim()?.takeUnless { it.isEmpty() }
@@ -277,8 +272,7 @@ public data class Config(
 
         /**
          * A config file name must be a bare file name: no directory part, no
-         * traversal. The file always lives in the config directory, so the name
-         * means the same thing on the host and inside the docker container.
+         * traversal. The file always lives in the config directory.
          */
         private fun requireConfigFileName(name: String) {
             require(!name.contains('/')) {
@@ -371,32 +365,17 @@ public data class Config(
  */
 internal data class ResolvedApiKey(val secret: Secret, val path: Path)
 
-/**
- * The configuration sources of one entry point: the selected base file plus, for the
- * docker supervisor, the project overlay of the launch directory. [readBaseConfigSources]
- * is what the agent's process configuration is built from; [readConfigSources] adds the
- * overlay the supervisor composes its mounts from. Both project from the same base read,
- * so the two sides cannot disagree about which file is selected.
- *
- * The agent layers its overlay per session ([Config.withProjectOverlay]) instead, because
- * the launch directory is the client's choice, not the project.
- *
- * Deliberately key-free: the supervisor must be able to read the same sources without
- * an API key, which is why this step does not resolve one.
- */
+/** The selected base file and its directory; project overlays are resolved per session. */
 internal data class ConfigSources(
     val configDir: Path,
     val base: ConfigFile,
-    /** The project overlay of the launch directory, or null when it has none (supervisor only). */
-    val project: ProjectConfigSource?,
     /** The selected base config file (`config.json` or a profile file) inside [configDir]. */
     val configFile: Path? = null,
 )
 
 /**
- * Reads the base config file (which may be absent). The agent's process configuration
- * ends here - the project overlay needs a project, which only a session names
- * ([Config.withProjectOverlay]).
+ * Reads the base config file (which may be absent). The process configuration ends here:
+ * the project overlay needs a project, which only a session names ([Config.withProjectOverlay]).
  */
 internal fun readBaseConfigSources(
     env: Map<String, String>,
@@ -407,25 +386,9 @@ internal fun readBaseConfigSources(
     return ConfigSources(
         configDir = directory,
         base = Config.readConfigFile(configFileName, directory),
-        project = null,
         configFile = directory.resolve(configFileName ?: Config.CONFIG_FILE_NAME),
     )
 }
-
-/**
- * Reads the base config file (which may be absent) and then the project overlay of
- * [cwd]. The order is load-bearing: a broken base file is reported before a broken
- * overlay, and a profile selected with `--profile` must exist on both sides anyway.
- *
- * Used by the docker supervisor, which composes the container's mounts from the
- * **launch** directory; the agent resolves the overlay per session instead.
- */
-internal fun readConfigSources(
-    env: Map<String, String>,
-    home: Path,
-    configFileName: String?,
-    cwd: Path,
-): ConfigSources = readBaseConfigSources(env, home, configFileName).copy(project = readProjectConfig(cwd))
 
 /** The resolved `permissions` tiers after the layering: defaults < base file < project overlay. */
 internal data class PermissionTiers(

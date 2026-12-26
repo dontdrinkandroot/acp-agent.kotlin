@@ -9,7 +9,7 @@ import kotlin.io.path.writeText
 import kotlin.test.*
 
 @Pins("agent-process", "A broken configuration ends startup with a readable error")
-@Pins("agent-process", "Startup arguments are strict")
+@Pins("agent-process", "Startup arguments are strict and limited to profile and sandbox control")
 @Pins("configuration", "A profile selects another configuration file")
 @Pins("configuration", "Configuration comes from files only")
 @Pins("configuration", "The API key is read from a file only")
@@ -19,7 +19,7 @@ import kotlin.test.*
 @Pins("configuration", "The permission tiers are configuration")
 @Pins("configuration", "A configured directory that cannot be used is warned and ignored")
 @Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
-@Pins("configuration", "The sandbox group is not agent configuration")
+@Pins("configuration", "The sandbox group controls command cache sharing")
 class ConfigTest {
 
     private val home: Path = Files.createTempDirectory("acp-home")
@@ -177,6 +177,7 @@ class ConfigTest {
         assertEquals(UnlistedPaths.PROMPT, config.unlistedPaths)
         assertEquals("/tmp/ddr-acp-agent", config.scratchDir)
         assertEquals(AgentsMdBudget(), config.agentsMdBudget)
+        assertTrue(config.mountCaches)
     }
 
     @Test
@@ -198,7 +199,8 @@ class ConfigTest {
                   },
                   "mcp": {"trustAnnotations": false},
                   "permissions": {"unlistedPaths": "deny"},
-                  "scratchDir": "/var/scratch"
+                  "scratchDir": "/var/scratch",
+                  "sandbox": {"mountCaches": false}
                 }
             """.trimIndent()
         )
@@ -213,6 +215,7 @@ class ConfigTest {
         assertEquals(UnlistedPaths.DENY, config.unlistedPaths)
         assertEquals("/var/scratch", config.scratchDir)
         assertEquals(AgentsMdBudget(lines = 300, kib = 32), config.agentsMdBudget)
+        assertFalse(config.mountCaches)
     }
 
     @Test
@@ -344,24 +347,25 @@ class ConfigTest {
     }
 
     @Test
-    fun `sandbox keys parse but cannot fault the agent`() {
-        // The host config.json is mounted read-only into the sandbox, so its `sandbox`
-        // group must be parseable inside the container and must never require a host fact
-        // (the stateDir below does not exist anywhere): the agent simply has no sandbox
-        // field and starts on its defaults.
+    fun `removed sandbox keys are ignored like other unknown global keys`() {
         val config = load(
             configJson = """
                 {
                   "sandbox": {
-                    "network": "development",
-                    "stateDir": "/nonexistent/state",
-                    "mountCaches": false,
-                    "capAdd": ["SYS_PTRACE"]
+                    "network": " ",
+                    "stateDir": "relative",
+                    "homeVolume": " ",
+                    "extraArgs": ["--label", 1],
+                    "capAdd": [" "],
+                    "rwRootfs": "yes",
+                    "mountCaches": false
                   }
                 }
             """.trimIndent()
         )
+
         assertEquals("openrouter/auto", config.openRouterModel)
+        assertFalse(config.mountCaches, "removed keys must not override the valid mountCaches value")
     }
 
     @Test

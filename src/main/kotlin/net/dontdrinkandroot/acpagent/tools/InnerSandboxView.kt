@@ -3,10 +3,10 @@ package net.dontdrinkandroot.acpagent.tools
 import net.dontdrinkandroot.acpagent.mounts.*
 import java.nio.file.Path
 
-/** The private home's size (1 GiB, the container's value): a runaway build fails instead of filling host memory. */
+/** The private home's size (1 GiB): a runaway build fails instead of filling host memory. */
 private const val PRIVATE_HOME_BYTES = 1073741824L
 
-/** `/dev/shm` matches Docker's 64 MiB, mode `1777`. */
+/** `/dev/shm` is limited to 64 MiB, mode `1777`. */
 private const val SHARED_MEMORY_BYTES = 67108864L
 
 /** The `--perms` mode of the private home and the session scratch directory. */
@@ -31,7 +31,7 @@ internal class InnerSandboxBase(
     val stateDir: String,
     /** The resolved API key file, masked by its own path wherever a bind contains it. */
     val apiKeyFile: String?,
-    /** `sandbox.mountCaches`: the same switch the container honors. */
+    /** `sandbox.mountCaches`: whether host caches and SDK directories are shared with commands. */
     val mountCaches: Boolean,
 )
 
@@ -151,7 +151,7 @@ internal fun composeInnerSandboxView(
         throw InnerSandboxException(
             "the session working directory '$cwd' is the agent user's home directory or one of its ancestors; "
                     + "its bind would expose the host home. Open the project directory itself, "
-                    + "or start the agent with --no-inner-sandbox."
+                    + "or start the agent with --no-sandbox."
         )
     }
     val findings = mutableListOf<String>()
@@ -159,7 +159,7 @@ internal fun composeInnerSandboxView(
 
     // Namespaces and process view. No --unshare-user: bubblewrap creates its user namespace by
     // itself when it is not setuid-installed. The network namespace stays shared (Gradle's
-    // loopback lock handover and every fetch), the IPC namespace is private as in the container.
+    // loopback lock handover and every fetch), while the IPC namespace is private.
     operations += Flag("--unshare-pid")
     operations += Flag("--unshare-ipc")
     operations += Flag("--new-session")
@@ -259,8 +259,8 @@ private fun composeEnvironment(
         environment["GIT_COMMITTER_EMAIL"] = identity.email
     }
     cacheEnvironment.forEach { (name, value) -> forward(name, value) }
-    // The non-path cache settings follow the cache switch, as in the container: they only
-    // configure the caches that are not mounted when sharing is off.
+    // Non-path cache settings follow the same switch: they configure caches that are not mounted
+    // when sharing is off.
     if (base.mountCaches) {
         PASS_THROUGH_TOOL_ENV_NAMES.forEach { name ->
             facts.toolEnv[name]?.takeIf { it.isNotEmpty() }?.let { environment[name] = it }
@@ -274,8 +274,8 @@ private class Tier(val path: String, val readOnly: Boolean)
 
 /**
  * The permission tiers as mounts: a readable tier read-only, a writable tier read-write, a path
- * in both read-write once. A tier inside the cwd is skipped with the container's warning (the
- * cwd's own mount covers it - a subdirectory that must stay unwritable is an `.aiignore` rule,
+ * in both read-write once. A tier inside the cwd is skipped with a finding (the cwd's own mount
+ * covers it - a subdirectory that must stay unwritable is an `.aiignore` rule,
  * not a readable tier), while a tier that *contains* the cwd is mounted like any other and the
  * deeper cwd mount keeps it writable.
  */
@@ -316,11 +316,11 @@ private fun resolveTiers(
 }
 
 /**
- * The shared tool caches, mounted where they lie (the command view has no container home to
- * relocate them to) and their variables forwarded at that path. A missing *default* candidate
- * is a finding reported once per process, not an error; an unusable explicit value fails the
- * command naming its variable. Every host directory the view binds is collected into
- * [boundHostPaths], so the protected-path masks know which paths a command can reach.
+ * The shared tool caches, mounted where they lie and their variables forwarded at that path.
+ * A missing *default* candidate is a finding reported once per process, not an error; an
+ * unusable explicit value fails the command naming its variable. Every host directory the view
+ * binds is collected into [boundHostPaths], so the protected-path masks know which paths a
+ * command can reach.
  */
 private fun appendToolCaches(
     base: InnerSandboxBase,
@@ -335,7 +335,7 @@ private fun appendToolCaches(
     val destinations = mutableSetOf(cwd)
     TOOL_CACHE_ENTRIES.forEach { entry ->
         val resolution = try {
-            resolveCacheEntry(entry, facts, probes, createMissing = false)
+            resolveCacheEntry(entry, facts, probes)
         } catch (e: CacheConfigurationException) {
             throw InnerSandboxException(e.message ?: "unusable cache configuration")
         }
@@ -387,7 +387,7 @@ private fun appendToolCaches(
 }
 
 /**
- * The container's Gradle pattern at the host paths: a private tmpfs at the resolved Gradle home
+ * The command view's Gradle pattern at the host paths: a private tmpfs at the resolved Gradle home
  * (no daemon registry, no `gradle.properties` visible) with the host's cache leaves bound on
  * top. A Gradle home inside the cwd composes no mount - the cwd's mount already shows it, and a
  * tmpfs there would hide the user's project data - but its variable is still pinned so Gradle
@@ -412,7 +412,7 @@ private fun appendGradleHome(
     cacheEnvironment += "GRADLE_USER_HOME" to gradleHome
     if (gradleHome == cwd || gradleHome.startsWith("$cwd/")) return
     hostBinds += HostBind(Tmpfs(gradleHome, perms = OWNER_ONLY_MODE), gradleHome, RANK_GRADLE)
-    val layout = resolveGradleCacheLayout(gradleHome, probes, createMissing = false)
+    val layout = resolveGradleCacheLayout(gradleHome, probes)
     (layout.leaves + layout.versionLeaves).forEach { leaf ->
         hostBinds += HostBind(
             RwBind(leaf.source, "$gradleHome/${leaf.relative}"),

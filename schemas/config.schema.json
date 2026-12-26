@@ -133,14 +133,14 @@
           "items": {
             "$ref": "#/definitions/absolutePath"
           },
-            "description": "Directories the read-only path tools (read_file, list_dir, glob, grep) may access without a prompt. Under the docker sandbox this list is the read-only mount list. A directory that does not exist or is not a directory is warned about and ignored."
+            "description": "Directories the read-only path tools (read_file, list_dir, glob, grep) may access without a prompt. A directory that does not exist or is not a directory is warned about and ignored."
         },
         "writableDirectories": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/absolutePath"
           },
-            "description": "Directories the mutating path tools (write_file, edit_file, move_*, delete_*) may access without a prompt; writable implies readable. Under the docker sandbox this list is the read-write mount list. A directory that does not exist or is not a directory is warned about and ignored."
+            "description": "Directories the mutating path tools (write_file, edit_file, move_*, delete_*) may access without a prompt; writable implies readable. A directory that does not exist or is not a directory is warned about and ignored."
         },
         "unlistedPaths": {
           "type": "string",
@@ -161,52 +161,13 @@
     },
     "sandbox": {
       "type": "object",
-      "description": "Read by the sandbox supervisor only - the agent ignores this group, and the project overlay cannot set it.",
+        "description": "Command-sandbox settings. This group is global-only; the project overlay cannot set it and unrecognized keys are ignored.",
       "additionalProperties": true,
       "properties": {
-        "network": {
-          "type": "string",
-          "pattern": "\\S",
-          "default": "host",
-          "description": "Docker network. The default 'host' shares the host network namespace, which is what lets Gradle's cross-process cache lock handover work and the container reach host loopback services."
-        },
-        "stateDir": {
-          "type": "string",
-          "pattern": "^(?!/+$)/.+$",
-          "description": "Host directory for session state, mounted at the container's ~/.local/state/ddr-acp-agent. Defaults to $XDG_STATE_HOME/ddr-acp-agent."
-        },
         "mountCaches": {
           "type": "boolean",
           "default": true,
-          "description": "Whether host tool caches (uv, cargo, ...) are shared inside a sandbox: the container's mounts and a direct run's per-command command view alike. false therefore also means no cross-command cache reuse in host mode."
-        },
-        "homeVolume": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "Named Docker volume for the container home. Defaults to a tmpfs."
-        },
-        "extraArgs": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "\\S"
-          },
-          "default": [],
-          "description": "Additional docker run arguments as literal tokens - never word-split."
-        },
-        "capAdd": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "\\S"
-          },
-          "default": [],
-          "description": "Linux capabilities to add back, e.g. [\"SYS_PTRACE\"]."
-        },
-        "rwRootfs": {
-          "type": "boolean",
-          "default": false,
-          "description": "Whether the container rootfs stays writable."
+            "description": "Whether host tool caches, Gradle caches, the Android SDK and the Android user home are shared with each bash/run command view. false disables these mounts and their cache variables; it does not disable the command sandbox."
         }
       }
     }

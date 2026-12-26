@@ -20,7 +20,7 @@ internal interface CommandRunner {
 internal fun shellArgv(command: String, args: List<String>): List<String> =
     listOf("/bin/sh", "-c", command, "sh") + args
 
-/** The direct spawn: today's behavior, kept for `--no-inner-sandbox`. */
+/** The direct spawn selected explicitly by `--no-sandbox`. */
 internal class DirectCommandRunner(
     private val cwd: String,
     private val timeoutSeconds: Long,
@@ -57,7 +57,7 @@ internal class SandboxedCommandRunner(
  * Recognizes a sandbox start that failed *after* the probe passed: bubblewrap prefixes every
  * diagnostic of its own with `bwrap:` and nothing else uses that prefix, so a non-zero exit
  * whose stderr is a `bwrap:` block becomes the same named failure - the helper's original lines
- * verbatim, cause, remedy and `--no-inner-sandbox` appended. A command that merely prints
+ * verbatim, cause, remedy and `--no-sandbox` appended. A command that merely prints
  * `bwrap:` itself hits the same branch; the original text stays visible and only two sentences
  * are added.
  */
@@ -67,5 +67,5 @@ internal fun innerSandboxFailure(stderr: String): String? {
     return stderr.trimEnd() +
             "\n\nThe inner sandbox could not be started: the host changed after the helper check, " +
             "or one mount of the view cannot be created. " +
-            "Start the agent with --no-inner-sandbox to run commands without it."
+            "Start the agent with --no-sandbox to run commands without it."
 }

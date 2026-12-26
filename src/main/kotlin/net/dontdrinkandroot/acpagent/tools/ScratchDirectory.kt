@@ -107,8 +107,8 @@ private fun realPathOf(dir: Path): String = runCatching { dir.toRealPath() }
 /**
  * The principal owning a file we create ourselves: a probe file in the default
  * temp directory is created and its owner read back. Comparing against
- * `user.name` would be unreliable (the property resolves to `?` in some
- * containers), and comparing principals needs no name mapping at all.
+ * `user.name` would be unreliable in some environments, and comparing principals needs no name
+ * mapping at all.
  *
  * An unprobeable principal is a refusal, not a skipped check: without it the
  * ownership of the trust root cannot be verified at all, and "verified or

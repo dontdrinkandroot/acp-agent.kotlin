@@ -16,44 +16,6 @@ stderr, and no startup banner SHALL be printed there either.
 - **WHEN** the agent runs a full session lifetime
 - **THEN** every line the client reads on stdout parses as a JSON-RPC 2.0 message
 
-### Requirement: Startup arguments are strict
-
-The agent SHALL accept `--profile <name>`, `--no-inner-sandbox` and `--consume-api-key` as
-arguments. `--profile` SHALL be accepted at most once, the two switches repeatedly. Any other
-argument SHALL end startup with exit code 2 and a one-line message naming it.
-
-#### Scenario: An unknown argument exits 2
-
-- **WHEN** the agent is started with an argument it does not know
-- **THEN** it exits with code 2 and a message naming the argument
-
-#### Scenario: The selected profile is the file read
-
-- **WHEN** the agent is started with `--profile work`
-- **THEN** it reads `work.json` as its configuration
-
-#### Scenario: The inner sandbox can be turned off at startup
-
-- **WHEN** the agent is started with `--no-inner-sandbox`
-- **THEN** startup succeeds and its commands run without the inner sandbox
-
-#### Scenario: The startup flags may be repeated
-
-- **WHEN** `--no-inner-sandbox` or `--consume-api-key` is given more than once, as the container
-  supervisor and a user both do
-- **THEN** startup succeeds
-
-#### Scenario: The key file is consumed
-
-- **WHEN** the agent is started with `--consume-api-key` and `--no-inner-sandbox`
-- **THEN** the resolved key file no longer exists after startup, and a key file that cannot be
-  removed fails startup naming it
-
-#### Scenario: Consumption without the container flag is refused
-
-- **WHEN** the agent is started with `--consume-api-key` but without `--no-inner-sandbox`
-- **THEN** startup ends with exit code 2 and a message naming both flags, and no file is deleted
-
 ### Requirement: A broken configuration ends startup with a readable error
 
 `config.json` or the selected profile file that cannot be parsed or validated SHALL end startup
@@ -189,3 +151,83 @@ in.
 - **WHEN** `/info` is sent
 - **THEN** the reply carries the active profile (`default` without `--profile`) and the session
   store directory of that profile
+
+### Requirement: The direct launcher executes an installed release
+
+The repository SHALL provide `bin/acp-agent` as the only launch wrapper. It SHALL resolve, lease
+and exec the current installed release without building, forward the agent's arguments unchanged,
+and fail by name when no usable release is installed.
+
+#### Scenario: A launch execs the installed release
+
+- **WHEN** `bin/acp-agent` is started with `--profile work` and an installed release exists
+- **THEN** that release receives the same arguments, holds the launcher's lease, and no build runs
+
+#### Scenario: A launch without an installed release fails by name
+
+- **WHEN** `bin/acp-agent` is started while no usable release is installed
+- **THEN** it exits non-zero naming `./bin/build-agent` as the remedy and no build runs
+
+#### Scenario: An unknown argument reaches the agent
+
+- **WHEN** the wrapper is started with an argument the agent does not accept
+- **THEN** the agent exits 2 and names the argument
+
+### Requirement: An installed release outlives the install that replaces it
+
+Installing SHALL create a new release and repoint the current one atomically, SHALL NOT modify or
+remove a release a running launcher is using, and SHALL remove a release only when it is neither
+current nor leased by a live launcher. Reinstall frequency therefore cannot affect a running
+session.
+
+#### Scenario: Reinstalling during a running session
+
+- **WHEN** a release is installed while an agent launched from the previous release still runs
+- **THEN** that agent keeps reading the files it started with and its next class load succeeds
+
+#### Scenario: A leased release survives pruning
+
+- **WHEN** a release is no longer current but a live launcher leases it
+- **THEN** installing another release leaves it in place
+
+#### Scenario: A superseded release of a dead launcher is pruned
+
+- **WHEN** a release is neither current nor leased by any live process
+- **THEN** the next install removes it
+
+### Requirement: Startup arguments are strict and limited to profile and sandbox control
+
+The agent SHALL accept `--profile <name>` and `--no-sandbox` as arguments. `--profile` SHALL be
+accepted at most once and `--no-sandbox` repeatedly. Any other argument SHALL end startup with exit
+code 2 and a one-line message naming it. `--no-inner-sandbox` and `--consume-api-key` SHALL be
+treated as unknown arguments, not aliases.
+
+#### Scenario: An unknown argument exits 2
+
+- **WHEN** the agent is started with an argument it does not know
+- **THEN** it exits with code 2 and a message naming the argument
+
+#### Scenario: The selected profile is the file read
+
+- **WHEN** the agent is started with `--profile work`
+- **THEN** it reads `work.json` as its configuration
+
+#### Scenario: The command sandbox can be turned off at startup
+
+- **WHEN** the agent is started with `--no-sandbox`
+- **THEN** startup succeeds and its commands run without the command sandbox
+
+#### Scenario: The old sandbox flag is rejected
+
+- **WHEN** the agent is started with `--no-inner-sandbox`
+- **THEN** it exits with code 2 naming that argument and no command runs
+
+#### Scenario: Key consumption is not accepted
+
+- **WHEN** the agent is started with `--consume-api-key`
+- **THEN** it exits with code 2 naming that argument and every existing key file remains untouched
+
+#### Scenario: The startup switch may be repeated
+
+- **WHEN** `--no-sandbox` is given more than once
+- **THEN** startup succeeds

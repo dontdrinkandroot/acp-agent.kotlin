@@ -59,7 +59,7 @@ internal data class InfoSnapshot(
     val scratchDir: String,
     /**
      * The inner sandbox's state as `/info` reports it: `active (bubblewrap 0.11.1)`,
-     * `disabled (--no-inner-sandbox)` or `unavailable (<cause>)`. Resolved when the reply is
+     * `disabled (--no-sandbox)` or `unavailable (<cause>)`. Resolved when the reply is
      * assembled, so the answer is never unknown.
      */
     val innerSandbox: String,

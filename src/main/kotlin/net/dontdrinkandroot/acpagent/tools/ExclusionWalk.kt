@@ -35,9 +35,9 @@ private class WalkDirectory(val path: NioPath, val writeExcludedAbove: Boolean)
  * directory is reported once and its subtree is still walked for read-excluded content, while its
  * own read-only bind already covers the descendants on the write axis. A root already covered
  * by another root is walked once, so a tier nested inside the project cannot report every entry
- * twice (two identical mask destinations fail the container start). The walk builds its
- * own policy instance ([FileAccessExclusions]), so the caller decides its cadence - the command
- * view walks per command, the supervisor once per container start.
+ * twice (two identical mask destinations would make the command view ambiguous). The walk builds
+ * its own policy instance ([FileAccessExclusions]), so the caller decides its cadence; the command
+ * view walks per command.
  *
  * @param unwalkedPaths directories the walk must not enter although they lie under a root (the
  *   agent's scratch directory: its content was written by the agent or by a command, not by the
@@ -93,10 +93,9 @@ internal fun walkExcludedPaths(
 }
 
 /**
- * Drops roots already covered by another root, so one tree is judged once: the supervisor passes
- * the project plus the raw tier list, and a tier nested inside the project must not be walked a
- * second time. The spelling of the first covering root is kept, because it names the root in the
- * failure message.
+ * Drops roots already covered by another root, so one tree is judged once: a tier nested inside
+ * the project must not be walked a second time. The spelling of the first covering root is kept,
+ * because it names the root in the failure message.
  */
 private fun outermostRoots(roots: List<String>): List<String> {
     val normalized = roots.map { NioPath.of(it).toAbsolutePath().normalize() }

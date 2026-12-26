@@ -16,7 +16,7 @@ import kotlin.test.*
  */
 @Pins("configuration", "The project overlay is resolved per session")
 @Pins("configuration", "The project overlay overrides the AGENTS.md budget field by field")
-@Pins("configuration", "The sandbox group is not agent configuration")
+@Pins("configuration", "The sandbox group controls command cache sharing")
 class ProjectConfigTest {
 
     private val cwd: Path = Files.createTempDirectory("acp-project-cwd")

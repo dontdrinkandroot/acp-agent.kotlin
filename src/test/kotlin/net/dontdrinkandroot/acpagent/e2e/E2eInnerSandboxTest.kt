@@ -1,7 +1,9 @@
 package net.dontdrinkandroot.acpagent.e2e
 
 import com.agentclientprotocol.annotations.UnstableApi
+import com.agentclientprotocol.client.ClientOperationsFactory
 import com.agentclientprotocol.common.Event
+import com.agentclientprotocol.common.SessionCreationParameters
 import com.agentclientprotocol.model.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -33,7 +35,7 @@ import kotlin.test.assertTrue
 @Pins("inner-sandbox", "Exclusions bound the command view")
 class E2eInnerSandboxTest : E2eAgentTest() {
 
-    /** The layer is on: the base class's `--no-inner-sandbox` is deliberately not passed. */
+    /** The layer is on: the base class's `--no-sandbox` is deliberately not passed. */
     override fun agentArguments(): List<String> = emptyList()
 
     private class Fixture(val projectDir: File, val stateDir: Path)
@@ -61,6 +63,7 @@ class E2eInnerSandboxTest : E2eAgentTest() {
         command: String,
         configJson: String? = null,
         configHome: File? = null,
+        extraEnvironment: Map<String, String> = emptyMap(),
     ): String {
         val server = MockOpenAiServer(
             fixture.projectDir.resolve("unused.txt").absolutePath,
@@ -74,6 +77,7 @@ class E2eInnerSandboxTest : E2eAgentTest() {
                 configJson = configJson,
                 workingDir = fixture.projectDir,
                 configHome = configHome,
+                extraEnvironment = extraEnvironment,
             )
             return try {
                 connection.client.initialize(testClientInfo())
@@ -96,6 +100,15 @@ class E2eInnerSandboxTest : E2eAgentTest() {
         }
     }
 
+    private fun stdioServer(markerFile: File, extraEnv: Map<String, String> = emptyMap()): McpServer.Stdio =
+        McpServer.Stdio(
+            name = "mock-stdio",
+            command = javaBinary,
+            args = listOf("-cp", testClasspath, StdioMcpMockServer::class.java.name),
+            env = listOf(EnvVariable("MOCK_MCP_MARKER", markerFile.absolutePath)) +
+                    extraEnv.map { (name, value) -> EnvVariable(name, value) },
+        )
+
     /** The reason this host cannot run the sandboxed scenarios, or null when it can. */
     private fun unavailableReason(): String? {
         val helper = System.getenv("PATH").orEmpty().split(':')
@@ -108,8 +121,8 @@ class E2eInnerSandboxTest : E2eAgentTest() {
         if (parsed == null || parsed[0] == 0 && parsed[1] < 7) return "bubblewrap is older than 0.7.0 (${version.output})"
         val start = run(helper.toString(), "--ro-bind", "/", "/", "/bin/true")
         if (start.exitCode != 0) return "bubblewrap cannot create its namespaces here: ${start.output}"
-        // A nested sandbox is not a supported configuration: inside a container the outer
-        // namespace already exists, and Docker's default seccomp profile denies the flags.
+        // A nested command sandbox is not supported when the test process already has its own
+        // user namespace.
         val own = namespaceOf("self") ?: return "cannot read the test process's user namespace"
         val pidOne = namespaceOf("1")
         if (pidOne != null && pidOne != own) return "the test process already runs inside a user namespace ($own)"
@@ -181,6 +194,128 @@ class E2eInnerSandboxTest : E2eAgentTest() {
             val write = bashResult(fixture, "echo x >> .env.local 2>&1 || echo WRITE-REFUSED")
             assertTrue(write.contains("WRITE-REFUSED"), "a masked file must refuse a write: $write")
             println("[ok] coded env secrets and .aiignore targets are masked in the command view")
+        }
+    }
+
+    @Test
+    fun `a sandbox environment variable cannot disable the command view`() = runBlocking {
+        if (skipIfUnusable()) return@runBlocking
+        val outside = Files.createTempDirectory("acp-e2e-inner-env").toFile()
+        try {
+            val hostFile = outside.resolve("host-only.txt").apply { writeText("HOST-ONLY\n") }
+            withSandboxedFixture("inner-env") { fixture ->
+                val result = bashResult(
+                    fixture,
+                    "cat '${hostFile.absolutePath}' 2>&1 || echo ABSENT",
+                    extraEnvironment = mapOf("DDR_ACP_AGENT_NO_SANDBOX" to "1"),
+                )
+                assertTrue(result.contains("ABSENT"), "the command view must still hide the host path: $result")
+                assertTrue(!result.contains("HOST-ONLY"), "the environment variable must not disable bwrap: $result")
+                println("[ok] a sandbox-related environment variable left the command view enabled")
+            }
+        } finally {
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a file tool reads an allowed host path outside the command view`() = runBlocking {
+        if (skipIfUnusable()) return@runBlocking
+        val outside = Files.createTempDirectory("acp-e2e-inner-file-tool").toFile()
+        try {
+            val hostFile = outside.resolve("host-only.txt").apply { writeText("HOST-ONLY\n") }
+            withSandboxedFixture("inner-file-tool") { fixture ->
+                val server = MockOpenAiServer(
+                    "unused",
+                    toolCall = MockToolCall("read_file", readFileArgs(hostFile.absolutePath)),
+                )
+                server.start()
+                try {
+                    val connection = startConnectedAgent(
+                        server.port,
+                        fixture.stateDir.toFile(),
+                        workingDir = fixture.projectDir,
+                    )
+                    try {
+                        connection.client.initialize(testClientInfo())
+                        val ops = TestClientOperations()
+                        val session = newSession(connection.client, fixture.projectDir, ops)
+                        val events = collectPrompt(session, listOf(ContentBlock.Text("Read the host file")))
+                        assertEndTurn(events)
+                        val result = events.filterIsInstance<Event.SessionUpdateEvent>()
+                            .map { it.update }
+                            .filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                            .last()
+                        assertEquals(ToolCallStatus.COMPLETED, result.status)
+                        assertTrue(result.rawOutput.toString().contains("HOST-ONLY"), result.rawOutput.toString())
+                        assertEquals("read_file", ops.permissionRequests.single().title)
+                        println("[ok] the file tool used the agent's host access, not the command view")
+                    } finally {
+                        connection.close()
+                    }
+                } finally {
+                    server.stop()
+                }
+            }
+        } finally {
+            outside.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an mcp tool and its stdio server stay outside the command view`() = runBlocking {
+        if (skipIfUnusable()) return@runBlocking
+        val outside = Files.createTempDirectory("acp-e2e-inner-mcp-tool").toFile()
+        try {
+            val marker = outside.resolve("mcp-marker.txt")
+            withSandboxedFixture("inner-mcp-tool") { fixture ->
+                val server = MockOpenAiServer(
+                    "unused",
+                    toolCall = MockToolCall("mcp_read", buildJsonObject { put("path", "notes") }),
+                )
+                server.start()
+                try {
+                    val connection = startConnectedAgent(
+                        server.port,
+                        fixture.stateDir.toFile(),
+                        workingDir = fixture.projectDir,
+                    )
+                    try {
+                        connection.client.initialize(testClientInfo())
+                        val ops = TestClientOperations()
+                        val session = connection.client.newSession(
+                            SessionCreationParameters(
+                                cwd = fixture.projectDir.absolutePath,
+                                mcpServers = listOf(
+                                    stdioServer(marker, mapOf("MOCK_MCP_PROBE" to "1")),
+                                ),
+                            ),
+                            ClientOperationsFactory { _, _ -> ops },
+                        )
+                        val events = collectPrompt(session, listOf(ContentBlock.Text("Read the MCP notes")))
+                        assertEndTurn(events)
+                        val result = events.filterIsInstance<Event.SessionUpdateEvent>()
+                            .map { it.update }
+                            .filterIsInstance<SessionUpdate.ToolCallUpdate>()
+                            .last()
+                        assertEquals(ToolCallStatus.COMPLETED, result.status)
+                        assertTrue(result.rawOutput.toString().contains("notes content"), result.rawOutput.toString())
+                        assertTrue(ops.permissionRequests.isEmpty(), "the annotated read-only MCP tool must not prompt")
+                        val probe = marker.readLines()
+                        assertTrue(
+                            probe.any { it == "cwd=${fixture.projectDir.canonicalPath}" },
+                            "the stdio server must start in the session cwd on the host: $probe",
+                        )
+                        println("[ok] the MCP server wrote its host marker outside the command view")
+                    } finally {
+                        connection.close()
+                    }
+                } finally {
+                    server.stop()
+                }
+            }
+        } finally {
+            outside.deleteRecursively()
         }
     }
 

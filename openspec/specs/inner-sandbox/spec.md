@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Bounds `bash` and `run` in a direct run: each command executes inside an inner mount sandbox that
+Bounds `bash` and `run`: each command executes inside an inner mount sandbox that
 shows the system roots, the project, the trusted tiers and the tool caches, and nothing
 host-private, with a rebuilt environment, so a model-composed command reaches neither the agent's
 credentials nor the host's private files.
@@ -11,21 +11,25 @@ credentials nor the host's private files.
 
 ### Requirement: Commands run inside an inner sandbox unless it is disabled
 
-A command SHALL execute inside an inner mount-namespace sandbox unless the agent was started with
-`--no-inner-sandbox`, and the sandbox SHALL decide nothing about permissions: those stay agent-side
-and precede execution. A session whose cwd is the home directory of the agent's user - or any
-ancestor of it - SHALL be refused with a named error, because its bind would put the host home
-back into the view.
+`bash` and `run` SHALL use the inner mount-namespace sandbox unless started with `--no-sandbox`;
+only command processes are bounded. The startup argument alone selects the mode. Permissions remain
+agent-side and precede execution. A cwd at or above the agent user's home SHALL be refused because
+its bind would expose the host home.
 
 #### Scenario: A command is sandboxed by default
 
-- **WHEN** a command is executed and the agent was not started with `--no-inner-sandbox`
+- **WHEN** a command is executed and the agent was not started with `--no-sandbox`
 - **THEN** it runs inside the inner sandbox
 
 #### Scenario: The startup argument disables it
 
-- **WHEN** the agent was started with `--no-inner-sandbox`
-- **THEN** commands run directly, without a sandbox process
+- **WHEN** the agent was started with `--no-sandbox`
+- **THEN** commands run directly, without a sandbox process, while agent-side permission checks still apply
+
+#### Scenario: No environment variable selects the mode
+
+- **WHEN** the agent environment contains a sandbox-related variable but the startup argument is absent
+- **THEN** commands still run inside the inner sandbox
 
 #### Scenario: Both command tools use the same view
 
@@ -47,19 +51,23 @@ back into the view.
 - **WHEN** the session cwd is a directory inside the home, such as a dotfiles checkout
 - **THEN** the command runs inside the sandbox, with the private home, not the host home
 
+#### Scenario: The agent process is outside the command view
+
+- **WHEN** a file tool or an MCP tool is called
+- **THEN** it is not wrapped in the command sandbox; only `bash` and `run` receive that view
+
 ### Requirement: The view holds the system roots, the project and the tiers
 
 The sandbox SHALL rebuild the view from an empty filesystem root: system directories and `/sys`
 read-only, a fresh procfs in a private PID namespace, a private IPC namespace, the minimal `/dev`, a
 private home holding no host files, the session's temp directory at `/tmp`, the session cwd and the
-agent's scratch
-directory read-write, and the tiers with their mode. A tier inside the cwd SHALL keep the cwd's
-mount.
+agent's scratch directory read-write, and the tiers with their mode. A tier inside the cwd SHALL
+keep the cwd's mount.
 
 #### Scenario: The temp directory lasts as long as the session
 
 - **WHEN** one command writes a file into `/tmp` and a later command of the same session reads it
-- **THEN** the read succeeds, as it would in the container
+- **THEN** the read succeeds because the same session temp directory is mounted for both commands
 
 #### Scenario: The project is writable, the home holds no host files
 
@@ -71,6 +79,11 @@ mount.
 
 - **WHEN** a command writes into a writable tier and into a readable-only tier
 - **THEN** the first write succeeds and the second fails
+
+#### Scenario: A path in both tiers is mounted once writable
+
+- **WHEN** the same existing directory outside the cwd occurs in the readable and writable tiers
+- **THEN** exactly one read-write tier mount is emitted for that directory
 
 #### Scenario: Host-private paths do not exist
 
@@ -156,8 +169,7 @@ command: absent when no bound path contains them, masked when one does.
 
 With `sandbox.mountCaches` enabled (the default) the tool caches SHALL be mounted read-write at the
 tool's own paths and their variables forwarded. The Gradle home SHALL stay private, with only its
-cache leaves shared read-write. The switch is the same one the container honors, so a user who
-disables cache sharing gets it in both modes.
+cache leaves shared read-write. The switch SHALL apply to this per-command view.
 
 #### Scenario: A cache persists between commands
 
@@ -165,10 +177,15 @@ disables cache sharing gets it in both modes.
 - **THEN** the next command of the session sees the written content, because the view mounts it
   where it lies and pins the tool's variable to that path
 
+#### Scenario: An explicit cache is identity-bound and forwarded
+
+- **WHEN** a cache variable names an existing absolute directory outside the session cwd
+- **THEN** that directory is bound at the same host path and the variable keeps its configured value
+
 #### Scenario: The cache switch disables sharing
 
 - **WHEN** `sandbox.mountCaches` is false
-- **THEN** no cache is mounted and no cache variable is forwarded, as in the container
+- **THEN** no tool-cache or Gradle-cache mount is composed and no cache variable is forwarded
 
 #### Scenario: The Gradle home stays private, its cache leaves persist
 
@@ -297,7 +314,7 @@ The sandbox SHALL share the host network namespace and SHALL NOT create a privat
 
 When the sandbox cannot be created - the helper is missing or too old, or the kernel refuses the
 namespaces - `bash` and `run` SHALL fail with a message naming the cause, a remedy and
-`--no-inner-sandbox`, and SHALL NOT run the command unsandboxed instead, not even with a warning.
+`--no-sandbox`, and SHALL NOT run the command unsandboxed instead, not even with a warning.
 The check SHALL run once per process on first use - a command or `/info` - under a bounded
 timeout, and its result, failure included, SHALL be reused.
 
@@ -332,7 +349,7 @@ timeout, and its result, failure included, SHALL be reused.
 
 A sandbox start that fails although the check passed - the host changed under the running process,
 or one mount of the view cannot be created - SHALL fail with the same named message, cause, remedy
-and `--no-inner-sandbox` included, and SHALL keep the helper's own diagnostic lines verbatim.
+and `--no-sandbox` included, and SHALL keep the helper's own diagnostic lines verbatim.
 
 #### Scenario: A start that fails after the check is named too
 
@@ -343,8 +360,8 @@ and `--no-inner-sandbox` included, and SHALL keep the helper's own diagnostic li
 
 ### Requirement: The state is reported by /info
 
-`/info` SHALL report the inner sandbox's state: active with the helper's version, disabled by the
-startup argument, or unavailable with the cause. The state SHALL be resolved on first use, so the
+`/info` SHALL report the inner sandbox's state: active with the helper's version, disabled by
+`--no-sandbox`, or unavailable with the cause. The state SHALL be resolved on first use, so the
 answer is never unknown; answering costs no tokens and leaves no session trace.
 
 #### Scenario: The state is named
@@ -360,7 +377,7 @@ answer is never unknown; answering costs no tokens and leaves no session trace.
 
 #### Scenario: The disabled state costs no probe
 
-- **WHEN** the agent was started with `--no-inner-sandbox` and `/info` is answered
+- **WHEN** the agent was started with `--no-sandbox` and `/info` is answered
 - **THEN** the state is `disabled` and no helper is started
 
 ### Requirement: The view is composed per command without writing to the host
@@ -429,3 +446,46 @@ exclusion walk.
 
 - **WHEN** `sandbox.mountCaches` is false
 - **THEN** no Android user home mount is composed and no Android user home variable is forwarded
+
+### Requirement: The Android SDK is shared only when it is real
+
+With `sandbox.mountCaches` enabled, the selected explicit SDK variable (`ANDROID_HOME` first, then
+`ANDROID_SDK_ROOT`) SHALL name an existing absolute directory and SHALL be visible at that host
+path, with both variables pinned to the selected value. Without either, an existing
+`$HOME/Android/Sdk` is shared and pinned at that path. A missing default composes nothing; an
+unusable selected value fails the command naming the variable.
+
+#### Scenario: An explicit SDK is identity-bound and pinned
+
+- **WHEN** the selected explicit SDK variable names an existing absolute directory outside the session cwd
+- **THEN** that directory is bound at the same host path and both variables carry the selected value
+
+#### Scenario: Android home wins over SDK root
+
+- **WHEN** both variables are set and `ANDROID_HOME` names an existing directory
+- **THEN** `ANDROID_HOME` is selected, both variables carry its value, and the `ANDROID_SDK_ROOT` value is not used
+
+#### Scenario: The default SDK is bound where it lies
+
+- **WHEN** neither variable is set and `$HOME/Android/Sdk` exists outside the session cwd
+- **THEN** that host directory is bound at the same path and both variables are pinned to it
+
+#### Scenario: An SDK inside the cwd keeps the host path
+
+- **WHEN** the selected SDK lies inside the session cwd
+- **THEN** no additional mount is needed and both variables still name the host path
+
+#### Scenario: A missing default SDK is not an error
+
+- **WHEN** neither variable is set and `$HOME/Android/Sdk` does not exist
+- **THEN** no SDK mount or variable is composed and the command still runs
+
+#### Scenario: An unusable explicit SDK fails the command
+
+- **WHEN** the selected variable is relative, `/`, or names a missing directory
+- **THEN** the command fails naming that variable
+
+#### Scenario: The cache switch disables SDK sharing
+
+- **WHEN** `sandbox.mountCaches` is false and an SDK is configured
+- **THEN** no SDK mount or Android SDK variable is composed

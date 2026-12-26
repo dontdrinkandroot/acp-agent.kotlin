@@ -1,6 +1,5 @@
 package net.dontdrinkandroot.acpagent.mounts
 
-import net.dontdrinkandroot.acpagent.sandbox.FixtureProbes
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,8 +14,6 @@ import kotlin.test.assertNull
 class AndroidUserHomeTest {
 
     private fun facts(toolEnv: Map<String, String> = emptyMap()) = HostFacts(
-        uid = 1001,
-        gid = 1001,
         home = "/fixtures/home",
         configDir = "/fixtures/home/.config/ddr-acp-agent",
         toolEnv = toolEnv,
@@ -74,7 +71,7 @@ class AndroidUserHomeTest {
     fun `the default directory serves both roles`() {
         val resolution = resolve(directories = arrayOf("/fixtures/home/.android"))!!
         assertEquals("/fixtures/home/.android", resolution.preferencesDir)
-        assertNull(resolution.configuredValue, "a default candidate is pinned by the renderer")
+        assertNull(resolution.configuredValue, "a default candidate is pinned by the command view")
         assertNull(resolution.adbDir)
     }
 
