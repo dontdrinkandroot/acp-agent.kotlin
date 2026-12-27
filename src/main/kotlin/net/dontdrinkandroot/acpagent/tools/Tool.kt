@@ -5,6 +5,7 @@ import com.agentclientprotocol.model.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.config.AgentsMdBudget
+import net.dontdrinkandroot.acpagent.llm.ModelCapabilities
 
 /** Total budget of a title's argument part, the `...` marker included. */
 private const val MAX_TITLE_ARGUMENTS_LENGTH = 100
@@ -221,6 +222,8 @@ public data class ToolResult(
     val text: String,
     val isError: Boolean = false,
     val diffs: List<ToolResultDiff> = emptyList(),
+    /** Media delivered beside the text; an empty list keeps the text-only wire shape. */
+    val media: List<ToolMedia> = emptyList(),
 )
 
 /**
@@ -301,6 +304,13 @@ public class ToolContext internal constructor(
      * direct tool invocations that have no session mode.
      */
     val mode: SessionModeId = MODE_BUILD,
+    /**
+     * The selected model's input modalities (image/file), read when the tool runs -
+     * a lambda because the model can change between iterations. Fail-closed default:
+     * a construction path without model info refuses media instead of sending it to
+     * a model it cannot vouch for.
+     */
+    val modelCapabilities: () -> ModelCapabilities = { ModelCapabilities() },
 )
 
 public interface AgentTool {

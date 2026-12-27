@@ -154,9 +154,14 @@ internal class SessionState(
      * under the same lock, so a replay snapshot can never pair a result
      * item with a missing outcome.
      */
-    fun appendToolResult(toolCallId: String, content: String, isError: Boolean) {
+    fun appendToolResult(
+        toolCallId: String,
+        content: String,
+        isError: Boolean,
+        media: List<ToolMedia> = emptyList(),
+    ) {
         synchronized(historyLock) {
-            history.add(HistoryItem.ToolOutput(callId = toolCallId, output = content))
+            history.add(HistoryItem.ToolOutput(callId = toolCallId, output = content, media = media))
             toolOutcomes[toolCallId] = if (isError) TOOL_OUTCOME_FAILED else TOOL_OUTCOME_COMPLETED
         }
     }

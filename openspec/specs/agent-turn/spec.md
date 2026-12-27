@@ -111,12 +111,12 @@ on every turn exit, cancellation included, and SHALL never reach the record.
 - **THEN** the next request carries no reasoning item
 
 ### Requirement: A third raw-identical tool call with an identical result is refused
-Within one turn, a tool call whose name and raw argument string are byte-identical to the
-immediately preceding executed call SHALL be refused without permission prompt or execution
-once that call has already produced the identical model-visible result twice in a row. The
-refusal SHALL be a failed result naming the repetition and the raw arguments. A single
-identical repeat SHALL execute, a changed result SHALL reset the streak, and the guard SHALL
-be cleared at every turn start.
+
+Within one turn, a tool call byte-identical to the immediately preceding executed call in name
+and raw arguments SHALL be refused without permission prompt or execution once that call
+produced the identical model-visible result twice in a row, media included. The refusal SHALL
+be a failed result naming the repetition and the raw arguments. A single identical repeat
+SHALL execute; a changed result SHALL reset the streak; every turn start SHALL clear the guard.
 
 #### Scenario: The third identical call is refused
 - **WHEN** the same call with the same result ran twice in a row and is issued a third time
@@ -128,6 +128,11 @@ be cleared at every turn start.
 
 #### Scenario: A changed result re-arms the call
 - **WHEN** the identical call produces a different result than before
+- **THEN** the streak resets and the next identical call executes
+
+#### Scenario: A changed image is a changed result
+
+- **WHEN** the identical call produces the same text but a different image
 - **THEN** the streak resets and the next identical call executes
 
 #### Scenario: Formatting variants are not repeats

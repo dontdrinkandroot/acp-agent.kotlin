@@ -23,6 +23,7 @@ import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
 import net.dontdrinkandroot.acpagent.llm.ProviderPreferences
 import net.dontdrinkandroot.acpagent.llm.models.FunctionTool
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.ToolMedia
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import java.nio.file.Files
 import kotlin.test.*
@@ -344,5 +345,30 @@ class AgentSessionCompactionTest {
 
         assertEquals(2, completer.requests.size, "the first chunk was summarized before the cancel")
         assertTrue(store.list().isEmpty(), "a cancelled folded compaction writes no compaction state")
+    }
+
+    @Test
+    fun `the compact reply reports the estimate with the media fixed cost`() = runBlocking {
+        val history = listOf(
+            userMessage("p".repeat(2_000)),
+            functionCall("call_1", "read_image", "{}"),
+            HistoryItem.ToolOutput(
+                "call_1",
+                "Image /x.png: 10x10",
+                media = listOf(ToolMedia.Image("A".repeat(400_000), "image/png")),
+            ),
+            userMessage("tail"),
+        )
+        val completer = ControlledCompleter(mutableListOf<ResponseScript>({ textResponse("Short summary.") }))
+        val session = session(llm = completer, restored = recordWith(history))
+
+        val events = session.prompt(listOf(ContentBlock.Text("/compact"))).toList()
+
+        assertEndTurn(events)
+        val reply = agentTexts(events).single()
+        val tokensBefore = estimateViewTokens(compactionViewWire(history, null))
+        assertTrue(tokensBefore >= IMAGE_PART_TOKEN_COST)
+        assertTrue(tokensBefore < 5_000, "the image counts its fixed cost, not its 400k base64 chars ($tokensBefore)")
+        assertTrue(reply.contains("Estimated model view: $tokensBefore →"), reply)
     }
 }

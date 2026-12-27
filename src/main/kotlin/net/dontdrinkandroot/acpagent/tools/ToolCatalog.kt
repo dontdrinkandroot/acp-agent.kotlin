@@ -8,6 +8,8 @@ package net.dontdrinkandroot.acpagent.tools
  */
 internal fun localTools(): List<AgentTool> = listOf(
     ReadFileTool(),
+    ReadImageTool(),
+    ReadPdfTool(),
     WriteFileTool(),
     EditFileTool(),
     MoveFileTool(),

@@ -51,13 +51,19 @@ the tier check as a whole.
 - **THEN** the call asks for permission
 
 ### Requirement: The readable and writable tiers grant prompt-free access
-The read-only path tools (`read_file`, `list_dir`, `glob`, `grep`) SHALL run without asking
-when all targets lie inside the readable or writable tier. The mutating path tools SHALL run
-without asking when all targets lie inside the writable tier. A configured directory that was
-warned about and ignored SHALL NOT count as a tier.
+
+The read-only path tools (`read_file`, `list_dir`, `glob`, `grep`, `read_image`, `read_pdf`)
+SHALL run without asking when all targets lie inside the readable or writable tier. The
+mutating path tools SHALL run without asking when all targets lie inside the writable tier. A
+configured directory that was warned about and ignored SHALL NOT count as a tier.
 
 #### Scenario: A read under the readable tier
 - **WHEN** `grep` is called for a path under a configured readable directory
+- **THEN** it runs without a permission request
+
+#### Scenario: A media read under the readable tier
+
+- **WHEN** `read_image` or `read_pdf` is called for a path under a configured readable directory
 - **THEN** it runs without a permission request
 
 #### Scenario: A write under the readable tier still asks

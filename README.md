@@ -36,6 +36,18 @@ edits your project, runs commands, and talks to LLMs via
   and non-public hosts (private ranges, loopback, CGNAT, IPv6 unique-local,
   multicast, ...) are blocked unless you opt in with
   `"tools": {"webFetch": {"allowPrivate": true}}`.
+- **Media tools** — `read_image` (PNG, JPEG, GIF, WebP by content, never by extension) and
+  `read_pdf` read a local file under the file tools' path policy and hand it to the model
+  as multimodal tool content (`input_image`/`input_file` parts beside the result text).
+  Images fit a 2-megapixel area budget with a 2,000-pixel edge cap; extreme aspect ratios
+  are tiled at full resolution (at most 8 tiles) instead of being squashed, and no image
+  exceeds 5 MiB of base64. A PDF goes natively to a file-capable model — the request then
+  pins OpenRouter's `native` PDF engine, so it can never be routed through OCR — or as
+  locally rasterised page images (144 dpi, at most 5 pages per call, a `pages` selection
+  such as `1-3,5`) to an image-only model. A model with neither modality is refused: there
+  is no OCR and no text-extraction fallback. A media result shows image blocks (a native
+  PDF a resource link, never its bytes), bounded to a 4 MiB display budget, and
+  `session/load` replays tool media and prompt images.
 - **Run configurations** — project-defined commands in `.ddr-acp-agent/run.json` (also surfaced to the
   model as `run` tool configs) execute prompt-free in build and bash mode, and in plan mode when
   non-mutating; an optional `"mutating": true` flag marks a configuration as plan-unavailable (refused in plan mode
@@ -326,7 +338,9 @@ retains more than that - in a dedicated summarize request (same model, no tools)
 and reports how many items were summarized, how many stay verbatim and the
 estimated model-view size before and after, followed by the full summary. The
 recent tail stays verbatim; the summary enters the model's view as one user
-message.
+message. Media parts count at a fixed cost in the estimate (2,000 tokens per image,
+8,000 per PDF) instead of their base64 length, and the summarize request carries
+placeholders in their place, never the media itself.
 
 The full conversation stays in the session record and still replays on
 `session/load`, so a compaction never loses history. A repeated `/compact`
@@ -354,7 +368,8 @@ its path.
 ### Directory permissions
 
 The session working directory is implicitly readable **and** writable.
-Additionally, `readableDirectories` covers the read-only path tools (`read_file`/`list_dir`/`glob`/`grep`) and
+Additionally, `readableDirectories` covers the read-only path tools (`read_file`/`read_image`/`read_pdf`/`list_dir`/
+`glob`/`grep`) and
 `writableDirectories` covers the
 mutating ones (`write_file`/`edit_file`/`move_*`/`delete_*`, also readable).
 Paths outside the cwd and outside every list follow `unlistedPaths`: `prompt`

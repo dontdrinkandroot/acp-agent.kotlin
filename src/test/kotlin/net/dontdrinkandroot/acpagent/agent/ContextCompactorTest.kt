@@ -10,11 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
-import net.dontdrinkandroot.acpagent.llm.ChatCompleter
-import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
-import net.dontdrinkandroot.acpagent.llm.ProviderPreferences
+import net.dontdrinkandroot.acpagent.llm.*
 import net.dontdrinkandroot.acpagent.llm.models.FunctionTool
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.ToolMedia
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import kotlin.test.*
 
@@ -99,6 +98,7 @@ private fun incompleteEvents(): List<JsonObject> = listOf(
  * The summarize request and the chunked fold through the [ChatCompleter] seam:
  * dedicated prompt, no tools, plan carrying, abort rules and fold ordering.
  */
+@Pins("context-compaction", "Media in the summarized range is replaced by placeholders")
 @Pins("context-compaction", "The summarize request is a dedicated, tool-less model call")
 @Pins("context-compaction", "An oversized range is folded in chunks")
 @Pins("context-compaction", "A failed or inflated summary leaves the previous state unchanged")
@@ -429,5 +429,71 @@ class ContextCompactorTest {
         assertTrue(completer.requests.isEmpty(), "no summarize call is made")
         assertEquals("previous summary", state.compactionInput().active?.summary)
         assertEquals(2, state.compactionInput().active?.boundary)
+    }
+
+    @Test
+    fun `the summarize request replaces media with placeholders and carries no media part`() = runBlocking {
+        val largeImage = ToolMedia.Image("A".repeat(200_000), "image/png")
+        val state = stateWith(
+            listOf(
+                HistoryItem.ToolOutput("call_1", "Image /x.png: 10x10", media = listOf(largeImage)),
+                userMessage("tail"),
+            )
+        )
+        val completer = RecordingCompleter(Script.Events(summaryEvents("Short summary.")))
+
+        val outcome = compactorWithModel(completer, state, modelWithContext(2_000)).compact()
+
+        assertIs<CompactionOutcome.Success>(outcome)
+        val request = completer.requests.single()
+        assertTrue(
+            request.none { item -> item.contentParts().any { it.isMediaPart() } },
+            "the summarize request carries no image or file part",
+        )
+        val requestText = request.flatMap { it.contentParts() }
+            .mapNotNull { it.stringMember("text") }
+            .joinToString("\n")
+        assertTrue(requestText.contains("(image omitted)"), requestText)
+        assertTrue(requestText.contains("Image /x.png: 10x10"), "the item text around the placeholder stays")
+        assertFalse(requestText.contains("A".repeat(100)), "the base64 payload is not part of the summarize input")
+    }
+
+    @Test
+    fun `a large image does not make an item too large to summarize`() = runBlocking {
+        val largeImage = ToolMedia.Image("A".repeat(200_000), "image/png")
+        val state = stateWith(
+            listOf(
+                HistoryItem.ToolOutput("call_1", "Image /x.png: 10x10", media = listOf(largeImage)),
+                userMessage("tail"),
+            )
+        )
+        // The raw item (200k chars) alone exceeds the chunk budget of a 2,000-token model;
+        // the placeholder-substituted view fits.
+        val completer = RecordingCompleter(Script.Events(summaryEvents("Short summary.")))
+
+        val outcome = compactorWithModel(completer, state, modelWithContext(2_000)).compact()
+
+        assertIs<CompactionOutcome.Success>(outcome)
+        assertEquals(1, state.compactionInput().active?.boundary)
+    }
+
+    @Test
+    fun `the summary comparison counts the replaced media at its fixed cost`() = runBlocking {
+        val largeImage = ToolMedia.Image("A".repeat(200_000), "image/png")
+        val state = stateWith(
+            listOf(
+                HistoryItem.ToolOutput("call_1", "image", media = listOf(largeImage)),
+                userMessage("tail"),
+            )
+        )
+        // 9,000 summary characters (~2,300 tokens) are far below the base64 range in raw
+        // characters but above the range's fixed-cost estimate (~2,020 tokens).
+        val completer = RecordingCompleter(Script.Events(summaryEvents("z".repeat(9_000))))
+
+        val outcome = compactorWithModel(completer, state, modelWithContext(2_000)).compact()
+
+        val failure = assertIs<CompactionOutcome.Failed>(outcome)
+        assertTrue(failure.reason.contains("not smaller"), failure.reason)
+        assertEquals(null, state.compactionInput().active)
     }
 }

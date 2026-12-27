@@ -15,10 +15,7 @@ import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.*
 import java.nio.file.Files
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 /** Collects emitted events for assertions. */
 private class RecordingEmitter : FlowCollector<Event> {
@@ -623,5 +620,125 @@ class ToolCallExecutorTest {
 
         assertEquals(2, denyingClient.requests.size, "the repeated call must ask for permission again")
         assertEquals(0, tool.executedCount, "both calls were denied, so neither executed")
+    }
+
+    @Test
+    fun `a media result carries its image blocks on the completed update and in the history`() = runBlocking {
+        val tool = object : RecordingTool("snapshot", false) {
+            override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+                ToolResult("Image /project/x.png: 10x10", media = listOf(ToolMedia.Image("AAAA", "image/png")))
+        }
+        val registry = ToolRegistry().apply { register(tool) }
+        val state = state()
+        val executor = ToolCallExecutor(registry, state)
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "snapshot", "{}"))
+
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.COMPLETED, update.status)
+        val contents = update.content.orEmpty().filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals("Image /project/x.png: 10x10", (contents[0] as ContentBlock.Text).text)
+        val image = contents[1] as ContentBlock.Image
+        assertEquals("AAAA", image.data)
+        assertEquals("image/png", image.mimeType)
+        assertEquals(
+            "Image /project/x.png: 10x10",
+            (update.rawOutput as kotlinx.serialization.json.JsonPrimitive).content
+        )
+        val history = state.historySnapshot.last() as HistoryItem.ToolOutput
+        assertEquals(listOf<ToolMedia>(ToolMedia.Image("AAAA", "image/png")), history.media)
+    }
+
+    @Test
+    fun `a natively delivered pdf carries a resource link and no file bytes`() = runBlocking {
+        val tool = object : RecordingTool("read_pdf", false) {
+            override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+                ToolResult(
+                    "PDF /project/doc.pdf: 1 page(s)",
+                    media = listOf(ToolMedia.File("/project/doc.pdf", "application/pdf", "AAAA")),
+                )
+        }
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "read_pdf", "{}"))
+
+        val contents = toolCallUpdates(emitter).single().content.orEmpty()
+            .filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals(2, contents.size, "text plus the link, never the base64 bytes")
+        val link = contents[1] as ContentBlock.ResourceLink
+        assertEquals("doc.pdf", link.name)
+        assertEquals("file:///project/doc.pdf", link.uri)
+        assertEquals("application/pdf", link.mimeType)
+    }
+
+    @Test
+    fun `images stay within the display budget and the omitted count is named`() = runBlocking {
+        val threeMiB = "A".repeat(3 shl 20)
+        val tool = object : RecordingTool("snapshot", false) {
+            override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult =
+                ToolResult(
+                    "two frames",
+                    media = listOf(
+                        ToolMedia.Image(threeMiB, "image/png"),
+                        ToolMedia.Image(threeMiB, "image/png"),
+                    ),
+                )
+        }
+        val registry = ToolRegistry().apply { register(tool) }
+        val state = state()
+        val executor = ToolCallExecutor(registry, state)
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "snapshot", "{}"))
+
+        val contents = toolCallUpdates(emitter).single().content.orEmpty()
+            .filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals(3, contents.size, "text, the fitting image and the omission note")
+        assertIs<ContentBlock.Text>(contents[0])
+        assertIs<ContentBlock.Image>(contents[1])
+        val note = contents[2] as ContentBlock.Text
+        assertEquals("1 further image(s) not shown: display budget exceeded", note.text)
+        assertEquals(
+            2,
+            (state.historySnapshot.last() as HistoryItem.ToolOutput).media.size,
+            "the model channel and the record keep both images",
+        )
+    }
+
+    @Test
+    fun `a changed image resets the repeat guard`() = runBlocking {
+        var frames = 0
+        val tool = object : RecordingTool("snapshot", false) {
+            override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+                super.execute(arguments, context)
+                frames++
+                val pixels = if (frames == 1) "AAAA" else "BBBB"
+                return ToolResult("frame", media = listOf(ToolMedia.Image(pixels, "image/png")))
+            }
+        }
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "snapshot", "{}"))
+        execute(executor, emitter, StreamToolCall("call_2", "snapshot", "{}"))
+        execute(executor, emitter, StreamToolCall("call_3", "snapshot", "{}"))
+        execute(executor, emitter, StreamToolCall("call_4", "snapshot", "{}"))
+
+        assertEquals(
+            3,
+            tool.executedCount,
+            "the same text with different pixels is a changed result: the streak resets and the third call executes",
+        )
+        val refused = toolCallUpdates(emitter).last()
+        assertEquals(
+            ToolCallStatus.FAILED,
+            refused.status,
+            "after two identical BB.. frames the fourth call is refused"
+        )
+        assertEquals("Repeated tool call", refused.title)
     }
 }

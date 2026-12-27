@@ -100,6 +100,8 @@ dependencies {
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.encoding)
     implementation(libs.jsoup)
+    implementation(libs.pdfbox)
+    implementation(libs.imageio.webp)
     implementation(libs.kotlinx.io.core)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)

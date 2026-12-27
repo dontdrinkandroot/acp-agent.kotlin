@@ -69,13 +69,22 @@ internal class ContextCompactor(
         }
 
         val rangeWire = input.history.subList(activeBoundary, boundary).map { it.toWire() }
-        val prefixChars = LongArray(rangeWire.size + 1)
-        rangeWire.forEachIndexed { index, wire -> prefixChars[index + 1] = prefixChars[index] + encodedChars(wire) }
+        // Chunking measures the placeholder-substituted view: an item whose base64 media
+        // exceeds any chunk budget is still summarized instead of being refused as too
+        // large, and the summarize request never carries media.
+        val chunkWire = rangeWire.map { it.replaceMediaWithPlaceholders() }
+        val prefixChars = LongArray(chunkWire.size + 1)
+        chunkWire.forEachIndexed { index, wire -> prefixChars[index + 1] = prefixChars[index] + encodedChars(wire) }
+        val prefixTokens = LongArray(rangeWire.size + 1)
+        rangeWire.forEachIndexed { index, wire -> prefixTokens[index + 1] = prefixTokens[index] + estimateTokens(wire) }
         val cuts = safeCuts(rangeWire)
 
         var start = 0
         var previousSummary = input.active?.summary
-        while (start < rangeWire.size) {
+        var previousSummaryTokens = previousSummary
+            ?.let { estimateTokens(compactionSummaryMessage(it).toWire()).toLong() }
+            ?: 0L
+        while (start < chunkWire.size) {
             val previousSummaryChars =
                 previousSummary?.let { encodedChars(compactionSummaryMessage(it).toWire()).toLong() } ?: 0L
             val availableChars = chunkBudgetChars - previousSummaryChars
@@ -86,8 +95,8 @@ internal class ContextCompactor(
             if (end < 0) {
                 return CompactionOutcome.Failed("a single history item is too large to summarize within the model's context window")
             }
-            val chunk = rangeWire.subList(start, end)
-            val replacedChars = previousSummaryChars + (prefixChars[end] - prefixChars[start])
+            val chunk = chunkWire.subList(start, end)
+            val replacedTokens = previousSummaryTokens + (prefixTokens[end] - prefixTokens[start])
             val summarized = summarizeOnce(chunk, previousSummary, systemWire, instructionWire, model)
             val summary = when (summarized) {
                 is SummarizeResult.Ok -> summarized.text.trim()
@@ -96,11 +105,14 @@ internal class ContextCompactor(
             if (summary.isEmpty()) {
                 return CompactionOutcome.Failed("the summarizer returned an empty reply")
             }
-            val summaryChars = encodedChars(compactionSummaryMessage(summary).toWire()).toLong()
-            if (summaryChars >= replacedChars) {
+            // The comparison counts the replaced media at its fixed cost (estimated tokens),
+            // not the base64 length it carried.
+            val summaryTokens = estimateTokens(compactionSummaryMessage(summary).toWire()).toLong()
+            if (summaryTokens >= replacedTokens) {
                 return CompactionOutcome.Failed("the summary is not smaller than the range it replaced")
             }
             previousSummary = summary
+            previousSummaryTokens = summaryTokens
             start = end
         }
 

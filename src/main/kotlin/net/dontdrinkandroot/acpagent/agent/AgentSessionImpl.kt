@@ -20,9 +20,7 @@ import kotlinx.serialization.json.JsonElement
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.DEFAULT_PROFILE_NAME
-import net.dontdrinkandroot.acpagent.llm.ChatCompleter
-import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
-import net.dontdrinkandroot.acpagent.llm.forModel
+import net.dontdrinkandroot.acpagent.llm.*
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderOption
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderRouting
 import net.dontdrinkandroot.acpagent.tools.*
@@ -400,7 +398,7 @@ internal class AgentSessionImpl(
         )
         val userParts = contentBlocksToInputParts(
             blocks = content,
-            modelSupportsImage = modelInfo()?.architecture?.inputModalities?.contains("image") == true,
+            capabilities = ModelCapabilities.of(modelInfo()),
         )
         // The single writer of mode status messages: before the user message
         // is appended, state the mode iff it changed since the last indicated
@@ -432,6 +430,7 @@ internal class AgentSessionImpl(
             agentsMdBudget = config.agentsMdBudget,
             modeStatusText = { state.modeStatusTextForCurrent() },
             mode = mode,
+            modelCapabilities = { ModelCapabilities.of(modelInfo()) },
         )
 
         state.mode.setPromptActive(true)

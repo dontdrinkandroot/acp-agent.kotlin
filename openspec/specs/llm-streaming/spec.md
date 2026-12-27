@@ -64,9 +64,10 @@ model error carrying the provider's message, as SHALL an HTTP error status.
 
 ### Requirement: The request shape is a closed contract
 Model requests SHALL carry the model, the input items, the offered tools (omitted when there
-are none), the reasoning effort (omitted when off) and the provider preferences (omitted when
-absent). They SHALL NOT carry `temperature`, `max_output_tokens`, `store`,
-`previous_response_id`, `include` or `reasoning.context`.
+are none), the reasoning effort (omitted when off), the provider preferences (omitted when
+absent) and one `file-parser` plugin pinned to the `native` PDF engine - present only when the
+input carries an `input_file`. They SHALL NOT carry `temperature`, `max_output_tokens`,
+`store`, `previous_response_id`, `include` or `reasoning.context`.
 
 #### Scenario: A request carries only the agreed fields
 - **WHEN** a model request is sent
@@ -75,6 +76,21 @@ absent). They SHALL NOT carry `temperature`, `max_output_tokens`, `store`,
 #### Scenario: No tools means no tools member
 - **WHEN** the request is built for a text-only synthesis pass
 - **THEN** the body carries no `tools` member
+
+#### Scenario: An input file pins the native PDF engine
+
+- **WHEN** the request input carries an `input_file` part
+- **THEN** the body carries `plugins` with exactly one `file-parser` entry whose PDF engine is `native`
+
+#### Scenario: No input file means no plugins member
+
+- **WHEN** the request input carries text and images only
+- **THEN** the body carries no `plugins` member
+
+#### Scenario: No other PDF engine is ever named
+
+- **WHEN** a request is built with an `input_file`
+- **THEN** its plugin names `native` only - never `mistral-ocr`, `cloudflare-ai` or `pdf-text`
 
 ### Requirement: Requests identify the application
 Every model request SHALL carry the application attribution headers and the API key as a

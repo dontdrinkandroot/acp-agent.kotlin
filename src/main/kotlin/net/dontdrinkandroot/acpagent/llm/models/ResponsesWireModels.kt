@@ -4,6 +4,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import net.dontdrinkandroot.acpagent.llm.ProviderPreferences
 
@@ -52,12 +53,14 @@ public class InputMessage(
 /**
  * A tool result item the agent constructs. Only `type`, `call_id` and
  * `output` are required; `id` is optional on replay (the docs state it can be
- * omitted).
+ * omitted). `output` is a plain string for a text-only result or an array of
+ * input content parts (`input_text` + `input_image`/`input_file`) when the
+ * result carries media.
  */
 @Serializable
 public class FunctionCallOutput(
     public val callId: String,
-    public val output: String,
+    public val output: JsonElement,
     public val id: String? = null,
 ) {
     public val type: String = "function_call_output"
@@ -86,6 +89,15 @@ public sealed interface ResponseContentPart {
     @Serializable
     @SerialName("input_image")
     public class InputImage(public val imageUrl: String) : ResponseContentPart
+
+    /**
+     * A file part carried natively to the model. `filename` is the resolved local path
+     * (its basename is the display name, so a replay rebuilds the resource link);
+     * `fileData` is the `data:<mime>;base64,...` URI.
+     */
+    @Serializable
+    @SerialName("input_file")
+    public class InputFile(public val filename: String, public val fileData: String) : ResponseContentPart
 }
 
 /**
@@ -131,6 +143,23 @@ public class ResponsesRequest(
     public val stream: Boolean = true,
     public val reasoning: ReasoningRequest? = null,
     public val provider: ProviderPreferences? = null,
+    public val plugins: List<FileParserPlugin>? = null,
+)
+
+/**
+ * The OpenRouter plugin entry that pins a request's PDF engine. Sent (exactly once)
+ * only when the input carries an `input_file` part: OpenRouter otherwise picks the
+ * paid `mistral-ocr` parser for a model without the `file` flag.
+ */
+@Serializable
+public class FileParserPlugin(
+    public val id: String = "file-parser",
+    public val pdf: FileParserPdf = FileParserPdf(),
+)
+
+@Serializable
+public class FileParserPdf(
+    public val engine: String = "native",
 )
 
 /** The `usage` object of the response (input/output naming, not prompt/completion). */

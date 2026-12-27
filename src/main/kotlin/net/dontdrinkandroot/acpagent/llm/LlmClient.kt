@@ -124,6 +124,7 @@ public class LlmClient(
                 tools = tools.ifEmpty { null },
                 reasoning = reasoning?.takeIf { it.isNotBlank() }?.let { ReasoningRequest(it) },
                 provider = provider,
+                plugins = fileParserPluginsFor(input),
             ),
         )
         client.preparePost(RESPONSES_PATH) {

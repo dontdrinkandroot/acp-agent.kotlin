@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import net.dontdrinkandroot.acpagent.tools.*
+import java.security.MessageDigest
 
 private val logger = KotlinLogging.logger {}
 
@@ -199,9 +200,9 @@ internal class ToolCallExecutor(
                 )
             )
         )
-        state.appendToolResult(call.id, result.text, result.isError)
+        state.appendToolResult(call.id, result.text, result.isError, result.media)
         state.persist()
-        val outcome = RepeatOutcome(result.isError, result.text)
+        val outcome = RepeatOutcome(result.isError, result.text, mediaDigest(result.media))
         lastExecution = if (last != null && last.signature == signature && last.outcome == outcome) {
             last.copy(identicalResultStreak = last.identicalResultStreak + 1)
         } else {
@@ -303,6 +304,7 @@ internal class ToolCallExecutor(
 
     private fun toolCallContent(result: ToolResult): List<ToolCallContent> = buildList {
         add(ToolCallContent.Content(ContentBlock.Text(result.text)))
+        mediaDisplayBlocks(result.media).forEach { add(ToolCallContent.Content(it)) }
         result.diffs.forEach { add(ToolCallContent.Diff(it.path, it.newText, it.oldText)) }
     }
 
@@ -332,12 +334,18 @@ internal class ToolCallExecutor(
     )
 
     /**
-     * The model-visible result the repeat guard compares: the error flag plus
-     * the result text (what lands in the history). The client-facing diff is
+     * The model-visible result the repeat guard compares: the error flag, the
+     * result text and a digest over the delivered media (media type plus a
+     * SHA-256 of the base64 data per item) - two screenshots with the same text
+     * but different pixels are not "identical". The client-facing diff is
      * excluded - it varies with pre-existing file content even when the
      * model-visible result is identical.
      */
-    private data class RepeatOutcome(val isError: Boolean, val text: String)
+    private data class RepeatOutcome(
+        val isError: Boolean,
+        val text: String,
+        val mediaDigest: List<String> = emptyList(),
+    )
 
     /**
      * The repeat guard's comparison key: the tool name plus the raw argument
@@ -345,6 +353,16 @@ internal class ToolCallExecutor(
      * both parts are byte-identical.
      */
     private data class RepeatSignature(val toolName: String, val rawArguments: String)
+}
+
+/** The repeat guard's digest over the delivered media: media type plus SHA-256 of the data, in order. */
+private fun mediaDigest(media: List<ToolMedia>): List<String> {
+    if (media.isEmpty()) return emptyList()
+    val digest = MessageDigest.getInstance("SHA-256")
+    return media.map { item ->
+        val hash = digest.digest(item.data.toByteArray()).joinToString("") { "%02x".format(it) }
+        "${item.mimeType}:$hash"
+    }
 }
 
 /**

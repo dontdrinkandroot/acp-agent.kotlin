@@ -22,9 +22,10 @@ block SHALL continue as a new part after it.
 
 ### Requirement: Image blocks are forwarded only to image-capable models
 An image block SHALL be forwarded as a base64 data URI when the selected model lists image
-input among its modalities, using `image/png` when the block carries no mime type. Otherwise
-it SHALL degrade to a text placeholder stating that the selected model does not support image
-input.
+input among its modalities, using `image/png` when the block carries no mime type. A recognised
+raster image (PNG, JPEG, GIF, WebP by magic bytes) SHALL pass through the image normalisation;
+other or undecodable data SHALL be forwarded unchanged. Otherwise the block SHALL degrade to a
+text placeholder stating that the selected model does not support image input.
 
 #### Scenario: Image to an image model
 - **WHEN** the prompt carries an image block and the model supports image input
@@ -38,17 +39,56 @@ input.
 - **WHEN** the selected model does not list image input
 - **THEN** the block becomes a text placeholder naming the omission, so the model knows content was dropped
 
+#### Scenario: An oversized prompt image is normalised
+
+- **WHEN** the prompt carries a 1000x5000 PNG and the model lists image input
+- **THEN** the request carries the normalised tiles and the dimensions/tile hint, not the original image
+
+#### Scenario: Unrecognised image data is forwarded unchanged
+
+- **WHEN** the prompt image data lacks a recognised raster signature
+- **THEN** the request carries the data URI unchanged
+
 ### Requirement: Embedded resources are inlined, binary and audio content degrade
-A text resource block SHALL be inlined as `Resource <uri>:\n<text>`. A blob resource SHALL
-become a placeholder naming the omitted binary content, and an audio block SHALL become a
-placeholder stating that audio is not supported.
+
+A text resource block SHALL be inlined as `Resource <uri>:\n<text>`. A PDF blob resource SHALL
+follow the media gate: an `input_file` part when the model lists file input, locally
+rasterised page images (first 5 pages) when it lists only image input, otherwise a placeholder
+naming the omitted content. Any other blob resource SHALL become a placeholder naming the
+omitted content, and an audio block a placeholder stating that audio is not supported.
 
 #### Scenario: Text resource inlined
 - **WHEN** the prompt carries a text resource block
 - **THEN** the request carries the resource URI followed by its full text
 
 #### Scenario: Binary resource placeholder
-- **WHEN** the prompt carries a blob resource
+
+- **WHEN** the prompt carries a non-PDF blob resource
+- **THEN** the request carries a placeholder naming the URI, not the bytes
+
+#### Scenario: A PDF blob to a file-capable model
+
+- **WHEN** the prompt carries an `application/pdf` blob resource and the model lists file input
+- **THEN** the request carries an `input_file` part with a file name and the data URI
+
+#### Scenario: The file name names the blob source
+
+- **WHEN** the request carries a PDF blob as an `input_file` part
+- **THEN** `filename` carries the blob URI's path, so a replay rebuilds the resource link
+
+#### Scenario: A PDF blob to an image-only model
+
+- **WHEN** the prompt carries an `application/pdf` blob resource and the model lists image input only
+- **THEN** the pages are rasterised locally and carried as image parts through the image normalisation
+
+#### Scenario: A PDF blob over the page cap
+
+- **WHEN** the prompt carries a 20-page `application/pdf` blob and the model lists image input only
+- **THEN** the first 5 pages are rasterised and the text names the page count and the omitted pages 6-20
+
+#### Scenario: A PDF blob to a text-only model
+
+- **WHEN** the prompt carries an `application/pdf` blob resource and the model lists neither modality
 - **THEN** the request carries a placeholder naming the URI, not the bytes
 
 #### Scenario: Audio placeholder
@@ -74,3 +114,14 @@ A prompt that yields no content part at all SHALL be represented to the model as
 #### Scenario: Empty prompt
 - **WHEN** the client sends a prompt whose blocks produce no part
 - **THEN** the request carries `(empty message)`
+
+### Requirement: An unusable PDF blob degrades to a placeholder
+
+A PDF blob resource that cannot be delivered - unreadable, encrypted or over the media cap -
+SHALL degrade to a placeholder naming the URI and the cause instead of failing the prompt.
+Other blob types SHALL keep their existing placeholder.
+
+#### Scenario: An undeliverable PDF blob becomes a placeholder
+
+- **WHEN** the prompt carries a PDF blob that is corrupt, encrypted or over the media cap
+- **THEN** the request carries a placeholder naming the URI and the cause, not the bytes and not a failed prompt

@@ -1,15 +1,17 @@
 package net.dontdrinkandroot.acpagent.agent
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import com.agentclientprotocol.model.*
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart.*
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.ToolMedia
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import net.dontdrinkandroot.acpagent.tools.WriteFileTool
-import com.agentclientprotocol.model.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Pins the `session/load` replay mapping ([buildReplayUpdates]): tool results
@@ -52,9 +54,9 @@ class ReplayHistoryTest {
 
     @Test
     fun `an item kept verbatim by the lossless parse replays like its typed counterpart`() {
-        // A prompt with an image part is not re-typed (the typed model drops the
-        // image), so it arrives as HistoryItem.Captured - replay must still show
-        // the user text, purely from the item's meaning.
+        // Replay is driven by the item's meaning through the shared content-part
+        // walker, so the prompt's text and its image both replay whichever variant
+        // the lossless parse kept.
         val imagePrompt = historyItemFromWire(
             buildJsonObject {
                 put("type", "message")
@@ -89,7 +91,13 @@ class ReplayHistoryTest {
         assertEquals(
             listOf("look at this"),
             updates.filterIsInstance<SessionUpdate.UserMessageChunk>()
-                .map { (it.content as ContentBlock.Text).text },
+                .mapNotNull { (it.content as? ContentBlock.Text)?.text },
+        )
+        assertEquals(
+            listOf("AAAA"),
+            updates.filterIsInstance<SessionUpdate.UserMessageChunk>()
+                .mapNotNull { (it.content as? ContentBlock.Image)?.data },
+            "the prompt image replays as an image block",
         )
         val result = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>().single()
         assertEquals(ToolCallId("call_1"), result.toolCallId, "the captured result still pairs and replays")
@@ -188,5 +196,103 @@ class ReplayHistoryTest {
             }
         }
         assertEquals(2, chunks.size, "both text chunks replay as message chunks carrying a messageId")
+    }
+
+    @Test
+    fun `a media tool result replays with its image block`() {
+        val output = HistoryItem.ToolOutput(
+            callId = "call_1",
+            output = "Image /x.png: 10x10",
+            media = listOf(ToolMedia.Image("AAAA", "image/png")),
+        )
+        val updates = updates(
+            listOf(functionCall("call_1", "read_image", "{}"), output),
+            toolOutcomes = mapOf("call_1" to TOOL_OUTCOME_COMPLETED),
+        )
+
+        val content = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>().single().content.orEmpty()
+            .filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals("Image /x.png: 10x10", (content[0] as ContentBlock.Text).text)
+        val image = content[1] as ContentBlock.Image
+        assertEquals("AAAA", image.data)
+        assertEquals("image/png", image.mimeType)
+    }
+
+    @Test
+    fun `a natively delivered pdf result replays as a resource link`() {
+        val output = HistoryItem.ToolOutput(
+            callId = "call_1",
+            output = "PDF /docs/spec.pdf: 1 page(s)",
+            media = listOf(ToolMedia.File("/docs/spec.pdf", "application/pdf", "AAAA")),
+        )
+        val updates = updates(
+            listOf(functionCall("call_1", "read_pdf", "{}"), output),
+            toolOutcomes = mapOf("call_1" to TOOL_OUTCOME_COMPLETED),
+        )
+
+        val content = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>().single().content.orEmpty()
+            .filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals(2, content.size, "text plus the link, never the file bytes")
+        val link = content[1] as ContentBlock.ResourceLink
+        assertEquals("spec.pdf", link.name)
+        assertEquals("file:///docs/spec.pdf", link.uri)
+        assertEquals("application/pdf", link.mimeType)
+    }
+
+    @Test
+    fun `a prompt image replays with its image block sharing one message id`() {
+        val prompt = HistoryItem.UserMessage(
+            listOf(InputText("look"), InputImage("data:image/png;base64,AAAA"))
+        )
+        val chunks = updates(listOf(prompt)).filterIsInstance<SessionUpdate.UserMessageChunk>()
+
+        assertEquals(2, chunks.size, "text and image chunk")
+        assertEquals("look", (chunks[0].content as ContentBlock.Text).text)
+        assertEquals("AAAA", (chunks[1].content as ContentBlock.Image).data)
+        assertEquals(1, chunks.map { it.messageId }.distinct().size, "one message id across the chunks")
+    }
+
+    @Test
+    fun `a prompt pdf replays as a resource link`() {
+        val prompt = HistoryItem.UserMessage(
+            listOf(
+                InputText("read"),
+                InputFile("/docs/spec.pdf", "data:application/pdf;base64,AAAA"),
+            )
+        )
+        val chunks = updates(listOf(prompt)).filterIsInstance<SessionUpdate.UserMessageChunk>()
+
+        assertEquals(2, chunks.size)
+        assertEquals("read", (chunks[0].content as ContentBlock.Text).text)
+        val link = chunks[1].content as ContentBlock.ResourceLink
+        assertEquals("spec.pdf", link.name)
+        assertEquals("file:///docs/spec.pdf", link.uri)
+        assertEquals("application/pdf", link.mimeType)
+    }
+
+    @Test
+    fun `an image over the display budget is omitted with a count note`() {
+        val threeMiB = "A".repeat(3 shl 20)
+        val output = HistoryItem.ToolOutput(
+            callId = "call_1",
+            output = "two frames",
+            media = listOf(
+                ToolMedia.Image(threeMiB, "image/png"),
+                ToolMedia.Image(threeMiB, "image/png"),
+            ),
+        )
+        val updates = updates(
+            listOf(functionCall("call_1", "read_image", "{}"), output),
+            toolOutcomes = mapOf("call_1" to TOOL_OUTCOME_COMPLETED),
+        )
+
+        val content = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>().single().content.orEmpty()
+            .filterIsInstance<ToolCallContent.Content>().map { it.content }
+        assertEquals(3, content.size, "text, the fitting image and the count note")
+        assertTrue(content[1] is ContentBlock.Image)
+        assertEquals(
+            "1 further image(s) not shown: display budget exceeded",
+            (content[2] as ContentBlock.Text).text,
+        )
     }
 }

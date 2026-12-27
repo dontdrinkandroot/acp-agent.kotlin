@@ -3,9 +3,12 @@ package net.dontdrinkandroot.acpagent.agent
 import com.github.f4b6a3.uuid.UuidCreator
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
+import net.dontdrinkandroot.acpagent.llm.dataUri
 import net.dontdrinkandroot.acpagent.llm.llmWireJson
 import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart
-import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart.InputText
+import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart.*
+import net.dontdrinkandroot.acpagent.llm.parseDataUri
+import net.dontdrinkandroot.acpagent.tools.ToolMedia
 
 /**
  * One entry of the conversation history, in the Responses dialect.
@@ -27,7 +30,11 @@ internal sealed interface HistoryItem {
 
     data class SystemMessage(val text: String) : HistoryItem
 
-    data class ToolOutput(val callId: String, val output: String) : HistoryItem
+    data class ToolOutput(
+        val callId: String,
+        val output: String,
+        val media: List<ToolMedia> = emptyList(),
+    ) : HistoryItem
 
     data class Captured(val raw: JsonObject) : HistoryItem
 }
@@ -51,7 +58,30 @@ internal fun HistoryItem.toWire(): JsonObject = when (this) {
     is HistoryItem.ToolOutput -> buildJsonObject {
         put("type", "function_call_output")
         put("call_id", callId)
-        put("output", output)
+        // The array form carries media; a text-only result stays the plain string,
+        // byte-identical to the text-only wire contract.
+        if (media.isEmpty()) {
+            put("output", output)
+        } else {
+            put("output", buildJsonArray {
+                add(llmWireJson.encodeToJsonElement(ResponseContentPart.serializer(), InputText(output)))
+                media.forEach { item ->
+                    add(
+                        when (item) {
+                            is ToolMedia.Image -> llmWireJson.encodeToJsonElement(
+                                ResponseContentPart.serializer(),
+                                InputImage(dataUri(item.mimeType, item.data)),
+                            )
+
+                            is ToolMedia.File -> llmWireJson.encodeToJsonElement(
+                                ResponseContentPart.serializer(),
+                                InputFile(item.filename, dataUri(item.mimeType, item.data)),
+                            )
+                        }
+                    )
+                }
+            })
+        }
     }
 
     is HistoryItem.Captured -> raw
@@ -121,27 +151,64 @@ internal fun historyItemFromWire(raw: JsonObject): HistoryItem = when (raw.strin
     }
 
     // `output` is a string or an array of content parts (multimodal tool
-    // outputs); only the string form is modeled, so an array stays captured.
-    "function_call_output" -> (raw["output"] as? JsonPrimitive)
-        ?.takeIf { it.isString }
-        ?.let {
-            HistoryItem.ToolOutput(
-                callId = raw.stringField("call_id").orEmpty(),
-                output = it.content,
-            ).retypedOrCaptured(raw)
-        }
-        ?: HistoryItem.Captured(raw)
+    // outputs); both forms are modeled, the array only when its parts re-encode
+    // identically (an unmodeled part stays captured).
+    "function_call_output" -> functionCallOutputFromWire(raw)
 
     else -> HistoryItem.Captured(raw)
+}
+
+private fun functionCallOutputFromWire(raw: JsonObject): HistoryItem {
+    val callId = raw.stringField("call_id").orEmpty()
+    val output = raw["output"]
+    if (output is JsonPrimitive && output.isString) {
+        return HistoryItem.ToolOutput(callId = callId, output = output.content).retypedOrCaptured(raw)
+    }
+    val parts = output as? JsonArray ?: return HistoryItem.Captured(raw)
+    val (text, media) = parseToolOutputParts(parts) ?: return HistoryItem.Captured(raw)
+    return HistoryItem.ToolOutput(callId = callId, output = text, media = media).retypedOrCaptured(raw)
+}
+
+/**
+ * Parses an array `function_call_output.output` into its leading text and its media
+ * list; null for any shape the typed model cannot reproduce (a missing leading text,
+ * a second text part, an unknown part type, an undecodable data URI).
+ */
+private fun parseToolOutputParts(parts: JsonArray): Pair<String, List<ToolMedia>>? {
+    var text: String? = null
+    val media = mutableListOf<ToolMedia>()
+    for (element in parts) {
+        val part = element as? JsonObject ?: return null
+        when (part.stringField("type")) {
+            "input_text" -> {
+                if (text != null) return null
+                text = part.stringField("text") ?: return null
+            }
+
+            "input_image" -> {
+                val payload = parseDataUri(part.stringField("image_url").orEmpty()) ?: return null
+                media += ToolMedia.Image(data = payload.data, mimeType = payload.mimeType)
+            }
+
+            "input_file" -> {
+                val filename = part.stringField("filename") ?: return null
+                val payload = parseDataUri(part.stringField("file_data").orEmpty()) ?: return null
+                media += ToolMedia.File(filename = filename, mimeType = payload.mimeType, data = payload.data)
+            }
+
+            else -> return null
+        }
+    }
+    return text?.let { it to media }
 }
 
 /**
  * The parse rule: re-type an item only if the typed value encodes back to the
  * very item it came from. Anything the typed model would lose (an unmodeled
- * member, a prompt image part, a multimodal `function_call_output.output`
- * array) fails the identity and stays [HistoryItem.Captured], so a restore can
- * never rewrite or drop wire data. `JsonObject` equality is order-insensitive,
- * so member order does not matter - only content does.
+ * member, an unmodeled content part, a multipart text output) fails the
+ * identity and stays [HistoryItem.Captured], so a restore can never rewrite or
+ * drop wire data. `JsonObject` equality is order-insensitive, so member order
+ * does not matter - only content does.
  */
 private fun HistoryItem.retypedOrCaptured(raw: JsonObject): HistoryItem =
     if (toWire() == raw) this else HistoryItem.Captured(raw)

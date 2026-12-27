@@ -17,20 +17,21 @@ JVM-only application in a single module (`kotlin("jvm")` + `application`). Main 
 version catalog `gradle/libs.versions.toml` (single source of truth; declared versions match
 what actually resolves).
 
-| Layer            | Dependency                                                                              | Version                      |
-|------------------|-----------------------------------------------------------------------------------------|------------------------------|
-| Kotlin / plugins | `kotlin("jvm")`, `kotlin("plugin.serialization")`, `application` (JDK 25, Gradle 9.8.2) | 2.4.21                       |
-| Dep update check | `io.github.ben-manes.versions` (project plugin via catalog; `dependencyUpdates`)        | 0.67.0                       |
-| ACP              | `com.agentclientprotocol:acp`                                                           | 0.36.0                       |
-| MCP              | `io.modelcontextprotocol:kotlin-sdk-client`                                             | 0.16.0                       |
-| HTTP             | ktor client (CIO engine), ktor-client-encoding (gzip/deflate for `web_fetch`)           | 3.6.1                        |
-| HTML parsing     | jsoup (HTML -> line-based text for `web_fetch`; zero runtime deps)                      | 1.23.2                       |
-| Coroutines       | kotlinx-coroutines-core                                                                 | 1.11.0 (declared + resolved) |
-| IO               | kotlinx-io-core                                                                         | 0.9.2                        |
-| JSON             | kotlinx-serialization-json                                                              | 1.12.0 (declared + resolved) |
-| LLM wire models  | owned (`llm/models/ResponsesWireModels.kt`, Responses API, no LLM framework)            | -                            |
-| UUIDv7 ids       | com.github.f4b6a3:uuid-creator (zero deps; `UuidCreator.getTimeOrderedEpoch()`)         | 6.1.1                        |
-| Logging          | kotlin-logging via slf4j-simple                                                         | 8.0.4 / 2.0.20               |
+| Layer            | Dependency                                                                                                                        | Version                      |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------|------------------------------|
+| Kotlin / plugins | `kotlin("jvm")`, `kotlin("plugin.serialization")`, `application` (JDK 25, Gradle 9.8.2)                                           | 2.4.21                       |
+| Dep update check | `io.github.ben-manes.versions` (project plugin via catalog; `dependencyUpdates`)                                                  | 0.67.0                       |
+| ACP              | `com.agentclientprotocol:acp`                                                                                                     | 0.36.0                       |
+| MCP              | `io.modelcontextprotocol:kotlin-sdk-client`                                                                                       | 0.16.0                       |
+| HTTP             | ktor client (CIO engine), ktor-client-encoding (gzip/deflate for `web_fetch`)                                                     | 3.6.1                        |
+| HTML parsing     | jsoup (HTML -> line-based text for `web_fetch`; zero runtime deps)                                                                | 1.23.2                       |
+| Media            | `org.apache.pdfbox:pdfbox` (PDF page rasterisation), `com.twelvemonkeys.imageio:imageio-webp` (WebP decode; pure Java, read-only) | 3.0.8 / 3.15.3               |
+| Coroutines       | kotlinx-coroutines-core                                                                                                           | 1.11.0 (declared + resolved) |
+| IO               | kotlinx-io-core                                                                                                                   | 0.9.2                        |
+| JSON             | kotlinx-serialization-json                                                                                                        | 1.12.0 (declared + resolved) |
+| LLM wire models  | owned (`llm/models/ResponsesWireModels.kt`, Responses API, no LLM framework)                                                      | -                            |
+| UUIDv7 ids       | com.github.f4b6a3:uuid-creator (zero deps; `UuidCreator.getTimeOrderedEpoch()`)                                                   | 6.1.1                        |
+| Logging          | kotlin-logging via slf4j-simple                                                                                                   | 8.0.4 / 2.0.20               |
 
 `8.0.4` is pinned explicitly: ktor/ACP pull 7.0.0 and older 8.x, and 8.0.4 carries the
 banner-suppressing API.
@@ -187,8 +188,9 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   `ANDROID_USER_HOME` and reads only `$HOME/.android` (AOSP issue 264750809), so a relocated
   preference directory keeps `$HOME/.android` mounted too.
 - `tools/` - the tool set + `ToolRegistry`/`ToolCatalog`, `FileStore`, walkers, caps, exclusion
-  and diff policies; the inner sandbox (`InnerSandboxView` composer, `CommandSandbox` probe,
-  `CommandRunner` spawn seam, `ExclusionWalk`, `SessionTempDirectory`).
+  and diff policies; media tools (`read_image`/`read_pdf`, magic-byte formats, image
+  normalisation, PDF rendering), `ToolMedia`; the inner sandbox (`InnerSandboxView` composer,
+  `CommandSandbox` probe, `CommandRunner` spawn seam, `ExclusionWalk`, `SessionTempDirectory`).
 - `src/test/.../e2e/` - the black-box harness and its mocks; `src/test/.../launcher/` - the
   wrapper and install/prune contract; `src/test/.../spec/` - `SpecPinsTest`, the gate over the
   OpenSpec pin index.
@@ -248,9 +250,10 @@ archive first, then repoint.
 - **Models & integrations** - `model-configuration` (options), `llm-streaming` (SSE, request
   shape), `provider-routing` (auto policy), `plan-tracking`, `mcp-consumption` (transports,
   bridging, stdio launch contract, project MCP servers).
-- **Tools** - `file-tools`, `command-execution` (`bash`), `run-configurations`, `web-fetch`,
-  `utility-tools` (`calc`, `get_current_mode`, `check_agents_md_budget`), `permissions`,
-  `tool-call-presentation`.
+- **Tools** - `file-tools`, `media-tools` (multimodal tool-result channel, `read_image`/
+  `read_pdf`, image/PDF normalisation, capability gates), `command-execution` (`bash`),
+  `run-configurations`, `web-fetch`, `utility-tools` (`calc`, `get_current_mode`,
+  `check_agents_md_budget`), `permissions`, `tool-call-presentation`.
 
 ## Testing
 
@@ -292,7 +295,8 @@ inside a user namespace (a nested sandbox is not supported).
 **Manual validation** (outside the run configurations): `lint_scripts` for `bash -n` +
 `shellcheck` on the wrapper, release builder and helpers; then smoke-test `bin/acp-agent` by piping
 an `initialize` request into it (keep stdin open briefly) with the key file in place. Client-side
-rendering (`/info`, tool-call titles) is verified by hand in the JetBrains client. For the inner
+rendering (`/info`, tool-call titles, media image blocks in tool-call content and replayed user
+chunks) is verified by hand in the JetBrains client. For the inner
 sandbox, run one real `run` of the `compile` configuration and compare it with a `--no-sandbox`
 start - it shows whether the host toolchain lives inside the view (`~/.sdkman`/`~/.nvm`/`/opt/jdk`
 needs a tier) and what a per-command cold Gradle daemon costs.
@@ -396,6 +400,16 @@ stable and an unknown or already closed id answers an empty response without cal
   positional-parameter channel of `run` cannot drift between the modes.
 - **Sandbox test fixtures live under `build/`** (never `/tmp`: covered roots and the mount skip
   policy would prune them or make the test depend on the host).
+- **Media is a second wire shape, not a second channel.** `function_call_output.output` is a
+  plain string for a text-only result (the old golden stays byte-identical) and an array of
+  `input_text` + `input_image`/`input_file` parts only with media; the shared walker (`llm/WireParts.kt`,
+  `agent/MediaWire.kt`) descends message `content` and output arrays for
+  projection, compaction, replay and the `input_file` plugin scan. `ModelCapabilities` is
+  fail-closed and read per call; `input_file` pins `file-parser`/`native`, never a parser engine.
+  Media fixtures are code-generated (`MediaFixtures.kt`).
+- **Compaction counts media at fixed cost** (2,000/image, 8,000/`input_file`; `encodedChars` stays
+  literal): the summarize input carries placeholders and chunking measures that substituted view,
+  while the "summary smaller" check compares estimated tokens over the media-bearing range.
 - **Gradle build cache can report a false green**: a `FROM-CACHE`/`UP-TO-DATE` run right after a
   test edit can hide failures - distrust a run without a `:test` execution line, use `test_fresh`.
 - **ktor client redirect plugin vs. the manual redirect loop**: any client used with `WebFetcher`

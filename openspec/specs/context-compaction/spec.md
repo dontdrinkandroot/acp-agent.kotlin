@@ -63,11 +63,11 @@ message.
 
 ### Requirement: The summarized range is chosen by a size budget over a safe boundary
 
-The summarized range SHALL be chosen by an estimated size (encoded characters divided by four)
-against the selected model's context length: the newest quarter of the window, capped at 15,000
-tokens, SHALL stay verbatim and everything older SHALL be summarized. The cut SHALL land on an
-item boundary that never splits a tool call from its result. An unknown context length or nothing
-older than the tail SHALL refuse the command with a message.
+The summarized range SHALL be chosen by an estimated size (text: encoded characters divided by
+four; each media part: fixed cost) against the selected model's context length: the newest
+quarter of the window, capped at 15,000 tokens, SHALL stay verbatim and everything older SHALL
+be summarized. The cut SHALL never split a tool call from its result. An unknown context length
+or nothing older than the tail SHALL refuse the command with a message.
 
 #### Scenario: Older items are summarized and the tail stays verbatim
 
@@ -245,3 +245,53 @@ state and end the prompt with `cancelled`; no partial summary SHALL be kept.
 
 - **WHEN** the cancel interrupts a folded compaction after earlier chunks were summarized
 - **THEN** no compaction state is written
+
+### Requirement: Media counts at a fixed token cost in the size estimate
+
+The size estimate used for compaction SHALL count each media part at a fixed cost - 2,000
+tokens per image and 8,000 per PDF - instead of the encoded size of its base64 data. Text
+parts SHALL keep the encoded-characters-divided-by-four rule; the encoded character count of an
+item SHALL stay its literal encoded length.
+
+#### Scenario: An image counts at the fixed cost
+
+- **WHEN** the model view holds a tool result with a large base64 image
+- **THEN** the estimate counts 2,000 tokens for it, not its encoded length
+
+#### Scenario: A PDF counts at the fixed cost
+
+- **WHEN** the model view holds an `input_file` part
+- **THEN** the estimate counts 8,000 tokens for it
+
+#### Scenario: The reported estimate reflects the fixed cost
+
+- **WHEN** `/compact` reports the estimated model-view size of a history holding one image
+- **THEN** the image adds 2,000 tokens to the reported estimate, not its base64 length
+
+### Requirement: Media in the summarized range is replaced by placeholders
+
+The range sent to the summarize call SHALL replace every image or file part with a short text
+placeholder naming the omitted media; the summarize request SHALL carry no image or file part.
+The item text around the placeholders SHALL be preserved. Chunking and the smaller-than-range
+check SHALL measure the placeholder-substituted view: chunk budget and cut over the replaced
+items, the comparison by estimated tokens.
+
+#### Scenario: An image in the range becomes a placeholder
+
+- **WHEN** the summarized range holds a tool result with an image
+- **THEN** the summarize request carries the text with a placeholder line and no image part
+
+#### Scenario: A PDF in the range becomes a placeholder
+
+- **WHEN** the summarized range holds an `input_file` part
+- **THEN** the summarize request carries a placeholder, no `input_file` part and no `plugins` member
+
+#### Scenario: A large image does not make an item too large
+
+- **WHEN** the summarized range holds a tool result with an image whose base64 exceeds a chunk budget
+- **THEN** the item is replaced by its placeholder before chunking and summarized instead of being refused as too large
+
+#### Scenario: The summary comparison counts the replaced media at its fixed cost
+
+- **WHEN** the replaced range holds media and the summary is smaller in estimated tokens
+- **THEN** the comparison uses the fixed media cost, not the base64 length, and the summary is accepted

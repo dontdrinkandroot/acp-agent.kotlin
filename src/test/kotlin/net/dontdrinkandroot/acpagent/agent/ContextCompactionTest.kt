@@ -3,7 +3,10 @@ package net.dontdrinkandroot.acpagent.agent
 import com.agentclientprotocol.model.SessionId
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
+import net.dontdrinkandroot.acpagent.llm.isMediaPart
+import net.dontdrinkandroot.acpagent.llm.mapContentParts
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.ToolMedia
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,6 +18,7 @@ import kotlin.test.assertTrue
  * never fall.
  */
 @Pins("context-compaction", "Compaction replaces an older prefix in the model view only")
+@Pins("context-compaction", "Media counts at a fixed token cost in the size estimate")
 @Pins("context-compaction", "The summarized range is chosen by a size budget over a safe boundary")
 @Pins("context-compaction", "The compaction state is persisted with the session record")
 class ContextCompactionTest {
@@ -194,6 +198,51 @@ class ContextCompactionTest {
         assertTrue(view.first().textContent().orEmpty().contains("First settled."))
         assertEquals(userMessage("second").toWire(), view[1], "the retained tail still starts at the same item")
         assertEquals(userMessage("third").toWire(), view[2])
+    }
+
+    @Test
+    fun `an image counts at a fixed token cost not its base64 length`() {
+        val hugeImage = ToolMedia.Image("A".repeat(400_000), "image/png")
+        val withMedia = HistoryItem.ToolOutput("call_1", "Image /x.png: 10x10", media = listOf(hugeImage))
+        val stripped = withMedia.toWire().mapContentParts { part -> if (part.isMediaPart()) null else part }
+
+        assertEquals(
+            encodedChars(stripped) / 4 + IMAGE_PART_TOKEN_COST,
+            estimateTokens(withMedia.toWire()),
+            "the image counts 2,000 tokens, not its base64 length",
+        )
+        assertTrue(estimateTokens(withMedia.toWire()) < 3_000)
+        assertTrue(
+            encodedChars(withMedia.toWire()) / 4 > 100_000,
+            "encodedChars keeps its literal meaning (the encoded character count)",
+        )
+    }
+
+    @Test
+    fun `a file counts at the fixed PDF cost`() {
+        val withFile = HistoryItem.ToolOutput(
+            "call_1",
+            "PDF /x.pdf",
+            media = listOf(ToolMedia.File("/x.pdf", "application/pdf", "A".repeat(40_000))),
+        )
+        val stripped = withFile.toWire().mapContentParts { part -> if (part.isMediaPart()) null else part }
+        assertEquals(encodedChars(stripped) / 4 + FILE_PART_TOKEN_COST, estimateTokens(withFile.toWire()))
+    }
+
+    @Test
+    fun `a media item is kept verbatim in the retained tail by its fixed cost`() {
+        val history = listOf(
+            userMessage("a".repeat(4_000)),
+            HistoryItem.ToolOutput(
+                "call_1",
+                "Image /x.png: 10x10",
+                media = listOf(ToolMedia.Image("A".repeat(400_000), "image/png")),
+            ),
+        )
+        // A quarter of 12,000 is 3,000 tokens: the image item (~2,050 tokens) fits the
+        // tail, the 1,000-token user message before it does not. Counting the base64
+        // length would drop the image out of the tail and refuse the command.
+        assertEquals(CompactionCut.Range(1), findCompactionBoundary(history, active = null, contextLength = 12_000))
     }
 }
 

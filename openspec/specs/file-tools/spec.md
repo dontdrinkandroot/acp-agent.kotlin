@@ -290,11 +290,12 @@ contains any symlink, because a link could redirect the deletion outside the app
 
 ### Requirement: Excluded files are unreachable through the file tools
 
-A path SHALL be refused on the read axis to `read_file`, `list_dir`, `glob` and `grep` and on the
-write axis to `write_file`, `edit_file`, `delete_file`, `delete_directory` and both move
-directions. `delete_directory` and `move_directory` SHALL also refuse a tree holding a
-write-excluded entry, before mutating. A code floor SHALL decide before any project rule, and the
-refusal SHALL name the deciding rule and, for a project rule, its origin.
+A path SHALL be refused on the read axis to `read_file`, `list_dir`, `glob`, `grep`,
+`read_image` and `read_pdf` and on the write axis to `write_file`, `edit_file`, `delete_file`,
+`delete_directory` and both move directions. `delete_directory` and `move_directory` SHALL also
+refuse a tree holding a write-excluded entry, before mutating. A code floor SHALL decide before
+any project rule, and the refusal SHALL name the deciding rule and, for a project rule, its
+origin.
 
 #### Scenario: A direct read is refused
 

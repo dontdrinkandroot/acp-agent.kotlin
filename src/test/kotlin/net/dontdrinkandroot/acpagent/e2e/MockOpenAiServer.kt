@@ -32,6 +32,7 @@ internal class MockOpenAiServer(
     private val textOnly: Boolean = false,
     private val planMode: Boolean = false,
     private val imageSupport: Boolean = false,
+    private val fileSupport: Boolean = false,
     private val failEndpoints: Boolean = false,
     private val toolCall: MockToolCall? = null,
     private val toolCalls: List<MockToolCall?> = emptyList(),
@@ -135,7 +136,12 @@ internal class MockOpenAiServer(
     }
 
     private fun modelsJson(): String {
-        val inputModalities = if (imageSupport) "[\"text\",\"image\"]" else "[\"text\"]"
+        val modalities = buildList {
+            add("text")
+            if (imageSupport) add("image")
+            if (fileSupport) add("file")
+        }
+        val inputModalities = modalities.joinToString(",", "[", "]") { "\"$it\"" }
         return """{"data":[{"id":"test-model","name":"Test Model","description":"A test model","supported_parameters":["tools"],""" +
                 """"architecture":{"input_modalities":$inputModalities,"output_modalities":["text"]},""" +
                 """"context_length":16384,"reasoning":{"supported_efforts":["high","medium"],"default_effort":"high"}}]}"""
@@ -145,6 +151,10 @@ internal class MockOpenAiServer(
 
     fun parseChatBody(body: String?): JsonObject =
         llmWireJson.parseToJsonElement(body ?: error("no chat body captured")).jsonObject
+
+    /** The `plugins` member of the captured request body at [index], or null when absent. */
+    fun requestPlugins(index: Int): JsonArray? =
+        requestBodies.getOrNull(index)?.let { parseChatBody(it)["plugins"] as? JsonArray }
 
     private fun writeFileArguments(): JsonObject = JsonObject(
         mapOf(

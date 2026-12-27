@@ -63,12 +63,19 @@ session state; `session/delete` SHALL stay idempotent for any valid id.
 ### Requirement: The session record holds the conversation's durable state
 One JSON file per session SHALL hold the conversation history in the Responses wire dialect,
 the mode, the title, the model, the reasoning effort, the provider selection, the plan, the
-terminal outcome of every tool call and the compaction state. Reasoning items SHALL NOT be
-persisted.
+terminal outcome of every tool call and the compaction state. A tool output carrying media
+SHALL be stored in its array wire form, including the delivered media, and restore
+byte-identically. Reasoning items SHALL NOT be persisted.
 
 #### Scenario: Record round-trip
 - **WHEN** a turn that used a tool completes and the record is read back
 - **THEN** history, mode, title, model, reasoning, provider, plan, tool outcomes and the compaction state are restored
+
+#### Scenario: A media result round-trips
+
+- **WHEN** a turn whose tool result carried an image completes and the record is read back
+- **THEN** the record holds the array `output` with the same `input_image` part, and the restored request replays it
+  unchanged
 
 #### Scenario: Reasoning never reaches disk
 - **WHEN** a turn streamed reasoning items and the record is written
@@ -158,10 +165,13 @@ response is dispatched. `session/resume` SHALL restore the session without repla
 - **THEN** no conversation update is delivered
 
 ### Requirement: Replay reproduces the conversation and its real outcomes
-Replay SHALL render user and agent text as message chunks, each assistant tool call as a
-pending `tool_call`, each tool result as a terminal `tool_call_update` carrying the recorded
-outcome and text, and the plan as its update. Denied, disabled, unknown and failed calls
-SHALL replay as failed; successful ones as completed.
+
+Replay SHALL render user text and media (image blocks for prompt images, a resource link for a
+prompt PDF), agent text, each assistant tool call as a pending `tool_call`, each result as a
+terminal `tool_call_update` with the recorded outcome, text and media, and the plan as its
+update. Media blocks SHALL stay within the 4 MiB budget, omitting an image that does not fit
+whole with a count note. Denied, disabled, unknown and failed calls SHALL replay as failed;
+successful ones as completed.
 
 #### Scenario: A denied call replays as failed
 - **WHEN** a record holds a denied out-of-project read and an unknown tool call
@@ -170,6 +180,31 @@ SHALL replay as failed; successful ones as completed.
 #### Scenario: A successful plan call replays as completed
 - **WHEN** a record holds a completed `update_plan` call
 - **THEN** it replays as `completed` and the plan update follows
+
+#### Scenario: An image result replays with its image block
+
+- **WHEN** a record holding an image tool result is loaded
+- **THEN** its terminal update carries the result text and the image block
+
+#### Scenario: A native PDF result replays as a resource link
+
+- **WHEN** a record holding a natively delivered PDF result is loaded
+- **THEN** its terminal update carries the resource link, not the file bytes
+
+#### Scenario: A prompt image replays with its image block
+
+- **WHEN** a record holding a user prompt with an attached image is loaded
+- **THEN** the replayed user chunks carry the text and an image block sharing one message id
+
+#### Scenario: A prompt PDF replays as a resource link
+
+- **WHEN** a record holding a prompt with a natively delivered PDF blob is loaded
+- **THEN** its user chunk carries a resource link to the source URI, not the file bytes
+
+#### Scenario: An image over the display budget is omitted with a note
+
+- **WHEN** a record's media blocks exceed 4 MiB of base64 together
+- **THEN** the replay omits the images that do not fit whole and a text block names the count omitted
 
 #### Scenario: An unknown recorded outcome falls back to completed
 - **WHEN** a record's outcome value is not `completed` or `failed`

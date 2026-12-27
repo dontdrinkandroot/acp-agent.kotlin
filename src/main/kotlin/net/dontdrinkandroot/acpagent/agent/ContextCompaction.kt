@@ -2,7 +2,7 @@ package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.model.PlanEntry
 import kotlinx.serialization.json.JsonObject
-import net.dontdrinkandroot.acpagent.llm.llmWireJson
+import net.dontdrinkandroot.acpagent.llm.*
 
 /**
  * The preamble framing a compaction summary when it is projected into the
@@ -14,12 +14,28 @@ internal const val COMPACTION_CONTINUATION_PREAMBLE =
     "This session is being continued from a previous conversation that ran out of context. " +
             "The summary below covers the earlier portion of the conversation."
 
+/** The fixed token cost of one `input_image` part in the size estimate. */
+internal const val IMAGE_PART_TOKEN_COST: Int = 2_000
+
+/** The fixed token cost of one `input_file` part in the size estimate. */
+internal const val FILE_PART_TOKEN_COST: Int = 8_000
+
 /**
- * The estimated size of one wire item in tokens: the encoded JSON characters
- * divided by four. The project has no tokenizer; the estimate errs toward
- * compacting slightly early rather than too late.
+ * The estimated size of one wire item in tokens: the item's encoded JSON characters
+ * divided by four for text, but each media part at a fixed cost - 2,000 tokens per
+ * image and 8,000 per `input_file` - instead of the encoded length of its base64 data
+ * (one 2 MP image would otherwise count as ~700k tokens). The project has no
+ * tokenizer; the estimate errs toward compacting slightly early rather than too late.
  */
-internal fun estimateTokens(wire: JsonObject): Int = encodedChars(wire) / 4
+internal fun estimateTokens(wire: JsonObject): Int {
+    val mediaParts = wire.contentParts().filter { it.isMediaPart() }
+    if (mediaParts.isEmpty()) return encodedChars(wire) / 4
+    val fixedCost = mediaParts.sumOf { part ->
+        if (part.isInputFilePart()) FILE_PART_TOKEN_COST else IMAGE_PART_TOKEN_COST
+    }
+    val textOnly = wire.mapContentParts { part -> if (part.isMediaPart()) null else part }
+    return encodedChars(textOnly) / 4 + fixedCost
+}
 
 /** The encoded character count of one wire item. */
 internal fun encodedChars(wire: JsonObject): Int =

@@ -57,9 +57,11 @@ the member, so a future v2 migration revisits this rule.)
 
 ### Requirement: Completion reports status and the result text
 A completed call SHALL emit one `tool_call_update` with status `completed` and the result text
-as content; a failed call SHALL emit status `failed` with the error text. A denied call SHALL
-report the denial reason as its content. Every such update SHALL also carry the plain result as
-`rawOutput`.
+as content; a failed call emits status `failed` with the error text, a denied call reports the
+denial reason. A media result SHALL add an image block per image and, for a native PDF, a
+resource link instead of bytes, within a 4 MiB base64 display budget per update: an image that
+does not fit is omitted whole with a count note. Every update SHALL also carry the plain result
+as `rawOutput`.
 
 #### Scenario: A success carries its output
 - **WHEN** a tool completes successfully
@@ -72,6 +74,31 @@ report the denial reason as its content. Every such update SHALL also carry the 
 #### Scenario: A denial carries its reason
 - **WHEN** the user denies a call
 - **THEN** the update carries `failed` and the denial text
+
+#### Scenario: An image result carries its image blocks
+
+- **WHEN** `read_image` completes
+- **THEN** the update carries the result text and one image block per delivered image
+
+#### Scenario: A tiled image carries one block per tile
+
+- **WHEN** `read_image` delivered an image as several tiles
+- **THEN** the update carries one image block per tile
+
+#### Scenario: A native PDF carries a resource link
+
+- **WHEN** `read_pdf` delivered a PDF natively
+- **THEN** the update carries the text and a resource link to the file with its media type, and no file bytes
+
+#### Scenario: A rasterised PDF carries its page images
+
+- **WHEN** `read_pdf` delivered page images
+- **THEN** the update carries one image block per delivered page
+
+#### Scenario: Images stay within the display budget
+
+- **WHEN** a result's images exceed 4 MiB of base64 together
+- **THEN** the update carries the images that fit whole and a final text block names the count of images omitted
 
 ### Requirement: A file change is shown as a whole-file diff
 A completed file mutation SHALL carry its change as a `diff` content block describing the

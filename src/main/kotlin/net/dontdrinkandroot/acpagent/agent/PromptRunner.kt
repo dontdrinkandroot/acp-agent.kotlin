@@ -235,7 +235,10 @@ internal class PromptRunner(
         }
 
         val systemMessage = HistoryItem.SystemMessage(systemPrompt.build(instructions)).toWire()
-        val input = listOf(systemMessage) + state.historyWireSnapshot
+        // Media recorded earlier is degraded at request projection, because the model can
+        // change after it was recorded: a model without the modality sees a placeholder.
+        val capabilities = ModelCapabilities.of(models.forModel(state.currentModel))
+        val input = listOf(systemMessage) + state.historyWireSnapshot.map { it.degradeMediaFor(capabilities) }
 
         chatCompleter.responsesStream(
             input = input,

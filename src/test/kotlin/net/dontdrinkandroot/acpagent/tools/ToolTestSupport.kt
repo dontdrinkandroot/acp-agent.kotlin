@@ -6,6 +6,7 @@ import com.agentclientprotocol.model.*
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.serialization.json.JsonElement
+import net.dontdrinkandroot.acpagent.llm.ModelCapabilities
 import kotlin.random.Random
 
 /**
@@ -40,15 +41,20 @@ internal fun testContext(
     fileExclusions: FileAccessExclusions = testExclusions(cwd),
     bashTimeoutSeconds: Int = 600,
     commandRunner: CommandRunner = DirectCommandRunner(cwd, bashTimeoutSeconds.toLong()),
+    modelCapabilities: () -> ModelCapabilities = { ModelCapabilities() },
+    mode: SessionModeId = MODE_BUILD,
+    client: ClientSessionOperations? = null,
 ) = ToolContext(
     cwd = cwd,
-    client = null,
+    client = client,
     clientCapabilities = ClientCapabilities(),
     sessionId = SessionId("sess_test"),
     fileStore = fileStore,
     fileExclusions = fileExclusions,
     bashTimeoutSeconds = bashTimeoutSeconds,
     commandRunner = commandRunner,
+    modelCapabilities = modelCapabilities,
+    mode = mode,
 )
 
 /**
