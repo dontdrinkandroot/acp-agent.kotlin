@@ -33,9 +33,12 @@ class E2eInfoCommandTest : E2eAgentTest() {
         return (chunks.single().content as ContentBlock.Text).text
     }
 
+    /** The session records (`*.json`) in [sessionsDir]; writer leases and the lock are no records. */
     private fun recordsIn(sessionsDir: Path): List<Path> =
         if (Files.isDirectory(sessionsDir)) {
-            Files.list(sessionsDir).use { it.toList() }
+            Files.list(sessionsDir).use { entries ->
+                entries.filter { it.fileName.toString().endsWith(".json") }.toList()
+            }
         } else {
             emptyList()
         }

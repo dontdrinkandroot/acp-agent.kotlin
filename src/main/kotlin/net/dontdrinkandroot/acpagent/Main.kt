@@ -79,6 +79,9 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         )
     }
     val sessionStore = SessionStore(arguments.profile)
+    // One guard for the process: support claims and releases, the sessions check it on work and
+    // persist, and the factory's sessions carry it for the live check.
+    val writerGuard = SessionWriterGuard(sessionStore.sessionsDir)
 
     val localRegistry = ToolRegistry().apply { registerAll(localTools()) }
 
@@ -87,6 +90,7 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
         restored: SessionRecord?,
         parameters: SessionCreationParameters,
         replay: Boolean,
+        airClient: AirClient?,
     ): AgentSessionImpl {
         // The session's workspace: the base for every path-scoped tool, the
         // working directory of `bash`/`run` and of stdio MCP servers (issue #74).
@@ -210,32 +214,37 @@ public fun runAgent(arguments: AgentArguments = AgentArguments()) {
             restored = restored,
             replayOnLoad = replay,
             models = models,
+            airClient = airClient,
+            writerGuard = writerGuard,
         )
     }
 
     val sessionFactory = object : AgentSessionFactory {
-        override suspend fun create(parameters: SessionCreationParameters): AgentSessionImpl =
+        override suspend fun create(parameters: SessionCreationParameters, airClient: AirClient?): AgentSessionImpl =
             assembleSession(
                 sessionId = SessionId(randomSessionId()),
                 restored = null,
                 parameters = parameters,
-                replay = false
+                replay = false,
+                airClient = airClient,
             )
 
         override suspend fun restore(
             record: SessionRecord,
             parameters: SessionCreationParameters,
-            replay: Boolean
+            replay: Boolean,
+            airClient: AirClient?,
         ): AgentSessionImpl =
             assembleSession(
                 sessionId = SessionId(record.sessionId),
                 restored = record,
                 parameters = parameters,
-                replay = replay
+                replay = replay,
+                airClient = airClient,
             )
     }
 
-    val agentSupport = AgentSupportImpl(sessionFactory, sessionStore)
+    val agentSupport = AgentSupportImpl(sessionFactory, sessionStore, writerGuard)
 
     runBlocking {
         val transport = StdioTransport(

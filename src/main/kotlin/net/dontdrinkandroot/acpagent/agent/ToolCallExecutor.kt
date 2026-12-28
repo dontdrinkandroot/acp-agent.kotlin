@@ -66,6 +66,8 @@ internal class ToolCallExecutor(
      * neither follow `permissions.unlistedPaths`.
      */
     private val permissionPolicy: PermissionPolicy = PermissionPolicy(),
+    /** The Air declaration parsed from `initialize`; null for any other client, which gets no Air metadata. */
+    private val airClient: AirClient? = null,
 ) {
 
     /**
@@ -155,6 +157,10 @@ internal class ToolCallExecutor(
         }
 
         val title = tool.title(arguments) ?: tool.name
+        // A command tool call on a client that declared a terminal channel opens its terminal
+        // with the announcement; any other call keeps the plain announcement.
+        val channel = parseTerminalChannel(toolContext.clientCapabilities._meta)
+        val commandTerminal = tool.isCommandTool && channel != TerminalChannel.NONE
         emitter.emit(
             Event.SessionUpdateEvent(
                 SessionUpdate.ToolCall(
@@ -162,8 +168,14 @@ internal class ToolCallExecutor(
                     title = title,
                     kind = tool.kind,
                     status = ToolCallStatus.IN_PROGRESS,
+                    content = if (commandTerminal) listOf(ToolCallContent.Terminal(toolCallId.value)) else emptyList(),
                     locations = toolLocations(tool, arguments),
                     rawInput = arguments,
+                    _meta = if (commandTerminal) {
+                        terminalInfoMeta(toolCallId, toolContext.cwd)
+                    } else {
+                        airMcpToolCallMeta(airClient, tool.mcpIdentity)
+                    },
                 )
             )
         )
@@ -180,23 +192,33 @@ internal class ToolCallExecutor(
                 toolCallId = toolCallId,
                 title = title,
                 message = msg,
-                rawOutput = JsonPrimitive(msg),
+                rawOutput = plainResultRawOutput(msg),
             )
             return
         }
 
+        val sink = if (commandTerminal) {
+            CommandOutputSink { chunk -> emitTerminalChunk(emitter, toolCallId, channel, chunk) }
+        } else {
+            null
+        }
+        val callContext = sink?.let { toolContext.withCommandOutput(it) } ?: toolContext
         val result = executeSafely("Tool ${tool.name} failed") {
-            tool.execute(arguments, toolContext)
+            tool.execute(arguments, callContext)
         }
 
+        // A started command terminal closes with the exit code and does not repeat its streamed
+        // output; every other call reports the result in content (and rawOutput).
+        val closedSink = sink?.takeIf { it.started }
         emitter.emit(
             Event.SessionUpdateEvent(
                 SessionUpdate.ToolCallUpdate(
                     toolCallId = toolCallId,
                     title = title,
                     status = if (result.isError) ToolCallStatus.FAILED else ToolCallStatus.COMPLETED,
-                    content = toolCallContent(result),
-                    rawOutput = JsonPrimitive(result.text),
+                    content = if (closedSink == null) toolCallContent(result) else null,
+                    rawOutput = if (closedSink == null) plainResultRawOutput(result.text) else null,
+                    _meta = closedSink?.let { terminalExitMeta(toolCallId, it.exitCode) },
                 )
             )
         )
@@ -208,6 +230,23 @@ internal class ToolCallExecutor(
         } else {
             RepeatExecution(signature, outcome, identicalResultStreak = 1)
         }
+    }
+
+    /** One live output chunk of a command call, in the key the client declared. */
+    private suspend fun emitTerminalChunk(
+        emitter: FlowCollector<Event>,
+        toolCallId: ToolCallId,
+        channel: TerminalChannel,
+        chunk: String,
+    ) {
+        emitter.emit(
+            Event.SessionUpdateEvent(
+                SessionUpdate.ToolCallUpdate(
+                    toolCallId = toolCallId,
+                    _meta = terminalOutputMeta(channel, toolCallId, chunk),
+                )
+            )
+        )
     }
 
     private suspend fun emitDenied(
@@ -258,8 +297,14 @@ internal class ToolCallExecutor(
             locations = toolLocations(tool, arguments),
             rawInput = arguments,
         )
+        val permissionMeta = airPermissionMeta(
+            airClient = airClient,
+            title = title,
+            pathPrompt = tool.targetPaths(arguments).isNotEmpty(),
+            mcpApproval = tool.mcpIdentity != null,
+        )
         return try {
-            val response = client.requestPermissions(toolCall = update, permissions = options)
+            val response = client.requestPermissions(toolCall = update, permissions = options, _meta = permissionMeta)
             when (val outcome = response.outcome) {
                 is RequestPermissionOutcome.Selected -> {
                     val chosen = PERMISSION_OPTIONS.firstOrNull { it.id == outcome.optionId.value }
@@ -307,6 +352,14 @@ internal class ToolCallExecutor(
         mediaDisplayBlocks(result.media).forEach { add(ToolCallContent.Content(it)) }
         result.diffs.forEach { add(ToolCallContent.Diff(it.path, it.newText, it.oldText)) }
     }
+
+    /**
+     * The plain result as `rawOutput` beside the `content` block; omitted for a
+     * JetBrains Air client, whose contract keeps one carrier per result
+     * (`content` only).
+     */
+    private fun plainResultRawOutput(text: String): JsonPrimitive? =
+        if (airClient == null) JsonPrimitive(text) else null
 
     /**
      * The model-facing refusal text: states the fact, identifies the repeated

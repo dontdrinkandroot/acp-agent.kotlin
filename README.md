@@ -60,7 +60,12 @@ edits your project, runs commands, and talks to LLMs via
   positional parameters at the `[args]` slot — one element is one argument, never shell-interpreted.
 - **Bounded output & budgets** — tool output is capped (no context explosions),
   shell commands are killed after a configurable timeout, and tool-calling turns are
-  capped with a final synthesis pass.
+  capped with a final synthesis pass. For a client that offers a terminal channel
+  (`clientCapabilities._meta.terminal_output_delta` or `terminal_output`, e.g. JetBrains Air
+  or Zed), `bash` and `run` announce a terminal and stream the command's output live as
+  `tool_call_update` chunks in the declared key, closing with `terminal_exit` and the exit
+  code; the model still receives the bounded result tails, and a client without the
+  declaration keeps the plain wire.
 - **`/info` slash command** — prints the configuration the agent actually resolved (version/build, session
   mode/cwd/model, reasoning and provider, behaviour switches,
   trusted paths incl. the API key *file*). Answered locally: no model call, no tokens,
@@ -163,7 +168,7 @@ command. The API key is read from a key file (see Configuration / API key), neve
 the environment. To use a profile, append `--profile <name>`; to disable only the
 per-command sandbox, append `--no-sandbox`.
 
-JetBrains IDEs (ACP plugin) and Zed are known to work. Example JetBrains custom
+JetBrains IDEs (ACP plugin), JetBrains Air and Zed are known to work. Example JetBrains custom
 agent configuration:
 
 ```json
@@ -171,6 +176,36 @@ agent configuration:
   "command": "/srv/git/github.com/dontdrinkandroot/acp-agent.kotlin/bin/acp-agent"
 }
 ```
+
+### JetBrains Air
+
+Air in IDEs reads custom ACP agents from `~/.jetbrains/acp.json` under `agent_servers`; the
+standalone Air app keeps its own `acp.json` in its config directory (`$XDG_CONFIG_HOME/JetBrains/Air`
+on Linux). Add the agent, save and restart the IDE:
+
+```json
+{
+  "agent_servers": {
+    "ACP Agent (Kotlin)": {
+      "command": "/srv/git/github.com/dontdrinkandroot/acp-agent.kotlin/bin/acp-agent",
+      "args": ["--profile", "work"],
+      "use_idea_mcp": true,
+      "use_custom_mcp": true
+    }
+  }
+}
+```
+
+- `args` is exactly the launcher's argument list (`--profile <name>`, `--no-sandbox`); omit it
+  for the default profile.
+- `use_custom_mcp` passes the servers configured in `~/.jetbrains/mcp/mcp.json` to every
+  session, `use_idea_mcp` exposes the IDE's own MCP server. Air supports `stdio` and HTTP servers
+  in `mcp.json`; SSE is not supported there (the agent speaks all three transports).
+- `bin/acp-agent` resolves `bwrap` from `PATH`: an IDE started without your shell `PATH` needs
+  `bwrap` on its inherited `PATH`, or `"--no-sandbox"` in `args`.
+- Air declares the `_meta.jetbrains.air` extensions at `initialize`. The agent then sends the Air
+  mode kinds, the permission heading, MCP tool marks and the end-of-replay marker, and carries
+  each tool result once (`content` only); other clients keep the plain ACP wire.
 
 Tips:
 
@@ -599,6 +634,17 @@ session list; sessions currently open in the running agent are marked via the `_
 `session/resume`, `session/close`, `session/delete`) to pick conversations back up after an IDE
 or agent restart; work in progress can also be continued from the persisted plan. `/info`
 reports the active profile and the session store directory.
+
+**One live writer per record:** opening a session (create, load or resume) takes a writer lease
+beside the record (`<id>.lease`, naming the process's PID, start time and boot id); the
+directory's `.writer.lock` serialises claim and release. A second agent process — a second IDE
+window, JetBrains Air next to the AI Chat tool window — that loads or resumes a held session is
+refused with `-32600` and `data.reason: "thread_active_writer"`, the message names the holding
+PID, and the record stays untouched; work on a live session whose lease another live process
+holds is refused the same way and writes no record. Closing or deleting the session releases the
+lease, and a dead holder frees the session: a lease whose process is gone, whose PID was reused
+by another start time, that was taken in another boot or that cannot be decoded is claimed by
+the next open, which reads the last persisted state.
 
 **Upgrading:** records directly in the former shared `$XDG_STATE_HOME/ddr-acp-agent/sessions/`
 directory and records under `profiles/<profile>/sessions/` are not read or migrated.

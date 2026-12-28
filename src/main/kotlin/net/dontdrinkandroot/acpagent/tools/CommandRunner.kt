@@ -8,7 +8,11 @@ import net.dontdrinkandroot.acpagent.mounts.RealHostProbes
  * optional collaborator a construction path forgot would silently spawn unsandboxed.
  */
 internal interface CommandRunner {
-    suspend fun run(command: String, args: List<String> = emptyList()): ProcessResult
+    suspend fun run(
+        command: String,
+        args: List<String> = emptyList(),
+        output: CommandOutputSink? = null,
+    ): ProcessResult
 }
 
 /**
@@ -25,8 +29,14 @@ internal class DirectCommandRunner(
     private val cwd: String,
     private val timeoutSeconds: Long,
 ) : CommandRunner {
-    override suspend fun run(command: String, args: List<String>): ProcessResult =
-        ProcessRunner.run(shellArgv(command, args), cwd, timeoutSeconds)
+    override suspend fun run(command: String, args: List<String>, output: CommandOutputSink?): ProcessResult =
+        ProcessRunner.run(
+            argv = shellArgv(command, args),
+            cwd = cwd,
+            timeoutSeconds = timeoutSeconds,
+            onStarted = { output?.markStarted() },
+            onOutput = { chunk -> output?.output(chunk) },
+        )
 }
 
 /**
@@ -40,7 +50,7 @@ internal class SandboxedCommandRunner(
     private val session: InnerSandboxSession,
     private val timeoutSeconds: Long,
 ) : CommandRunner {
-    override suspend fun run(command: String, args: List<String>): ProcessResult {
+    override suspend fun run(command: String, args: List<String>, output: CommandOutputSink?): ProcessResult {
         val helper = sandbox.requireHelper()
         val view = composeInnerSandboxView(base, session, RealHostProbes())
         sandbox.reportFindings(view.findings)
@@ -49,6 +59,8 @@ internal class SandboxedCommandRunner(
             cwd = null,
             timeoutSeconds = timeoutSeconds,
             environment = view.environment,
+            onStarted = { output?.markStarted() },
+            onOutput = { chunk -> output?.output(chunk) },
         )
     }
 }

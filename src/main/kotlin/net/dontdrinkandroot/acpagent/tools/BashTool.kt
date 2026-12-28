@@ -9,6 +9,7 @@ public class BashTool : AgentTool {
     override val kind = ToolKind.EXECUTE
     override val mutating = true
     override val modes = listOf(MODE_BASH)
+    override val isCommandTool = true
     override fun title(arguments: JsonObject): String? = formatToolTitle(name, arguments)
 
     override val parameters: JsonObject = jsonSchema(

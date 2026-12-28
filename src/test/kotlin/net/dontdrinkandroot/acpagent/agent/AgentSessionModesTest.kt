@@ -4,25 +4,64 @@ import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.llm.LlmClient
+import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Pins("air-extensions", "Session modes carry the Air kind hint")
 class AgentSessionModesTest {
 
-    private fun session(): AgentSessionImpl = AgentSessionImpl(
+    private fun session(airClient: AirClient? = null): AgentSessionImpl = AgentSessionImpl(
         sessionId = SessionId("sess_test"),
         cwd = "/tmp",
         toolRegistry = ToolRegistry(),
         config = Config(Secret("test-key"), "test-model", "http://127.0.0.1:1"),
         llm = LlmClient("test-key", "http://127.0.0.1:1"),
         todayProvider = { "2026-09-03" },
+        airClient = airClient,
     )
+
+    private fun kindMeta(kind: String): JsonObject = buildJsonObject {
+        put("jetbrains", buildJsonObject {
+            put("air", buildJsonObject {
+                put("version", 1)
+                put("kind", kind)
+            })
+        })
+    }
+
+    @Test
+    fun `Air clients get the kind hint on every mode and mode option value`() {
+        val s = session(airClient = AirClient(emptySet()))
+        val metas = s.availableModes.associate { it.id.value to it._meta }
+        assertEquals(
+            mapOf("plan" to kindMeta("plan"), "build" to kindMeta("standard"), "bash" to kindMeta("standard")),
+            metas,
+        )
+        val option = s.configOptions.single() as SessionConfigOption.Select
+        val flat = option.options as SessionConfigSelectOptions.Flat
+        assertEquals(s.availableModes.map { it._meta }, flat.options.map { it._meta })
+    }
+
+    @Test
+    fun `a client without the declaration gets no meta on modes and mode option values`() {
+        val s = session()
+        assertTrue(s.availableModes.all { it._meta == null })
+        val option = s.configOptions.single() as SessionConfigOption.Select
+        val flat = option.options as SessionConfigSelectOptions.Flat
+        assertTrue(flat.options.all { it._meta == null })
+        assertNull(option._meta)
+    }
 
     @Test
     fun `modes are advertised with plan as default`() {

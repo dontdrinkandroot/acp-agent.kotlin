@@ -7,6 +7,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.McpToolIdentity
 import kotlin.test.*
 import kotlinx.serialization.json.*
 
@@ -194,5 +195,16 @@ class McpBridgeTest {
         val untrusted = mcpTool(annotations = ToolAnnotations(title = "Create issue"), trustAnnotations = false)
         assertNull(untrusted.title(buildJsonObject { }))
         assertNull(mcpTool(annotations = null).title(buildJsonObject { }))
+    }
+
+    @Test
+    fun `an MCP tool carries its server and server-side tool name as its identity`() {
+        val mcpTool = McpTool(
+            McpServerConnection("fs", Client(clientInfo = createMcpClientInfo())),
+            Tool(name = "read_notes", inputSchema = ToolSchema()),
+            trustAnnotations = true,
+        )
+
+        assertEquals(McpToolIdentity("fs", "read_notes"), mcpTool.mcpIdentity)
     }
 }

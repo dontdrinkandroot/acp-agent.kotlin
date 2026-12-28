@@ -322,6 +322,30 @@ abstract class E2eAgentTest {
         capabilities = capabilities,
     )
 
+    /**
+     * The client info of a JetBrains Air client: `clientCapabilities._meta.jetbrains.air`
+     * with `version: 1` and the given declared extension names.
+     */
+    internal fun airClientInfo(vararg capabilities: String): ClientInfo = testClientInfo(
+        capabilities = ClientCapabilities(
+            _meta = buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("capabilities", JsonArray(capabilities.map { JsonPrimitive(it) }))
+                    })
+                })
+            }
+        )
+    )
+
+    /**
+     * The client info of a terminal-channel client: `clientCapabilities._meta.<key> = true`
+     * (`terminal_output_delta` for JetBrains Air, `terminal_output` for the Zed convention).
+     */
+    internal fun terminalChannelClientInfo(key: String = "terminal_output_delta"): ClientInfo =
+        testClientInfo(capabilities = ClientCapabilities(_meta = buildJsonObject { put(key, true) }))
+
     internal suspend fun newSession(
         client: Client,
         cwd: File,

@@ -1,6 +1,8 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.model.*
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.contentParts
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import net.dontdrinkandroot.acpagent.tools.mediaDisplayBlocks
@@ -30,6 +32,7 @@ internal fun buildReplayUpdates(
     plan: List<PlanEntry>,
     toolOutcomes: Map<String, String>,
     toolRegistry: ToolRegistry,
+    airClient: AirClient? = null,
 ): List<SessionUpdate> = buildList {
     history.forEach { item ->
         addAll(replayUserMessage(item))
@@ -57,12 +60,27 @@ internal fun buildReplayUpdates(
                     status = ToolCallStatus.PENDING,
                     locations = tool?.let { toolLocations(it, args) } ?: emptyList(),
                     rawInput = args,
+                    _meta = airMcpToolCallMeta(airClient, tool?.mcpIdentity),
                 )
             )
         }
     }
     plan.takeIf { it.isNotEmpty() }?.let { add(SessionUpdate.PlanUpdate(it)) }
 }
+
+/**
+ * The Air `loadReplayEnd` marker: one `session_info_update` carrying
+ * `_meta.jetbrains.air = {version: 1, loadReplayEnd: true}` and neither
+ * `title` nor `updatedAt` (a null would clear the client's value), sent after
+ * the last replayed update. Null for a client that is not Air or did not
+ * declare `loadReplayEnd`.
+ */
+internal fun airLoadReplayEndUpdate(airClient: AirClient?): SessionUpdate.SessionInfoUpdate? =
+    if (airClient?.declares(AIR_CAPABILITY_LOAD_REPLAY_END) == true) {
+        SessionUpdate.SessionInfoUpdate(_meta = airMeta { put("loadReplayEnd", JsonPrimitive(true)) })
+    } else {
+        null
+    }
 
 /**
  * The user chunks of one user message: its text (if any) followed by the media

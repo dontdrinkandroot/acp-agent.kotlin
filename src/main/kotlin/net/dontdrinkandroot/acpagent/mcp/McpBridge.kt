@@ -10,6 +10,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.serialization.json.*
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.tools.AgentTool
+import net.dontdrinkandroot.acpagent.tools.McpToolIdentity
 import net.dontdrinkandroot.acpagent.tools.ToolContext
 import net.dontdrinkandroot.acpagent.tools.ToolResult
 
@@ -60,6 +61,7 @@ public class McpTool(
     override val description = tool.description ?: "MCP tool '${tool.name}' from server '${server.name}'"
     override val kind: ToolKind = annotationsKind(tool, trustAnnotations)
     override val mutating: Boolean = !(trustAnnotations && tool.annotations?.readOnlyHint == true)
+    override val mcpIdentity: McpToolIdentity = McpToolIdentity(server.name, tool.name)
 
     /**
      * Deliberately independent of [mutating]: a server tool is gated by the

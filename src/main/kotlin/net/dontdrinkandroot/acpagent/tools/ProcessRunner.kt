@@ -1,6 +1,9 @@
 package net.dontdrinkandroot.acpagent.tools
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.channels.SendChannel
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -82,38 +85,45 @@ internal object ProcessRunner {
     }
 
     /**
-     * Reads a process stream into the shared [tail] until EOF. Blocking on a
-     * pipe whose far end is held open by a surviving child never returns; the
-     * caller bounds this by detaching the reader and using [StreamTail.snapshot].
+     * Reads a process stream into the shared [tail] until EOF, sending every decoded chunk into
+     * [chunks] in arrival order. Blocking on a pipe whose far end is held open by a surviving
+     * child never returns; the caller bounds this by detaching the reader and using
+     * [StreamTail.snapshot].
      */
-    private fun readStreamTail(stream: InputStream, tail: StreamTail) {
+    private suspend fun readStreamTail(stream: InputStream, tail: StreamTail, chunks: SendChannel<String>) {
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
             .onUnmappableCharacter(CodingErrorAction.REPLACE)
         val buffer = ByteArray(8192)
         while (true) {
-            val n = stream.read(buffer)
+            val n = runInterruptible { stream.read(buffer) }
             if (n == -1) break
-            tail.append(decoder.decode(ByteBuffer.wrap(buffer, 0, n)).toString())
+            val text = decoder.decode(ByteBuffer.wrap(buffer, 0, n)).toString()
+            tail.append(text)
+            if (text.isNotEmpty()) chunks.send(text)
         }
-        tail.append(decoder.decode(ByteBuffer.allocate(0)).toString())
+        val rest = decoder.decode(ByteBuffer.allocate(0)).toString()
+        tail.append(rest)
+        if (rest.isNotEmpty()) chunks.send(rest)
     }
 
     /**
-     * Starts a reader of one process stream into [tail]. A reader I/O error is
-     * recorded into the captured output instead of failing the whole tool call.
+     * Starts a reader of one process stream into [tail] and [chunks]. A reader I/O error is
+     * recorded into the captured output instead of failing the whole tool call; a send on an
+     * already closed channel means the call ended and ends the reader.
      */
     private fun startStreamReader(
         scope: CoroutineScope,
         stream: InputStream,
         tail: StreamTail,
+        chunks: SendChannel<String>,
     ): Deferred<Unit> = scope.async {
-        runInterruptible {
-            try {
-                readStreamTail(stream, tail)
-            } catch (e: IOException) {
-                tail.recordError(e)
-            }
+        try {
+            readStreamTail(stream, tail, chunks)
+        } catch (e: IOException) {
+            tail.recordError(e)
+        } catch (_: ClosedSendChannelException) {
+            // The call already ended and closed its channel; nothing left to deliver.
         }
     }
 
@@ -123,65 +133,86 @@ internal object ProcessRunner {
      * so the positional-parameter channel cannot drift between the modes. [environment] replaces
      * the child's environment when non-null (the sandboxed runner's composed set); null inherits
      * the agent's, which is the direct mode's behavior.
+     *
+     * [onOutput] runs in the caller's coroutine context for every decoded chunk of stdout and
+     * stderr in arrival order while the process still runs - the session's event sink is a
+     * `flow { }` collector and only allows emissions from its own context, which is why the
+     * blocking wait and the draining live in child coroutines and this function only receives.
+     * [onStarted] runs once a process was spawned (a spawn failure throws before it).
      */
     public suspend fun run(
         argv: List<String>,
         cwd: String? = null,
         timeoutSeconds: Long = 600,
         environment: Map<String, String>? = null,
-    ): ProcessResult = withContext(Dispatchers.IO) {
-        val process = ProcessBuilder(argv)
-            .apply {
-                cwd?.let { directory(File(it)) }
-                environment?.let { composed ->
-                    environment().clear()
-                    environment().putAll(composed)
+        onStarted: () -> Unit = {},
+        onOutput: suspend (String) -> Unit = {},
+    ): ProcessResult = coroutineScope {
+        // The blocking spawn runs on IO; the caller's context stays free for the output callback.
+        val process = async(Dispatchers.IO) {
+            ProcessBuilder(argv)
+                .apply {
+                    cwd?.let { directory(File(it)) }
+                    environment?.let { composed ->
+                        environment().clear()
+                        environment().putAll(composed)
+                    }
                 }
-            }
-            .start()
-        // The reader coroutines live in their own scope so a stuck read cannot
-        // hold up the enclosing withContext: runInterruptible makes the
-        // blocking reads responsive to cancellation, but a read blocked on a
-        // pipe whose far end is held open by a surviving child cannot be
-        // unblocked portably via Thread.interrupt — see the bounded drain.
-
+                .start()
+        }.await()
+        onStarted()
+        // One bounded channel carries both streams, so stdout and stderr chunks keep the order
+        // the readers decoded them in; a slow client backpressures through the pipe.
+        val chunks = Channel<String>(Channel.BUFFERED)
+        // The reader coroutines live in their own scope so a stuck read cannot hold up the
+        // enclosing scope: each blocking read runs interruptibly, but a read blocked on a pipe
+        // whose far end is held open by a surviving child cannot be unblocked portably.
         val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val stdoutTail = StreamTail()
         val stderrTail = StreamTail()
-        val stdout = startStreamReader(readerScope, process.inputStream, stdoutTail)
-        val stderr = startStreamReader(readerScope, process.errorStream, stderrTail)
-        val finished = try {
-            runInterruptible { process.waitFor(timeoutSeconds, TimeUnit.SECONDS) }
-        } catch (e: CancellationException) {
-            killProcessTree(process)
+        val stdout = startStreamReader(readerScope, process.inputStream, stdoutTail, chunks)
+        val stderr = startStreamReader(readerScope, process.errorStream, stderrTail, chunks)
+        val finished = CompletableDeferred<Boolean>()
+        launch(Dispatchers.IO) {
+            val completed = runInterruptible { process.waitFor(timeoutSeconds, TimeUnit.SECONDS) }
+            if (!completed) {
+                killProcessTree(process)
+            }
+            // Bounded drain: normally the readers finish as soon as the process (and its
+            // subtree) exited and the OS closed the pipes. When a child inherited the pipe
+            // descriptors and outlived its parent (e.g. a backgrounded `(sleep 100) &`), the
+            // pipes stay open and the reads block forever. First the whole tree is
+            // force-killed so the surviving child's pipe ends close; a short second drain
+            // usually completes. A reader that still does not finish is detached and the
+            // output captured so far is snapshotted - never discarded.
+            if (!drainReaders(stdout, stderr, DRAIN_GRACE_MILLIS)) {
+                runCatching { process.descendants().forEach { it.destroyForcibly() } }
+                runCatching { process.destroyForcibly() }
+                drainReaders(stdout, stderr, DRAIN_GRACE_MILLIS)
+            }
+            finished.complete(completed)
+            // Closing the channel ends the receive loop below.
+            chunks.close()
+        }
+        try {
+            for (chunk in chunks) onOutput(chunk)
+            val completed = finished.await()
+            ProcessResult(
+                exitCode = if (completed) process.exitValue() else -1,
+                stdout = stdoutTail.snapshot(),
+                stderr = stderrTail.snapshot(),
+                timedOut = !completed,
+            )
+        } finally {
+            // Every exit short of a finished wait - a cancellation before or while waiting, or a
+            // failing output callback - must not leave the process tree or its readers behind,
+            // not even when the waiting coroutine was cancelled before it ever ran.
+            if (!finished.isCompleted) {
+                killProcessTree(process)
+            }
+            chunks.close()
             readerScope.cancel()
-            throw e
         }
-        if (!finished) {
-            killProcessTree(process)
-        }
-
-        // Bounded drain: normally the readers finish as soon as the process
-        // (and its subtree) exited and the OS closed the pipes. When a child
-        // inherited the pipe descriptors and outlived its parent (e.g. a
-        // backgrounded `(sleep 100) &`), the pipes stay open and the reads
-        // block forever. First the whole tree is force-killed so the surviving
-        // child's pipe ends close; a short second drain usually completes. A
-        // reader that still does not finish is detached and the output captured
-        // so far is snapshotted - never discarded.
-        if (!drainReaders(stdout, stderr, DRAIN_GRACE_MILLIS)) {
-            runCatching { process.descendants().forEach { it.destroyForcibly() } }
-            runCatching { process.destroyForcibly() }
-            drainReaders(stdout, stderr, DRAIN_GRACE_MILLIS)
-        }
-        val result = ProcessResult(
-            exitCode = if (finished) process.exitValue() else -1,
-            stdout = stdoutTail.snapshot(),
-            stderr = stderrTail.snapshot(),
-            timedOut = !finished,
-        )
-        readerScope.cancel()
-        result
     }
 
     /**
@@ -230,7 +261,10 @@ internal suspend fun runShellCommand(
     args: List<String> = emptyList(),
 ): ToolResult =
     executeSafely(failureLabel) {
-        val result = context.commandRunner.run(command, args)
+        val sink = context.commandOutput
+        val result = context.commandRunner.run(command, args, sink)
+        // The exit code the terminal channel reports: null when the timeout killed the process.
+        sink?.markExited(if (result.timedOut) null else result.exitCode)
         if (result.exitCode != 0 && !result.timedOut) {
             innerSandboxFailure(result.stderr)?.let { return@executeSafely ToolResult(it, true) }
         }

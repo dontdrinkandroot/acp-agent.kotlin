@@ -23,6 +23,7 @@ public class RunTool internal constructor(private val cwd: String) : AgentTool {
 
     override val kind = ToolKind.EXECUTE
     override val mutating = false
+    override val isCommandTool = true
     override fun title(arguments: JsonObject): String? =
         formatRunToolTitle(arguments.stringArg("config"), arguments.stringListArg("args"))
 

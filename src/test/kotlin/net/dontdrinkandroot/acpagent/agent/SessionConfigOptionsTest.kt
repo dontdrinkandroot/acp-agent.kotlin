@@ -6,9 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.llm.OpenRouterEndpoint
@@ -30,6 +32,7 @@ import com.agentclientprotocol.model.*
 @Pins("model-configuration", "The model switch resets reasoning and provider")
 @Pins("model-configuration", "The provider option offers auto and the model's providers")
 @Pins("model-configuration", "The reasoning option follows the model's capability")
+@Pins("air-extensions", "Session modes carry the Air kind hint")
 class SessionConfigOptionsTest {
 
     private val modes = listOf(
@@ -280,6 +283,23 @@ class SessionConfigOptionsTest {
             o.apply(SessionConfigId("mode"), SessionConfigOptionValue.of("bogus"))
         }
         assertEquals(JsonRpcErrorCode.INVALID_PARAMS.code, e.code)
+    }
+
+    @Test
+    fun `mode option values carry the mode's meta and none without it`() {
+        val s = state()
+        val airModes = listOf(
+            SessionMode(SessionModeId("plan"), "Plan", "desc", _meta = airMeta { put("kind", "plan") }),
+            SessionMode(SessionModeId("build"), "Build", "desc", _meta = airMeta { put("kind", "standard") }),
+            SessionMode(SessionModeId("bash"), "Bash", "desc", _meta = airMeta { put("kind", "standard") }),
+        )
+        val airOption = SessionConfigOptions(airModes, listOf(model()), s).options().first() as SessionConfigOption.Select
+        val airFlat = airOption.options as SessionConfigSelectOptions.Flat
+        assertEquals(airModes.map { it._meta }, airFlat.options.map { it._meta })
+
+        val plainOption = options(s).options().first() as SessionConfigOption.Select
+        val plainFlat = plainOption.options as SessionConfigSelectOptions.Flat
+        assertTrue(plainFlat.options.all { it._meta == null })
     }
 
     @Test

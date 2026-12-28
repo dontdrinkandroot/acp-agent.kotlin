@@ -9,9 +9,12 @@ import com.agentclientprotocol.common.SessionCreationParameters
 import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.acpFail
 import com.agentclientprotocol.protocol.jsonRpcInvalidParams
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.BuildInfo
 import java.time.Instant
 import java.time.ZoneId
@@ -38,18 +41,25 @@ internal val ACTIVE_SESSION_META: JsonObject = JsonObject(mapOf(ACTIVE_SESSION_M
  * on top of the shared MCP/LlmClient wiring.
  */
 internal interface AgentSessionFactory {
-    public suspend fun create(parameters: SessionCreationParameters): AgentSessionImpl
+    public suspend fun create(parameters: SessionCreationParameters, airClient: AirClient?): AgentSessionImpl
 
     public suspend fun restore(
         record: SessionRecord,
         parameters: SessionCreationParameters,
-        replay: Boolean
+        replay: Boolean,
+        airClient: AirClient?,
     ): AgentSessionImpl
 }
 
 internal class AgentSupportImpl(
     private val sessionFactory: AgentSessionFactory,
     private val sessionStore: SessionStore,
+    /**
+     * The writer lease of every session this process opens. Required (no default, like
+     * `ToolContext.commandRunner`): a construction path that forgot it must not serve sessions
+     * unguarded.
+     */
+    private val writerGuard: SessionWriterGuard,
     private val zoneId: ZoneId = ZoneId.systemDefault(),
     /**
      * Why a session `cwd` cannot be served, or null when it can
@@ -59,6 +69,8 @@ internal class AgentSupportImpl(
     private val cwdProblem: (String) -> String? = ::sessionCwdProblem,
 ) : AgentSupport {
 
+    private val logger = KotlinLogging.logger {}
+
     /**
      * The sessions open in this process. An entry is dropped when its session
      * ends - closed, deleted, or a failed load replay - so it never stays
@@ -66,8 +78,17 @@ internal class AgentSupportImpl(
      */
     private val sessions = ConcurrentHashMap<SessionId, AgentSessionImpl>()
 
+    /**
+     * The client declaration parsed from `initialize` (the one request carrying
+     * it), handed to every session the connection opens; null until then or
+     * when the client is not JetBrains Air.
+     */
+    @Volatile
+    private var airClient: AirClient? = null
+
     @OptIn(UnstableApi::class)
     override suspend fun initialize(clientInfo: ClientInfo): AgentInfo {
+        airClient = parseAirClient(clientInfo.capabilities._meta)
         return AgentInfo(
             capabilities = AgentCapabilities(
                 loadSession = true,
@@ -88,13 +109,31 @@ internal class AgentSupportImpl(
                 name = "acp-agent",
                 version = BuildInfo.version,
                 title = "ACP Agent (Kotlin)"
-            )
+            ),
+            // Air clients learn the writer guard here; every client gets the refusal itself.
+            _meta = airClient?.let {
+                airMeta {
+                    put("capabilities", buildJsonArray { add(JsonPrimitive(SESSION_WRITER_GUARD_CAPABILITY)) })
+                }
+            },
         )
     }
 
     override suspend fun createSession(sessionParameters: SessionCreationParameters): AgentSession {
         refuseUnusableCwd(sessionParameters.cwd)
-        return register(sessionFactory.create(sessionParameters))
+        val session = sessionFactory.create(sessionParameters, airClient)
+        val id = session.sessionId.value
+        val claim = try {
+            writerGuard.claim(id)
+        } catch (e: SessionWriterException) {
+            runCatching { session.close(null) }
+            throw sessionWriterFailure(e)
+        }
+        if (claim is WriterClaim.HeldByOther) {
+            runCatching { session.close(null) }
+            throw activeWriterRefusal(id, claim.holder)
+        }
+        return register(session)
     }
 
     override suspend fun loadSession(sessionId: SessionId, sessionParameters: SessionCreationParameters): AgentSession {
@@ -119,7 +158,12 @@ internal class AgentSupportImpl(
     private fun register(session: AgentSessionImpl): AgentSessionImpl {
         val sessionId = session.sessionId
         sessions[sessionId] = session
-        session.onSessionReleased { sessions.remove(sessionId, session) }
+        // The one release path: close, delete and a failed replay all reach it, so the lease
+        // goes with the in-process entry and no per-request bookkeeping is needed.
+        session.onSessionReleased {
+            sessions.remove(sessionId, session)
+            releaseWriterLease(sessionId.value)
+        }
         return session
     }
 
@@ -141,7 +185,25 @@ internal class AgentSupportImpl(
         if (sessions.containsKey(sessionId)) {
             jsonRpcInvalidParams("session \"$id\" is already active")
         }
-        return sessionFactory.restore(record, parameters, replay)
+        // Before the factory, so a refused second writer prepares nothing (no scratch dir, no
+        // MCP connection, no model fetch).
+        val claim = try {
+            writerGuard.claim(id)
+        } catch (e: SessionWriterException) {
+            throw sessionWriterFailure(e)
+        }
+        if (claim is WriterClaim.HeldByOther) throw activeWriterRefusal(id, claim.holder)
+        return try {
+            sessionFactory.restore(record, parameters, replay, airClient)
+        } catch (e: Throwable) {
+            releaseWriterLease(id)
+            throw e
+        }
+    }
+
+    private fun releaseWriterLease(id: String) {
+        runCatching { writerGuard.release(id) }
+            .onFailure { logger.warn(it) { "Failed to release the writer lease of session $id" } }
     }
 
     /**
@@ -206,8 +268,15 @@ internal class AgentSupportImpl(
     override suspend fun deleteSession(sessionId: SessionId, _meta: JsonElement?): DeleteSessionResponse {
         val id = sessionId.value
         requireMintableSessionId(id)
-        sessions.remove(sessionId)?.delete()
-            ?: sessionStore.delete(id)
+        val open = sessions.remove(sessionId)
+        if (open != null) {
+            open.delete()
+        } else {
+            sessionStore.delete(id)
+            // Delete keeps working for a held session; only a lease no live process holds goes.
+            runCatching { writerGuard.deleteLeaseIfNotHeld(id) }
+                .onFailure { logger.warn(it) { "Failed to remove the writer lease of session $id" } }
+        }
         return DeleteSessionResponse()
     }
 }

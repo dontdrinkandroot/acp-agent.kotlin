@@ -167,8 +167,10 @@ class E2eCompactTest : E2eAgentTest() {
                 }
                 withTimeout(60_000) { llmMock.firstRequestStarted.await() }
                 session.cancel()
-                llmMock.releaseFirstRequest()
+                // Await the cancelled turn before opening the held LLM gate: releasing it first
+                // races the cancel notification, and the response then ends the turn as END_TURN.
                 val outcome = promptJob.await()
+                llmMock.releaseFirstRequest()
                 assertTrue(
                     outcome.isSuccess,
                     "the cancelled prompt answers instead of throwing: ${outcome.exceptionOrNull()}"

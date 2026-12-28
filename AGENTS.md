@@ -178,15 +178,16 @@ summary here; observable behaviour is under `openspec/specs/`, one-off detail in
   resolution, XDG.
 - `llm/` - the Responses-API transport (hand-rolled SSE scan), owned wire models,
   `ChatCompleter`; `providerrouting/` - auto routing and its endpoints cache.
-- `agent/` - the session: record/store, state, mode machine, prompt runner, tool-call executor,
-  system prompt, permission policy, replay, `/info`, `/compact` (compaction).
+- `agent/` - the session: record/store, cross-process writer lease (`ProcessIdentity.kt`,
+  `SessionWriterGuard.kt`), state, mode machine, prompt runner, tool-call executor, system
+  prompt, permission policy, replay, Air extensions (`AirExtensions.kt`), terminal channel
+  (`TerminalChannel.kt`), `/info`, `/compact`.
 - `mcp/` - MCP consumption (stdio, streamable HTTP, classic SSE) and tool bridging.
 - `mounts/` - the read-only mount inputs the command view renders (host facts, host probes, the
-  tool-cache table + validation, Gradle leaf resolution, Android SDK and Android user home).
-  The Android user home (`ANDROID_USER_HOME`, default `$HOME/.android`) holds the debug keystore
-  and `adbkey`; a fresh private home would otherwise mint a new key each time. adb ignores
-  `ANDROID_USER_HOME` and reads only `$HOME/.android` (AOSP issue 264750809), so a relocated
-  preference directory keeps `$HOME/.android` mounted too.
+  tool-cache table + validation, Gradle leaf resolution, Android SDK and Android user home). The
+  Android user home (`ANDROID_USER_HOME`, default `$HOME/.android`) holds the debug keystore and
+  `adbkey`; adb ignores `ANDROID_USER_HOME` and reads only `$HOME/.android` (AOSP issue
+  264750809), so a relocated preference directory keeps `$HOME/.android` mounted too.
 - `tools/` - the tool set + `ToolRegistry`/`ToolCatalog`, `FileStore`, walkers, caps, exclusion
   and diff policies; media tools (`read_image`/`read_pdf`, magic-byte formats, image
   normalisation, PDF rendering), `ToolMedia`; the inner sandbox (`InnerSandboxView` composer,
@@ -242,18 +243,21 @@ archive first, then repoint.
   installed releases), `configuration` (files, profiles, parser, key file, XDG, overlay, project
   MCP declaration, command cache sharing), `inner-sandbox` (the per-command view, its environment
   and its unavailability).
-- **Sessions** - `session-lifecycle` (create/cwd gate, record, replay, list, title, pairing, end),
+- **Sessions** - `session-lifecycle` (create/cwd gate, record, replay, list, title, pairing, end,
+  one live writer lease per record),
   `agent-turn` (budget, wind-down, abnormal completions, repeat guard, cancellation),
   `system-prompt`, `prompt-content`, `context-compaction` (manual `/compact`: size-budget cut,
   chunked summarize fold, persisted compaction state + derived model view; history/replay stay
   complete; ACP `compaction_update` is stage 2, blocked on the SDK's v1 API).
 - **Models & integrations** - `model-configuration` (options), `llm-streaming` (SSE, request
   shape), `provider-routing` (auto policy), `plan-tracking`, `mcp-consumption` (transports,
-  bridging, stdio launch contract, project MCP servers).
+  bridging, stdio launch contract, project MCP servers), `air-extensions` (JetBrains Air
+  declaration and tier-1 `_meta.jetbrains.air` payloads).
 - **Tools** - `file-tools`, `media-tools` (multimodal tool-result channel, `read_image`/
   `read_pdf`, image/PDF normalisation, capability gates), `command-execution` (`bash`),
-  `run-configurations`, `web-fetch`, `utility-tools` (`calc`, `get_current_mode`,
-  `check_agents_md_budget`), `permissions`, `tool-call-presentation`.
+  `command-output-streaming` (terminal channel for `bash`/`run`), `run-configurations`,
+  `web-fetch`, `utility-tools` (`calc`, `get_current_mode`, `check_agents_md_budget`),
+  `permissions`, `tool-call-presentation`.
 
 ## Testing
 
@@ -282,36 +286,31 @@ closure "no environment variable selects a mode"; `InnerSandboxViewTest` covers 
 on a real fixture tree, `CommandSandboxTest` the probe with a fake helper on a private `PATH`.
 
 **e2e change policy**: e2e scenarios pin the **wire contract** - protocol flow, security
-boundaries, session/replay semantics - not internal orchestration (call counts, mock filler, chunk
-splits). A behavioral change may need an assertion update: same commit, one-line comment, a pin of
-equal strength; an e2e failure without a behavioral change is a test-design smell. Prefer
-effect-based assertions ("load makes no LLM calls") over exact counts.
+boundaries, session/replay semantics - never internal orchestration (call counts, mock filler,
+chunk splits). A behavioral change may update an assertion in the same commit with an equal pin;
+an e2e failure without a behavioral change is a test-design smell.
 
 **Inner sandbox in e2e**: the harness disables the layer (`E2eAgentTest.agentArguments()` returns
-`--no-sandbox`) because the suite must test the agent, not the host's namespace permissions;
-`E2eInnerSandboxTest` overrides it and skips when no usable `bwrap` exists or the test already runs
-inside a user namespace (a nested sandbox is not supported).
+`--no-sandbox`) because the suite must test the agent, not the host's namespaces; `E2eInnerSandboxTest`
+overrides it and skips when no usable `bwrap` exists or it already runs inside a user namespace.
 
-**Manual validation** (outside the run configurations): `lint_scripts` for `bash -n` +
-`shellcheck` on the wrapper, release builder and helpers; then smoke-test `bin/acp-agent` by piping
-an `initialize` request into it (keep stdin open briefly) with the key file in place. Client-side
-rendering (`/info`, tool-call titles, media image blocks in tool-call content and replayed user
-chunks) is verified by hand in the JetBrains client. For the inner
-sandbox, run one real `run` of the `compile` configuration and compare it with a `--no-sandbox`
-start - it shows whether the host toolchain lives inside the view (`~/.sdkman`/`~/.nvm`/`/opt/jdk`
-needs a tier) and what a per-command cold Gradle daemon costs.
+**Manual validation** (outside the run configurations): `lint_scripts` for `bash -n` + `shellcheck`
+on the wrapper, release builder and helpers; smoke-test `bin/acp-agent` by piping an `initialize`
+request into it (keep stdin open briefly) with the key file in place. Client-side rendering
+(`/info`, tool-call titles, media blocks in tool-call content) is verified by hand in the JetBrains
+client. For the inner sandbox, compare one real `run` of `compile` with a `--no-sandbox` start.
 
 **ACP SDK upgrade checklist** (`com.agentclientprotocol:acp`): read the release notes and
 re-verify against the resolved sources (`sources` unpacks `acp-jvm-<version>/`): (1)
 `model/SessionUpdate.kt` - the v1 `SessionUpdate.ToolCall` still has no programmatic `name`
 member (checked at 0.36.0), so that absence is pinned on the raw wire only (issue #64); once
 the model carries it, emit it (`ToolCallExecutor`, `ReplayUpdates`), drop the rule from
-`tool-call-presentation` and close #64; (2) v1 prompt/cancel (since 0.35.0: one turn at a time
-per session, overlapping prompt `-32603`, cancel targets its own turn, cancelled turn answers
-`CANCELLED` after `AgentSession.cancel()`; `E2eCancelTest`); `AcpRequestCancelledException` is
-deliberately *not* a `CancellationException`; (3) `AgentSupport` - `deleteSession` must keep
-succeeding for unknown ids (`AgentSupportImplTest`), `session/list` paging over our `Sequence`
-(10 + `nextCursor`, unexercised); (4) JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`,
+`tool-call-presentation` and close #64; (2) v1 prompt/cancel (one turn at a time per session,
+overlapping prompt `-32603`, cancel targets its own turn, cancelled turn answers `CANCELLED`
+after `AgentSession.cancel()`; `E2eCancelTest`); `AcpRequestCancelledException` is deliberately
+*not* a `CancellationException`; (3) `AgentSupport` - `deleteSession` must keep succeeding for
+unknown ids (`AgentSupportImplTest`), `session/list` paging over our `Sequence` (10 +
+`nextCursor`, unexercised); (4) JSON-RPC helpers (`AcpExpectedError`, `JsonRpcException`,
 `acpFail`, `jsonRpcInvalidParams`, `ACPJson`) stay stable; (5) since 0.36.0 `session/close` is
 stable and an unknown or already closed id answers an empty response without calling
 `AgentSession.close` (`E2eSessionPersistenceTest`).
@@ -324,92 +323,99 @@ stable and an unknown or already closed id answers an empty response without cal
   does this (with `org.slf4j.simpleLogger.logFile=System.err`) before `runAgent` creates the
   first logger; do not move a top-level `val logger` ahead of it.
 - **Assistant history items need `id` and `status`.** The Responses input rejects an assistant
-  `message` without them, so a provider item is captured verbatim, while a synthesized one
-  (continue note, wind-down summary, interrupted/content-filter note) carries a generated
-  `msg_<uuidv7>` id and `status: "completed"` (`PromptRunnerTest`).
+  `message` without them: a provider item is captured verbatim, a synthesized one (continue note,
+  wind-down summary, interrupted/content-filter note) carries `msg_<uuidv7>` and `status: "completed"` (`PromptRunnerTest`).
 - **LLM wire JSON settings are load-bearing.** The shared `llmWireJson` (`llm/LlmWire.kt`) keeps
   `namingStrategy = JsonNamingStrategy.SnakeCase` (without it `call_id`/`output_tokens` silently
-  fail to parse), `ignoreUnknownKeys`, `explicitNulls = false`, `encodeDefaults = true`. Do not
-  create a second `Json` for LLM wire data: `LlmResponseGoldensTest` pins the request shape and
-  the session store reuses the instance.
-- **Stale e2e binary**: a single test run from the IDE against an old `installDist` validates
-  stale sources - re-link first.
+  fail to parse), `ignoreUnknownKeys`, `explicitNulls = false`, `encodeDefaults = true`; do not
+  create a second `Json`: `LlmResponseGoldensTest` pins the shape, the store reuses the instance.
+- **Stale e2e binary**: an IDE test run against an old `installDist` validates stale sources - re-link first.
 - **A build must never rewrite the files a running agent loads classes from.** Classes load from
-  `lib/*.jar` lazily, so a jar replaced under a running JVM turns its next still-unloaded class into
-  a `NoClassDefFoundError` naming the class in internal form
-  (`net/…/agent/AgentSessionImpl$prompt$2$2` is the cancelled-turn persist lambda) - surfaced as
-  `-32603`, cached for that JVM's life. Hence the split: `test`/`installDist` own `build/install/`
-  (which nothing long-lived runs from), the wrapper execs an immutable `dist/agent/` release leased
-  by PID, and only `bin/build-agent` installs. Keep the launch path build-free.
+  `lib/*.jar` lazily, so a replaced jar turns the next still-unloaded class into a
+  `NoClassDefFoundError` (surfaced as `-32603`, cached for that JVM's life). Hence: `test`/`installDist`
+  own `build/install/` (which nothing long-lived runs from), the wrapper execs an immutable
+  `dist/agent/` release leased by PID, and only `bin/build-agent` installs.
 - **One file-selection grammar** (`tools/GlobGrammar.kt`) serves `grep`'s filter, `glob`'s
   `pattern` and the `.aiignore` rules (`GlobPattern.verdict`, a rule verdict next to `selects`).
   Candidates are the root-relative path plus the cwd-relative one when the root lies inside it; a
-  branch without `/` tests the basename, a leading `/` pins to the anchor, a leading `!` always
-  negates. `.git` and symlinks are the only skips by name; a negated branch also prunes a
-  matching directory entry, and `.aiignore` is the only ignore file consulted as a rule. An
-  exclusion rule anchors at its own file's directory (never the cwd) and is tested against the
-  judged path relative to it. `SearchCounters` renders the one result note: always on an empty
-  result, on a hit only what was withheld.
+  branch without `/` tests the basename, a leading `/` anchors, a leading `!` negates. `.git` and
+  symlinks are the only skips by name; a negated branch also prunes a matching directory entry,
+  and `.aiignore` is the only ignore file consulted. An exclusion rule anchors at its own file's
+  directory (never the cwd); `SearchCounters` renders the one result note (always on empty, else
+  what was withheld).
 - **The tool boundary has two failure classes.** `executeSafely` converts every non-cancellation
-  failure into an error result; `InvalidToolArguments` (from
-  `requiredString`/`optionalString`/`rejectNull`) keeps its bare text, everything else gets the
-  `"<label>: "` prefix; `ToolTarget.Rejected` therefore means only "the policy excluded this
-  path". A tool whose prologue *reads policy* (the `.aiignore` chain, via
-  `resolveToolTarget`/`RootedExclusions`) puts that prologue in `toolCall { }` instead, so a
-  broken rule file still throws to the executor - pinned by `MoveDirectoryToolTest`.
+  failure into an error result; `InvalidToolArguments` (`requiredString`/`optionalString`/`rejectNull`)
+  keeps its bare text, everything else gets the `"<label>: "` prefix; `ToolTarget.Rejected` means
+  only "the policy excluded this path". A tool whose prologue *reads policy* (the `.aiignore`
+  chain, via `resolveToolTarget`/`RootedExclusions`) puts it in `toolCall { }` instead, so a broken
+  rule file still throws to the executor - pinned by `MoveDirectoryToolTest`.
 - **The exclusion policy is one per turn.** `FileAccessExclusions` (`tools/FileAccessExclusions.kt`,
   `tools/AiIgnoreChain.kt`) composes the code floor with the `.aiignore` chain behind one
   `verdict(path, entryKind, axis)`. The chain root is the outermost trusted directory containing
   the path (cwd, both tiers, scratch); a `.aiignore` governs its own directory's contents and a
   broken one throws - cached for the turn, never a silent fallback. The floor is a complete layer
-  above the chain (`.env*.local` read+write except the Symfony dev/test overrides
-  `.env.dev.local` and `.env.test.local`, `.aiignore` read-only, the session project's
-  `.ddr-acp-agent/` directory write-only, scoped to the cwd: outside-cwd paths are tested by
-  basename for bare rules only) and outranks `!` re-admission. Policy files are readable but never
-  writable; `delete_directory`/`move_directory` gate on the write axis over every entry (empty
-  excluded directories included) before mutating. No size cap; the ancestor-directory verdict is
-  memoized per directory, not per entry, per turn; a rule edit applies from the next turn.
+  above the chain (`.env*.local` read+write except `.env.dev.local`/`.env.test.local`, `.aiignore`
+  read-only, the session project's `.ddr-acp-agent/` write-only, cwd-scoped: outside-cwd paths
+  match bare basename rules only) and outranks `!` re-admission. Policy files are readable but never
+  writable; `delete_`/`move_directory` gate on the write axis over every entry (empty excluded
+  directories included) before mutating. The ancestor verdict is memoized per directory per turn.
 - **A file read at test runtime is not an input by default** - a spec or schema edit would leave
   `test` UP-TO-DATE. `test_fresh` reruns everything; declare the file as an input (as `openspec/**`
   and `schemas/**` do).
-- **The launch directory is not the project.** JetBrains runs every local ACP agent inside
-  `~/.cache/JetBrains/<IDE>/air/acp-process/acp_<agent>`, so anything project-scoped must come from
-  the session cwd (`session/new`, or the record's cwd on load/resume). `Config.load` therefore
-  never reads the overlay; `Config.withProjectOverlay(cwd)` does, in session assembly.
-  `readProjectMcpConfig(cwd)` reads `.ddr-acp-agent/mcp.json` before any host write (strict,
-  literal-only, add-only; client servers connect first so their tools win collisions). A broken
-  overlay or MCP file fails `session/new` (`-32603`, naming the file), not the process, and the
-  inner sandbox's tiers are per-session facts (`InnerSandboxSession`), not `InnerSandboxBase` ones.
+- **The launch directory is not the project.** JetBrains launches local agents inside
+  `~/.cache/JetBrains/<IDE>/air/acp-process/acp_<agent>`, so project facts come from the session
+  cwd (`session/new` or the record). `Config.withProjectOverlay(cwd)` resolves the overlay and
+  `readProjectMcpConfig(cwd)` the strict, literal-only MCP declaration before any host write; a
+  broken one fails that session (`-32603`, naming the file), not the process. Sandbox tiers are
+  per-session facts (`InnerSandboxSession`), never `InnerSandboxBase` ones.
 - **The inner sandbox composes per command, never per turn.** `composeInnerSandboxView`
-  (`tools/InnerSandboxView.kt`) is pure and must stay free of host writes; the walk builds its *own*
-  `FileAccessExclusions` (a per-turn instance would replay the turn's cached verdicts and
-  break the "a rule edit applies from the next command" cadence). Nothing is created at
-  composition time: `<state dir>/empty-mask` and `<scratch>/tmp/<sessionId>` are prepared by
-  session assembly, and a missing one fails the command naming the path. Masks are composed last
-  and only ever cover entries that exist; a mask's source must never be a bound path (the state
-  directory is masked, the scratch directory is not - that is why `empty-mask` lives in the
-  state directory).
+  (`tools/InnerSandboxView.kt`) stays pure and write-free; the walk builds its *own*
+  `FileAccessExclusions` (a per-turn instance would replay cached verdicts and break the "rule
+  edit applies from the next command" cadence). `<state dir>/empty-mask` and
+  `<scratch>/tmp/<sessionId>` are prepared at session assembly; a missing one fails the command
+  naming the path. Masks come last and only cover existing entries; a mask's source must never be
+  a bound path (the state directory is masked, the scratch directory is not).
 - **The command view is a whitelist, so it fails closed.** A cwd that is the home directory or an
   ancestor of it is refused by name (its bind would re-expose `~/.ssh` and friends); a missing
   mount source, a broken `.aiignore`, an unreadable directory or the 100,000-directory bound all
-  fail the command instead of widening or narrowing the view silently. `--no-sandbox` is the only
+  fail the command instead of widening or narrowing the view. `--no-sandbox` is the only
   escape and it is a startup argument - never an env variable.
+- **Command output streams in the turn coroutine, never from a reader thread.** A `flow { }`
+  collector rejects emissions from another coroutine; `ProcessRunner.run` therefore runs the
+  blocking wait and drain in child coroutines on `Dispatchers.IO`, feeds decoded chunks over one
+  bounded `Channel` and calls its `onOutput` in the caller's context. `ToolContext.commandOutput`
+  is the per-call sink (`ToolCallExecutor` binds it via `withCommandOutput`; only `bash` and `run`
+  set `isCommandTool`), the key comes from `clientCapabilities._meta` (`agent/TerminalChannel.kt`).
+  Chunks are never persisted or replayed (`E2eCommandOutputTest`).
 - **`ToolContext.commandRunner` has no default** (like `fileExclusions`): a construction path that
-  forgot it must not silently spawn unsandboxed. `DirectCommandRunner` is the disabled mode's
-  behavior, `SandboxedCommandRunner` composes the view per call; both use `shellArgv`, so the
-  positional-parameter channel of `run` cannot drift between the modes.
+  forgot it must not spawn unsandboxed. `DirectCommandRunner` is the disabled mode,
+  `SandboxedCommandRunner` composes the view per call; both share `shellArgv`.
+- **One writer lease per session beside the record.** `<sessionsDir>/<id>.lease` (`{pid, start_time,
+  boot_id}` via `llmWireJson`) names the holder; `.writer.lock` (OS flock + JVM monitor)
+  serialises claim/release. Identity (`ProcessIdentity.kt`): PID + `/proc/<pid>/stat` field 22
+  after the last `)` + boot id; dead, reused-PID, other-boot or undecodable leases are stale. A
+  live foreign holder answers `-32600` `data.reason: "thread_active_writer"` (`activeWriterRefusal`):
+  load/resume before the factory, `prompt`/mode/model/config in `ensureActive()`;
+  `SessionState.persist()` skips the write under a foreign live lease. `SessionStore.list()` reads
+  only `*.json`, the temp sweep only `session-*.tmp`. `AgentSupportImpl` requires the guard,
+  `AgentSessionImpl`/`SessionState` take it optionally; Air learns `sessionWriterGuard` in
+  `initialize._meta` (`E2eSessionWriterGuardTest`).
 - **Sandbox test fixtures live under `build/`** (never `/tmp`: covered roots and the mount skip
   policy would prune them or make the test depend on the host).
-- **Media is a second wire shape, not a second channel.** `function_call_output.output` is a
-  plain string for a text-only result (the old golden stays byte-identical) and an array of
-  `input_text` + `input_image`/`input_file` parts only with media; the shared walker (`llm/WireParts.kt`,
-  `agent/MediaWire.kt`) descends message `content` and output arrays for
-  projection, compaction, replay and the `input_file` plugin scan. `ModelCapabilities` is
-  fail-closed and read per call; `input_file` pins `file-parser`/`native`, never a parser engine.
-  Media fixtures are code-generated (`MediaFixtures.kt`).
+- **Media is a second wire shape, not a second channel.** `function_call_output.output` is a plain
+  string for a text-only result (the golden stays byte-identical) and an array of `input_text` +
+  `input_image`/`input_file` parts only with media; the shared walker (`llm/WireParts.kt`,
+  `agent/MediaWire.kt`) descends message `content` and output arrays for projection, compaction,
+  replay and the `input_file` plugin scan. `ModelCapabilities` is fail-closed, read per call;
+  `input_file` pins `file-parser`/`native`, never a parser engine. Fixtures: `MediaFixtures.kt`.
 - **Compaction counts media at fixed cost** (2,000/image, 8,000/`input_file`; `encodedChars` stays
-  literal): the summarize input carries placeholders and chunking measures that substituted view,
-  while the "summary smaller" check compares estimated tokens over the media-bearing range.
+  literal): the summarize input carries placeholders, the size check compares estimated tokens.
+- **JetBrains Air extensions are an opt-in namespace.** `AgentSupportImpl.initialize` parses
+  `clientCapabilities._meta.jetbrains.air` once into an `AirClient` (`agent/AirExtensions.kt`) and
+  hands it through the session factory; every Air-only key is gated on it, so other clients keep
+  the standard wire byte-for-byte. Air keys go through the one `airMeta` builder
+  (`_meta.jetbrains.air = {version: 1, ...}` beside sibling keys), never a hand-built object; tier
+  1 is mode `kind`, the permission record, MCP marking and `loadReplayEnd`; `rawOutput` is omitted.
 - **Gradle build cache can report a false green**: a `FROM-CACHE`/`UP-TO-DATE` run right after a
   test edit can hide failures - distrust a run without a `:test` execution line, use `test_fresh`.
 - **ktor client redirect plugin vs. the manual redirect loop**: any client used with `WebFetcher`
@@ -419,29 +425,24 @@ stable and an unknown or already closed id answers an empty response without cal
   zero-char reads (JDK 25; `jstack` shows `RUNNABLE` in `StreamDecoder.read`). The file line
   reader splits on `\n` bytes and decodes per line; take a `jstack` before blaming Gradle.
 - **CIO engine request timeout**: the ktor CIO engine applies a default **15s aggregate
-  `requestTimeout`** unless disabled (`engine { requestTimeout = 0 }`), silently killing any
-  completion that streams longer (`Request timeout has expired [url=..., request_timeout=unknown
-  ms]` - it looks like a server error but is client-side). Only SSE-plugin requests are exempt;
-  `LlmClient` disables it and guards with a 120s socket idle timeout.
+  `requestTimeout`** unless disabled (`engine { requestTimeout = 0 }`), silently killing long
+  completions (`Request timeout has expired ...` - looks like a server error, is client-side).
+  Only SSE-plugin requests are exempt; `LlmClient` disables it and guards with a 120s idle timeout.
 - **SDK session state reporting**: `asModeState()` builds the session response from
   `defaultMode` + `availableModes` (not the live `currentMode`), so a restored session must set
   `defaultMode` to its persisted mode.
-- **Client-side error surface**: the official SDK client rethrows JSON-RPC errors as
-  `AcpExpectedError` (message only); agent-side direct calls (unit tests) see `JsonRpcException`
-  for `jsonRpcInvalidParams`.
+- **Client-side error surface**: the SDK client rethrows JSON-RPC errors as `AcpExpectedError`
+  (message only); agent-side direct calls (unit tests) see `JsonRpcException` for `jsonRpcInvalidParams`.
 - **SDK session events and opening rules (0.36.0)**: `ClientSessionOperations.notify` takes a
-  `SessionEvent` (`Update` or the client-only `Setup` marker); agent code calls the
-  `SessionUpdate` extension `com.agentclientprotocol.common.notify` (import it). The client
-  refuses a second `loadSession`/`resumeSession` for an open or opening id locally with
-  `IllegalStateException` (close/forget first). `ClientSession.currentMode`/`configOptions` are
-  deprecated: track `notify` or read the `setConfigOption` response.
-- **Gradle lock timeout**: `Timeout waiting to lock ...` means an OS *flock* is held; idle
-  daemons keep `modules-2.lock` open without holding it and lock files keep the last owner's PID,
-  so only `flock -n <lock> true` proves contention. Gradle hands a lock over only when the waiter
-  *asks*, via a **loopback UDP** ping (`FileLockCommunicator`) that cannot cross network
-  namespaces - hence the command sandbox keeps the host network (gradle/gradle#851, not
-  configurable). First aid: `./gradlew --stop`, then classify: nothing flocked = retry, a visible
-  holder = wait or stop it, a flock without a visible process = a build on the shared **host**
+  `SessionEvent` (`Update` or the client-only `Setup`); agent code calls the `SessionUpdate`
+  extension `com.agentclientprotocol.common.notify`. The client refuses a second
+  `loadSession`/`resumeSession` for an open or opening id with `IllegalStateException`;
+  `currentMode`/`configOptions` are deprecated: track `notify` or read the `setConfigOption` answer.
+- **Gradle lock timeout**: `Timeout waiting to lock ...` is an OS *flock*; only `flock -n <lock>
+  true` proves contention (idle daemons keep `modules-2.lock` open without holding it). Gradle
+  hands a lock over via a **loopback UDP** ping that cannot cross network namespaces - hence the
+  command sandbox keeps the host network (gradle/gradle#851). First aid: `./gradlew --stop`;
+  nothing flocked = retry, visible holder = wait, flock without process = shared host
   `GRADLE_USER_HOME` (escalate). Never hand-delete a flocked lock file.
 
 ## Recipes

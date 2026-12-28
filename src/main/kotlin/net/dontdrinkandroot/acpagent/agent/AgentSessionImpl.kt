@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.BuildInfo
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.DEFAULT_PROFILE_NAME
@@ -63,6 +64,18 @@ internal class AgentSessionImpl(
     private val restored: SessionRecord? = null,
     private val replayOnLoad: Boolean = false,
     private val models: List<OpenRouterModel> = emptyList(),
+    /**
+     * The JetBrains Air declaration parsed from the connection's `initialize`
+     * request; null for any other client, whose wire stays the standard ACP one.
+     * Every Air-only `_meta` payload is gated on it.
+     */
+    private val airClient: AirClient? = null,
+    /**
+     * The cross-process writer lease guard: [ensureActive] refuses work while another live
+     * process holds the session's lease, and [SessionState.persist] skips the write. Optional
+     * (default null): unit constructions that never touch a lease keep the old behaviour.
+     */
+    private val writerGuard: SessionWriterGuard? = null,
 ) : AgentSession {
 
     /**
@@ -105,6 +118,15 @@ internal class AgentSessionImpl(
                 "session \"${sessionId.value}\" is no longer active",
             )
         }
+        val guard = writerGuard ?: return
+        // A missing or stale lease is claimed (takeover); a live foreign holder refuses before
+        // anything runs - no history append, no model call.
+        val claim = try {
+            guard.claim(sessionId.value)
+        } catch (e: SessionWriterException) {
+            throw sessionWriterFailure(e)
+        }
+        if (claim is WriterClaim.HeldByOther) throw activeWriterRefusal(sessionId.value, claim.holder)
     }
 
     private val state = SessionState(
@@ -115,6 +137,7 @@ internal class AgentSessionImpl(
         restored = restored,
         sessionStore = sessionStore,
         closeResources = { runBlocking { closeResources() } },
+        writerGuard = writerGuard,
     )
 
     /**
@@ -154,10 +177,14 @@ internal class AgentSessionImpl(
     private fun modelInfo(): OpenRouterModel? = models.forModel(state.currentModel)
 
     override val availableModes: List<SessionMode> = listOf(
-        SessionMode(MODE_PLAN, "Plan", "Read-only: research the code and present an implementation plan"),
-        SessionMode(MODE_BUILD, "Build", "Read, write, move and delete files to implement the task"),
-        SessionMode(MODE_BASH, "Bash", "Build plus a bash tool; every command asks the user for permission"),
+        sessionMode(MODE_PLAN, "Plan", "Read-only: research the code and present an implementation plan"),
+        sessionMode(MODE_BUILD, "Build", "Read, write, move and delete files to implement the task"),
+        sessionMode(MODE_BASH, "Bash", "Build plus a bash tool; every command asks the user for permission"),
     )
+
+    /** One advertised mode, carrying the Air kind hint for an Air client and no `_meta` otherwise. */
+    private fun sessionMode(id: SessionModeId, name: String, description: String): SessionMode =
+        SessionMode(id, name, description, _meta = airClient?.let { airMeta { put("kind", airModeKind(id)) } })
 
     private val sessionConfigOptions = SessionConfigOptions(
         availableModes, models, state,
@@ -165,7 +192,7 @@ internal class AgentSessionImpl(
         initialProviderOptions = initialProviderOptions,
     )
 
-    private val toolCallExecutor = ToolCallExecutor(toolRegistry, state, permissionPolicy)
+    private val toolCallExecutor = ToolCallExecutor(toolRegistry, state, permissionPolicy, airClient)
 
     private val promptRunner = PromptRunner(
         state = state,
@@ -279,7 +306,8 @@ internal class AgentSessionImpl(
         val client = clientOrNull() ?: return
         val (history, plan, toolOutcomes) = state.replaySnapshot()
         try {
-            buildReplayUpdates(history, plan, toolOutcomes, toolRegistry).forEach { client.notify(it) }
+            buildReplayUpdates(history, plan, toolOutcomes, toolRegistry, airClient).forEach { client.notify(it) }
+            airLoadReplayEndUpdate(airClient)?.let { client.notify(it) }
         } catch (e: Throwable) {
             // The SDK drops its wrapper when the replay fails, so the load never
             // registers the session: close and release ours too, or the id would

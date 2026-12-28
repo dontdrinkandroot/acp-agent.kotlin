@@ -311,7 +311,41 @@ public class ToolContext internal constructor(
      * a model it cannot vouch for.
      */
     val modelCapabilities: () -> ModelCapabilities = { ModelCapabilities() },
-)
+    /**
+     * The live-output sink of the command tool call currently executing; `ToolCallExecutor` binds
+     * it per call via [withCommandOutput]. Presentation only: null (a call outside the executor)
+     * streams nothing.
+     */
+    internal val commandOutput: CommandOutputSink? = null,
+) {
+
+    /** A copy of this context with [sink] bound as the command call's live-output sink. */
+    internal fun withCommandOutput(sink: CommandOutputSink): ToolContext = ToolContext(
+        cwd = cwd,
+        client = client,
+        clientCapabilities = clientCapabilities,
+        sessionId = sessionId,
+        updatePlan = updatePlan,
+        fileStore = fileStore,
+        bashTimeoutSeconds = bashTimeoutSeconds,
+        commandRunner = commandRunner,
+        fileExclusions = fileExclusions,
+        webFetchAllowPrivate = webFetchAllowPrivate,
+        agentsMdBudget = agentsMdBudget,
+        modeStatusText = modeStatusText,
+        mode = mode,
+        modelCapabilities = modelCapabilities,
+        commandOutput = sink,
+    )
+}
+
+/**
+ * The MCP identity of a tool bridged from an MCP server: the configured
+ * server name and the server-side tool name, both verbatim. Carried by
+ * [AgentTool.mcpIdentity] so the executor can mark an MCP call for a
+ * JetBrains Air client; a local tool has none.
+ */
+public data class McpToolIdentity(val server: String, val tool: String)
 
 public interface AgentTool {
     public val name: String
@@ -319,6 +353,16 @@ public interface AgentTool {
     public val parameters: JsonObject
     public val kind: ToolKind
     public val mutating: Boolean
+
+    /** Set only for tools bridged from an MCP server; a local tool leaves it null. */
+    public val mcpIdentity: McpToolIdentity? get() = null
+
+    /**
+     * True for the command tools (`bash`, `run`): a call of such a tool announces a terminal on a
+     * client that declared a terminal channel. Marked explicitly instead of derived from
+     * [ToolKind.EXECUTE], because MCP tools carry arbitrary kinds and must never open a terminal.
+     */
+    public val isCommandTool: Boolean get() = false
 
     /**
      * The modes the tool is offered in; empty means every mode. A mutating tool

@@ -36,6 +36,12 @@ internal class SessionState(
     restored: SessionRecord?,
     private val sessionStore: SessionStore?,
     private val closeResources: () -> Unit,
+    /**
+     * The writer lease guard; when set, [persist] skips the write while another live process
+     * holds the session's lease (a turn that lost ownership must not overwrite the new writer's
+     * record). Optional so unit constructions without a lease keep the old behaviour.
+     */
+    private val writerGuard: SessionWriterGuard? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
@@ -397,9 +403,31 @@ internal class SessionState(
         persistMutex.withLock {
             if (deleted) return
             if (!hasUserMessage()) return
+            if (!ownsWriterLease()) return
             runCatching { store.save(buildRecord()) }
                 .onFailure { logger.warn(it) { "Failed to persist session ${sessionId.value}" } }
         }
+    }
+
+    /**
+     * Whether this process may write the record: a live foreign writer lease blocks the write
+     * (and a lease that cannot be checked skips it - fail-closed, never overwrite unguarded).
+     */
+    private fun ownsWriterLease(): Boolean {
+        val guard = writerGuard ?: return true
+        val foreign = try {
+            guard.holder(sessionId.value)
+        } catch (e: RuntimeException) {
+            logger.warn(e) { "Skipping persist of session ${sessionId.value}: writer lease cannot be checked" }
+            return false
+        }
+        if (foreign != null) {
+            logger.warn {
+                "Skipping persist of session ${sessionId.value}: writer lease held by pid ${foreign.pid}"
+            }
+            return false
+        }
+        return true
     }
 
     /** Whether the history already holds a user message - the gate of [persist]. */

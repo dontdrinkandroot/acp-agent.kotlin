@@ -215,9 +215,9 @@ successful ones as completed.
 - **THEN** it replays exactly like the typed equivalent of its meaning
 
 ### Requirement: Restore refusals are distinct
-`session/load` and `session/resume` SHALL answer `-32602` for an unknown id, a cwd that
-differs from the record's, and an id that is already active, and SHALL answer an internal
-error for an unreadable or corrupt record. A refusal SHALL leave the record in place.
+`session/load` and `session/resume` SHALL answer `-32602` for an unknown id, a cwd that differs
+from the record's, and an id that is already active in this process, and SHALL answer an
+internal error for an unreadable or corrupt record. A refusal SHALL leave the record in place.
 
 #### Scenario: Unknown id
 - **WHEN** the client loads an id with no record
@@ -346,3 +346,75 @@ leaves its record untouched. Two profiles SHALL never share a record, even for t
 
 - **WHEN** both profiles create sessions in the same cwd
 - **THEN** each profile lists and loads only its own session
+
+### Requirement: A session record has one live writer at a time
+The agent SHALL take a writer lease naming its process - PID, process start time and boot id - when it creates, loads or resumes a session, and SHALL release its own lease on close, delete, a failed load or a failed replay. While another live process holds the lease, `session/load` and `session/resume` SHALL answer `-32600` with `data.reason: "thread_active_writer"`, `data.sessionId` and a message naming the holding process, leaving the record unchanged.
+
+#### Scenario: A second process cannot load a held session
+- **WHEN** one agent process holds a session and a second process loads it
+- **THEN** the load answers `-32600` with `data.reason: "thread_active_writer"` naming the holder's PID, and the record is byte-identical afterwards
+
+#### Scenario: A held session cannot be resumed either
+- **WHEN** a second agent process resumes a session another live process holds
+- **THEN** the resume answers `-32600` with `data.reason: "thread_active_writer"`
+
+#### Scenario: The refusal needs no client declaration
+- **WHEN** a client that declared no extra capabilities in `initialize` loads a held session
+- **THEN** the load answers `-32600` with `data.reason: "thread_active_writer"`
+
+#### Scenario: Close releases the session
+- **WHEN** the holder closes the session and another process loads it
+- **THEN** the load succeeds and reads the holder's last persisted state
+
+#### Scenario: Delete releases the session
+- **WHEN** the holder deletes the session
+- **THEN** its lease is gone
+
+#### Scenario: A failed load releases what it took
+- **WHEN** a load fails after taking the lease
+- **THEN** a later load of that session is not refused for an active writer
+
+### Requirement: A lease that cannot be taken refuses the open
+When the agent cannot write or lock a session's lease, creating, loading, resuming or working on the session SHALL fail with an error naming the path instead of serving the session unguarded.
+
+#### Scenario: An unwritable lease refuses the load
+- **WHEN** the session's lease cannot be written and the client loads the session
+- **THEN** the load fails naming the path and no session runs
+
+### Requirement: Work on a session held by another process is refused
+When a live session's writer lease is held by another live process, `session/prompt`, `session/set_mode`, `session/set_model` and `session/set_config_option` SHALL answer `-32600` with `data.reason: "thread_active_writer"` and a message naming the holder. A refused request SHALL reach no model, and the session SHALL NOT write its record.
+
+#### Scenario: A refused prompt reaches no model
+- **WHEN** a live session's lease is held by another live process and the client sends `session/prompt`
+- **THEN** the prompt answers `-32600` with `data.reason: "thread_active_writer"`, no model is called and the record is unchanged
+
+#### Scenario: A refused mode change is not persisted
+- **WHEN** a live session whose lease another live process holds receives `session/set_mode`
+- **THEN** the request answers `-32600` with `data.reason: "thread_active_writer"` and the record is unchanged
+
+#### Scenario: No write after losing the lease
+- **WHEN** a running turn tries to persist while the session's lease names another live process
+- **THEN** the record is not written
+
+### Requirement: A missing, corrupt or dead writer frees the session
+A lease SHALL be stale when its process no longer exists, when its PID now names a process with a different start time, when it was taken in another boot, or when it cannot be decoded. A record without a lease, or with a stale lease, SHALL NOT block a load, resume or work; the next open SHALL claim the session.
+
+#### Scenario: A dead holder frees the session
+- **WHEN** the process that held a session's lease no longer exists and another process loads that session
+- **THEN** the load succeeds and reads the holder's last persisted state
+
+#### Scenario: A reused PID does not block
+- **WHEN** a lease names a live PID with a different process start time
+- **THEN** the lease is stale and the load succeeds
+
+#### Scenario: A lease from another boot is stale
+- **WHEN** a lease carries another boot id
+- **THEN** the lease is stale and the load succeeds
+
+#### Scenario: A corrupt lease is replaced
+- **WHEN** the lease file cannot be decoded and a process loads the session
+- **THEN** the load succeeds and holds the session
+
+#### Scenario: A record without a lease is claimed
+- **WHEN** a record has no lease file and a process loads it
+- **THEN** the load succeeds and a second process loading the same session is refused with `-32600`

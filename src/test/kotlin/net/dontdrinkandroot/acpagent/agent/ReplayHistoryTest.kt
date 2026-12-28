@@ -1,16 +1,23 @@
 package net.dontdrinkandroot.acpagent.agent
 
 import com.agentclientprotocol.model.*
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.llm.models.ResponseContentPart.*
 import net.dontdrinkandroot.acpagent.spec.Pins
+import net.dontdrinkandroot.acpagent.tools.AgentTool
+import net.dontdrinkandroot.acpagent.tools.McpToolIdentity
+import net.dontdrinkandroot.acpagent.tools.ToolContext
 import net.dontdrinkandroot.acpagent.tools.ToolMedia
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
+import net.dontdrinkandroot.acpagent.tools.ToolResult
 import net.dontdrinkandroot.acpagent.tools.WriteFileTool
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -20,6 +27,9 @@ import kotlin.test.assertTrue
  */
 @Pins("plan-tracking", "The plan is persisted and replayed")
 @Pins("session-lifecycle", "Replay reproduces the conversation and its real outcomes")
+@Pins("air-extensions", "MCP tool calls are marked for Air")
+@Pins("air-extensions", "The load replay ends with an Air marker")
+@Pins("command-output-streaming", "The terminal channel changes presentation only")
 class ReplayHistoryTest {
 
     private fun toolCallHistory(toolName: String) = listOf(
@@ -33,7 +43,96 @@ class ReplayHistoryTest {
         toolOutcomes: Map<String, String> = emptyMap(),
         plan: List<PlanEntry> = emptyList(),
         registry: ToolRegistry = ToolRegistry(),
-    ): List<SessionUpdate> = buildReplayUpdates(history, plan, toolOutcomes, registry)
+        airClient: AirClient? = null,
+    ): List<SessionUpdate> = buildReplayUpdates(history, plan, toolOutcomes, registry, airClient)
+
+    private class McpReplayTool(override val name: String = "mcp_read") : AgentTool {
+        override val description = "mcp tool"
+        override val parameters: JsonObject = buildJsonObject { }
+        override val kind: ToolKind = ToolKind.OTHER
+        override val mutating: Boolean = true
+        override val mcpIdentity = McpToolIdentity("notes", "read_notes")
+        override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult = ToolResult("")
+    }
+
+    @Test
+    fun `an Air MCP tool call replays with the MCP mark`() {
+        val registry = ToolRegistry().apply { register(McpReplayTool()) }
+
+        val updates = updates(
+            toolCallHistory("mcp_read"),
+            toolOutcomes = mapOf("call_1" to TOOL_OUTCOME_COMPLETED),
+            registry = registry,
+            airClient = AirClient(emptySet()),
+        )
+
+        assertEquals(
+            buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("mcp", buildJsonObject {
+                            put("server", "notes")
+                            put("tool", "read_notes")
+                        })
+                    })
+                })
+                put("is_mcp_tool_call", true)
+            },
+            updates.filterIsInstance<SessionUpdate.ToolCall>().single()._meta,
+        )
+    }
+
+    @Test
+    fun `a replayed MCP tool call carries no mark without the Air declaration`() {
+        val registry = ToolRegistry().apply { register(McpReplayTool()) }
+
+        val updates = updates(toolCallHistory("mcp_read"), registry = registry)
+
+        assertNull(updates.filterIsInstance<SessionUpdate.ToolCall>().single()._meta)
+    }
+
+    @Test
+    fun `an Air client that declared loadReplayEnd gets the end marker without a title`() {
+        val marker = assertNotNull(airLoadReplayEndUpdate(AirClient(setOf("loadReplayEnd"))))
+
+        assertNull(marker.title, "a non-null title would overwrite the client's value")
+        assertNull(marker.updatedAt)
+        assertEquals(
+            buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("loadReplayEnd", true)
+                    })
+                })
+            },
+            marker._meta,
+        )
+    }
+
+    @Test
+    fun `no loadReplayEnd marker without the declaration or without Air`() {
+        assertNull(airLoadReplayEndUpdate(null))
+        assertNull(airLoadReplayEndUpdate(AirClient(emptySet())))
+        assertNull(airLoadReplayEndUpdate(AirClient(setOf("diffPatch"))))
+    }
+
+    @Test
+    fun `a replayed command call renders its recorded result without terminal output`() {
+        val updates = updates(
+            toolCallHistory("bash"),
+            toolOutcomes = mapOf("call_1" to TOOL_OUTCOME_COMPLETED),
+        )
+
+        val update = updates.filterIsInstance<SessionUpdate.ToolCallUpdate>().single()
+        assertNull(update._meta, "chunks are never replayed and a record stores no terminal id")
+        assertEquals(
+            listOf(ToolCallContent.Content(ContentBlock.Text("result text"))),
+            update.content,
+            "the replay renders the recorded result text in content, with no terminal content",
+        )
+    }
 
     @Test
     fun `persisted failed outcome replays as FAILED with the denial text`() {

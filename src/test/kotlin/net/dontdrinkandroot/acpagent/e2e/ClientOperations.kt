@@ -44,6 +44,7 @@ internal class TestClientOperations(
 ) : ClientSessionOperations {
     val permissionRequests = mutableListOf<SessionUpdate.ToolCallUpdate>()
     val permissionOptions = mutableListOf<List<PermissionOption>>()
+    val permissionMetas = mutableListOf<JsonElement?>()
     val notifications = mutableListOf<SessionUpdate>()
     val fsReadCalls = mutableListOf<String>()
     val fsWriteCalls = mutableListOf<String>()
@@ -55,6 +56,7 @@ internal class TestClientOperations(
     ): RequestPermissionResponse {
         permissionRequests += toolCall
         permissionOptions += permissions
+        permissionMetas += _meta
         return RequestPermissionResponse(
             RequestPermissionOutcome.Selected(PermissionOptionId(permissionOptionId))
         )

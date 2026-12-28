@@ -7,9 +7,13 @@ import com.agentclientprotocol.model.*
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.spec.Pins
@@ -28,12 +32,14 @@ private class RecordingEmitter : FlowCollector<Event> {
 /** Client whose permission prompt always resolves to the given option id. */
 private class SelectingClient(private val optionId: String = "allow_once") : ClientSessionOperations {
     val permissionRequests = mutableListOf<SessionUpdate.ToolCallUpdate>()
+    val permissionMetas = mutableListOf<JsonElement?>()
     override suspend fun requestPermissions(
         toolCall: SessionUpdate.ToolCallUpdate,
         permissions: List<PermissionOption>,
         _meta: JsonElement?,
     ): RequestPermissionResponse {
         permissionRequests += toolCall
+        permissionMetas += _meta
         return RequestPermissionResponse(RequestPermissionOutcome.Selected(PermissionOptionId(optionId)))
     }
 
@@ -49,6 +55,14 @@ private class SelectingClient(private val optionId: String = "allow_once") : Cli
 @Pins("session-lifecycle", "The record is persisted at every durable point")
 @Pins("tool-call-presentation", "A tool call is announced before it runs")
 @Pins("tool-call-presentation", "Completion reports status and the result text")
+@Pins("tool-call-presentation", "The plain result travels as rawOutput")
+@Pins("air-extensions", "Permission requests carry the Air presentation record")
+@Pins("air-extensions", "MCP tool calls are marked for Air")
+@Pins("command-output-streaming", "A command call announces its terminal")
+@Pins("command-output-streaming", "Output streams while the command runs")
+@Pins("command-output-streaming", "The terminal closes with its exit code")
+@Pins("command-output-streaming", "A call that never starts reports its refusal in content")
+@Pins("command-output-streaming", "The terminal channel changes presentation only")
 class ToolCallExecutorTest {
 
     private open class RecordingTool(
@@ -82,14 +96,21 @@ class ToolCallExecutorTest {
         closeResources = {},
     )
 
-    private fun toolContext(client: ClientSessionOperations? = null) = ToolContext(
+    private fun toolContext(
+        client: ClientSessionOperations? = null,
+        capabilities: ClientCapabilities = ClientCapabilities(),
+    ) = ToolContext(
         cwd = "/project",
         client = client,
-        clientCapabilities = com.agentclientprotocol.model.ClientCapabilities(),
+        clientCapabilities = capabilities,
         sessionId = SessionId("sess_tooltest000001"),
         fileExclusions = net.dontdrinkandroot.acpagent.tools.testExclusions("/project"),
         commandRunner = net.dontdrinkandroot.acpagent.tools.DirectCommandRunner("/project", 600),
     )
+
+    /** A client that declared a terminal channel in `initialize` (`terminal_output_delta` or `terminal_output`). */
+    private fun channelCapabilities(key: String): ClientCapabilities =
+        ClientCapabilities(_meta = buildJsonObject { put(key, true) })
 
     private suspend fun execute(
         executor: ToolCallExecutor,
@@ -97,14 +118,56 @@ class ToolCallExecutorTest {
         call: StreamToolCall,
         mode: SessionModeId = SessionModeId("build"),
         client: ClientSessionOperations? = null,
+        capabilities: ClientCapabilities = ClientCapabilities(),
     ) {
-        executor.execute(mode, toolContext(client), emitter, call)
+        executor.execute(mode, toolContext(client, capabilities), emitter, call)
     }
 
     private fun toolCallUpdates(emitter: RecordingEmitter): List<SessionUpdate.ToolCallUpdate> =
         emitter.events.filterIsInstance<Event.SessionUpdateEvent>()
             .map { it.update }
             .filterIsInstance<SessionUpdate.ToolCallUpdate>()
+
+    private fun toolCalls(emitter: RecordingEmitter): List<SessionUpdate.ToolCall> =
+        emitter.events.filterIsInstance<Event.SessionUpdateEvent>()
+            .map { it.update }
+            .filterIsInstance<SessionUpdate.ToolCall>()
+
+    /** An MCP-backed tool as the executor sees it: mutating, no path target, server identity. */
+    private class McpLikeTool(name: String = "mcp_read") : RecordingTool(name, mutating = true) {
+        override val mcpIdentity = McpToolIdentity("notes", "read_notes")
+    }
+
+    /**
+     * A command-tool double (`bash`/`run` shape): reports its chunks and exit through the sink
+     * bound on the context; a call that never starts leaves the sink untouched and returns its
+     * refusal text.
+     */
+    private class CommandTool(
+        name: String = "bash",
+        private val started: Boolean = true,
+        private val chunks: List<String> = emptyList(),
+        private val exitCode: Int? = 0,
+        private val result: ToolResult = ToolResult("streamed result"),
+        private val failure: Throwable? = null,
+        override val modes: List<SessionModeId> = emptyList(),
+    ) : RecordingTool(name, mutating = true) {
+        override val kind: ToolKind = ToolKind.EXECUTE
+        override val isCommandTool: Boolean = true
+
+        override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+            executed = true
+            executedCount++
+            val sink = context.commandOutput
+            if (sink != null && started) {
+                sink.markStarted()
+                chunks.forEach { sink.output(it) }
+            }
+            failure?.let { throw it }
+            if (sink != null && started) sink.markExited(exitCode)
+            return result
+        }
+    }
 
     @Test
     fun `every diff of a tool result reaches the completed update as its own diff block`() = runBlocking {
@@ -740,5 +803,484 @@ class ToolCallExecutorTest {
             "after two identical BB.. frames the fourth call is refused"
         )
         assertEquals("Repeated tool call", refused.title)
+    }
+
+    @Test
+    fun `an Air permission request carries the announced title as heading and a reason for a path prompt`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+        val client = SelectingClient()
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/etc/passwd"}"""), client = client)
+
+        val announcedTitle = toolCalls(emitter).single().title
+        assertEquals(
+            buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("permission", buildJsonObject {
+                            put("version", 1)
+                            put("title", announcedTitle)
+                            put("description", "The path lies outside the session directory and the configured directories.")
+                        })
+                    })
+                })
+            },
+            client.permissionMetas.single(),
+        )
+    }
+
+    @Test
+    fun `an Air command prompt carries the heading and no reason`() = runBlocking {
+        val tool = RecordingTool("bash", mutating = true)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+        val client = SelectingClient()
+
+        execute(executor, emitter, StreamToolCall("call_1", "bash", "{}"), client = client)
+
+        assertEquals(
+            buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("permission", buildJsonObject {
+                            put("version", 1)
+                            put("title", "bash")
+                        })
+                    })
+                })
+            },
+            client.permissionMetas.single(),
+        )
+    }
+
+    @Test
+    fun `a non-Air permission request carries no Air meta`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+        val client = SelectingClient()
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/etc/passwd"}"""), client = client)
+
+        assertNull(client.permissionMetas.single())
+    }
+
+    @Test
+    fun `the Air presentation record leaves the decision to the option kind`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+        val client = SelectingClient("reject_once")
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/etc/passwd"}"""), client = client)
+
+        assertEquals(0, tool.executedCount, "the decision must follow the option kind, not the record")
+        assertEquals(ToolCallStatus.FAILED, toolCallUpdates(emitter).single().status)
+    }
+
+    @Test
+    fun `an Air MCP tool call is marked and its permission request is an MCP approval`() = runBlocking {
+        val tool = McpLikeTool()
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+        val client = SelectingClient()
+
+        execute(executor, emitter, StreamToolCall("call_1", "mcp_read", "{}"), client = client)
+
+        assertEquals(
+            buildJsonObject {
+                put("jetbrains", buildJsonObject {
+                    put("air", buildJsonObject {
+                        put("version", 1)
+                        put("mcp", buildJsonObject {
+                            put("server", "notes")
+                            put("tool", "read_notes")
+                        })
+                    })
+                })
+                put("is_mcp_tool_call", true)
+            },
+            toolCalls(emitter).single()._meta,
+        )
+        val permissionMeta = assertIs<JsonObject>(client.permissionMetas.single())
+        assertEquals(JsonObject(mapOf("is_mcp_tool_approval" to JsonPrimitive(true))), JsonObject(permissionMeta.filterKeys { it != "jetbrains" }))
+        assertEquals(
+            buildJsonObject {
+                put("version", 1)
+                put("title", "mcp_read")
+            },
+            permissionMeta.getValue("jetbrains").jsonObject.getValue("air").jsonObject.getValue("permission"),
+        )
+    }
+
+    @Test
+    fun `a local tool carries no MCP mark for an Air client`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/project/a.txt"}"""))
+
+        assertNull(toolCalls(emitter).single()._meta)
+    }
+
+    @Test
+    fun `a non-Air client sees no MCP mark`() = runBlocking {
+        val tool = McpLikeTool()
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+        val client = SelectingClient()
+
+        execute(executor, emitter, StreamToolCall("call_1", "mcp_read", "{}"), client = client)
+
+        assertNull(toolCalls(emitter).single()._meta)
+        assertNull(client.permissionMetas.single())
+    }
+
+    @Test
+    fun `an Air client gets the completion result once without rawOutput`() = runBlocking {
+        val tool = RecordingTool("capture", false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "capture", "{}"))
+
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.COMPLETED, update.status)
+        assertEquals(
+            "done",
+            (update.content.orEmpty().filterIsInstance<ToolCallContent.Content>().single().content as ContentBlock.Text).text,
+        )
+        assertNull(update.rawOutput, "content is the single carrier for an Air client")
+    }
+
+    @Test
+    fun `a non-Air client keeps rawOutput beside content on completion`() = runBlocking {
+        val tool = RecordingTool("capture", false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "capture", "{}"))
+
+        assertEquals(JsonPrimitive("done"), toolCallUpdates(emitter).single().rawOutput)
+    }
+
+    @Test
+    fun `an Air permission denial carries no rawOutput`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state(), airClient = AirClient(emptySet()))
+        val emitter = RecordingEmitter()
+        val client = SelectingClient("reject_once")
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/etc/passwd"}"""), client = client)
+
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.FAILED, update.status)
+        assertEquals(
+            "Permission denied for tool read",
+            (update.content.orEmpty().filterIsInstance<ToolCallContent.Content>().single().content as ContentBlock.Text).text,
+        )
+        assertNull(update.rawOutput, "content is the single carrier for an Air client")
+    }
+
+    @Test
+    fun `a non-Air permission denial keeps rawOutput`() = runBlocking {
+        val tool = PathTool("read", mutating = false)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+        val client = SelectingClient("reject_once")
+
+        execute(executor, emitter, StreamToolCall("call_1", "read", """{"path":"/etc/passwd"}"""), client = client)
+
+        assertEquals(JsonPrimitive("Permission denied for tool read"), toolCallUpdates(emitter).single().rawOutput)
+    }
+
+    @Test
+    fun `a command call on a channel client announces its terminal and closes with the exit code`() = runBlocking {
+        val tool = CommandTool(chunks = listOf("line1\n", "line2\n"), exitCode = 0)
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+        val capabilities = channelCapabilities("terminal_output_delta")
+
+        execute(executor, emitter, StreamToolCall("call_1", "bash", "{}"), capabilities = capabilities)
+
+        val announcement = toolCalls(emitter).single()
+        assertEquals(listOf(ToolCallContent.Terminal("call_1")), announcement.content)
+        assertEquals(terminalInfoMeta(ToolCallId("call_1"), "/project"), announcement._meta)
+        val updates = toolCallUpdates(emitter)
+        assertEquals(3, updates.size, "two chunks and the closing update")
+        assertEquals(terminalOutputMeta(TerminalChannel.OUTPUT_DELTA, ToolCallId("call_1"), "line1\n"), updates[0]._meta)
+        assertEquals(terminalOutputMeta(TerminalChannel.OUTPUT_DELTA, ToolCallId("call_1"), "line2\n"), updates[1]._meta)
+        for (chunk in updates.take(2)) {
+            assertNull(chunk.status, "a chunk is no status update")
+            assertNull(chunk.content, "a chunk carries no content")
+            assertNull(chunk.rawOutput, "a chunk carries no rawOutput")
+            assertNull(chunk.title, "a chunk carries no title")
+        }
+        val closing = updates[2]
+        assertEquals(ToolCallStatus.COMPLETED, closing.status)
+        assertNull(closing.content, "the streamed output is not repeated in content")
+        assertNull(closing.rawOutput, "the streamed output is not repeated in rawOutput")
+        assertEquals(terminalExitMeta(ToolCallId("call_1"), 0), closing._meta)
+    }
+
+    @Test
+    fun `the plain terminal key names the chunk meta`() = runBlocking {
+        val tool = CommandTool(chunks = listOf("out\n"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output"),
+        )
+
+        val chunk = toolCallUpdates(emitter).first()
+        assertEquals(terminalOutputMeta(TerminalChannel.OUTPUT, ToolCallId("call_1"), "out\n"), chunk._meta)
+        assertFalse(chunk._meta.toString().contains("terminal_output_delta"), "the plain key is never mixed with the delta key")
+    }
+
+    @Test
+    fun `a failed command closes the terminal with its exit code`() = runBlocking {
+        val tool = CommandTool(exitCode = 3, result = ToolResult("oops", true))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        val closing = toolCallUpdates(emitter).last()
+        assertEquals(ToolCallStatus.FAILED, closing.status)
+        assertEquals(terminalExitMeta(ToolCallId("call_1"), 3), closing._meta)
+    }
+
+    @Test
+    fun `a timed-out command closes the terminal without an exit code`() = runBlocking {
+        val tool = CommandTool(
+            exitCode = null,
+            result = ToolResult("(command timed out after 600s and was terminated)\n", true),
+        )
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        val closing = toolCallUpdates(emitter).last()
+        assertEquals(ToolCallStatus.FAILED, closing.status)
+        assertNull(closing.content, "a timed-out command repeats no output")
+        assertEquals(terminalExitMeta(ToolCallId("call_1"), null), closing._meta)
+        assertTrue(closing._meta.toString().contains("\"exit_code\":null"))
+    }
+
+    @Test
+    fun `a client without a channel gets the plain announcement and keeps rawOutput`() = runBlocking {
+        val tool = CommandTool(chunks = listOf("line1\n"), result = ToolResult("streamed result"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(executor, emitter, StreamToolCall("call_1", "bash", "{}"))
+
+        val announcement = toolCalls(emitter).single()
+        assertTrue(announcement.content.isEmpty(), "no terminal content without a declaration")
+        assertNull(announcement._meta, "no terminal_info without a declaration")
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.COMPLETED, update.status)
+        assertNull(update._meta, "no terminal metadata without a declaration")
+        assertEquals(JsonPrimitive("streamed result"), update.rawOutput)
+    }
+
+    @Test
+    fun `a non-command tool opens no terminal and gets no sink on a channel client`() = runBlocking {
+        val tool = object : RecordingTool("inspect", false) {
+            var sawSink: Boolean? = null
+            override suspend fun execute(arguments: JsonObject, context: ToolContext): ToolResult {
+                sawSink = context.commandOutput != null
+                return super.execute(arguments, context)
+            }
+        }
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "inspect", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        assertEquals(false, tool.sawSink, "only command tools receive the live-output sink")
+        val announcement = toolCalls(emitter).single()
+        assertTrue(announcement.content.isEmpty())
+        assertNull(announcement._meta)
+        val update = toolCallUpdates(emitter).single()
+        assertNull(update._meta)
+        assertEquals(ToolCallStatus.COMPLETED, update.status)
+    }
+
+    @Test
+    fun `a command disabled in the mode opens no terminal`() = runBlocking {
+        val tool = CommandTool(modes = listOf(SessionModeId("bash")))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            mode = SessionModeId("build"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        assertEquals(false, tool.executed)
+        assertTrue(toolCalls(emitter).isEmpty(), "a refused call is never announced")
+        val update = toolCallUpdates(emitter).single()
+        assertNull(update._meta)
+        assertEquals(ToolCallStatus.FAILED, update.status)
+        assertTrue(update.content.orEmpty().isNotEmpty(), "the refusal text stays in content")
+    }
+
+    @Test
+    fun `a denied command sends no chunk and no terminal_exit`() = runBlocking {
+        val tool = CommandTool(chunks = listOf("chunk\n"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+        val client = SelectingClient("reject_once")
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            client = client,
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        assertEquals(0, tool.executedCount)
+        val updates = toolCallUpdates(emitter)
+        assertEquals(1, updates.size, "only the denial update, no chunk and no exit")
+        val denial = updates.single()
+        assertEquals(ToolCallStatus.FAILED, denial.status)
+        assertNull(denial._meta, "a denied call carries no terminal_exit")
+        assertEquals(
+            "Permission denied for tool bash",
+            (denial.content.orEmpty().filterIsInstance<ToolCallContent.Content>().single().content as ContentBlock.Text).text,
+        )
+    }
+
+    @Test
+    fun `a command that never starts keeps its refusal text and sends no terminal_exit`() = runBlocking {
+        val tool = CommandTool(started = false, result = ToolResult("Unknown run configuration \"x\"", true))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.FAILED, update.status)
+        assertNull(update._meta, "no terminal_exit for a call that never started")
+        assertEquals(
+            "Unknown run configuration \"x\"",
+            (update.content.orEmpty().filterIsInstance<ToolCallContent.Content>().single().content as ContentBlock.Text).text,
+        )
+    }
+
+    @Test
+    fun `a command whose spawn fails keeps its error text and sends no terminal_exit`() = runBlocking {
+        val tool = CommandTool(started = false, failure = java.io.IOException("Cannot run program"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        val update = toolCallUpdates(emitter).single()
+        assertEquals(ToolCallStatus.FAILED, update.status)
+        assertNull(update._meta, "a failed spawn carries no terminal_exit")
+        assertTrue(
+            (update.content.orEmpty().filterIsInstance<ToolCallContent.Content>().single().content as ContentBlock.Text)
+                .text.contains("Cannot run program"),
+        )
+    }
+
+    @Test
+    fun `a cancelled command sends no terminal_exit`() = runBlocking {
+        val tool = CommandTool(chunks = listOf("partial\n"), failure = kotlinx.coroutines.CancellationException("cancelled"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state())
+        val emitter = RecordingEmitter()
+
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            execute(
+                executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+                capabilities = channelCapabilities("terminal_output_delta"),
+            )
+        }
+
+        val updates = toolCallUpdates(emitter)
+        assertEquals(1, updates.size, "only the chunk arrived, no closing update")
+        assertEquals(terminalOutputMeta(TerminalChannel.OUTPUT_DELTA, ToolCallId("call_1"), "partial\n"), updates.single()._meta)
+        assertTrue(updates.none { it._meta.toString().contains("terminal_exit") })
+    }
+
+    @Test
+    fun `a streamed command keeps its bounded model result and the record stores no chunk`() = runBlocking {
+        val storeDir = Files.createTempDirectory("acp-agent-executor-stream")
+        val store = SessionStore(storeDir)
+        val sessionId = SessionId("sess_0123456789abcdef")
+        val state = SessionState(
+            sessionId = sessionId,
+            cwd = "/project",
+            toolRegistry = ToolRegistry(),
+            config = Config(Secret("k"), "m", "http://127.0.0.1:1"),
+            restored = null,
+            sessionStore = store,
+            closeResources = {},
+        )
+        state.appendToHistory(userMessageItem("go"))
+        val tool = CommandTool(chunks = listOf("chunk-marker-only-on-the-wire\n"), result = ToolResult("bounded result"))
+        val registry = ToolRegistry().apply { register(tool) }
+        val executor = ToolCallExecutor(registry, state)
+        val emitter = RecordingEmitter()
+
+        execute(
+            executor, emitter, StreamToolCall("call_1", "bash", "{}"),
+            capabilities = channelCapabilities("terminal_output_delta"),
+        )
+
+        val output = assertIs<HistoryItem.ToolOutput>(state.historySnapshot.last())
+        assertEquals("bounded result", output.output, "the model sees the bounded result, unchanged")
+        val raw = Files.readString(storeDir.resolve("${sessionId.value}.json"))
+        assertTrue(raw.contains("bounded result"), "the record holds the result text")
+        assertFalse(raw.contains("chunk-marker-only-on-the-wire"), "the record stores no streamed chunk")
+        storeDir.toFile().deleteRecursively()
+        Unit
     }
 }

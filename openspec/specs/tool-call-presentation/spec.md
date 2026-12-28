@@ -60,12 +60,11 @@ A completed call SHALL emit one `tool_call_update` with status `completed` and t
 as content; a failed call emits status `failed` with the error text, a denied call reports the
 denial reason. A media result SHALL add an image block per image and, for a native PDF, a
 resource link instead of bytes, within a 4 MiB base64 display budget per update: an image that
-does not fit is omitted whole with a count note. Every update SHALL also carry the plain result
-as `rawOutput`.
+does not fit is omitted whole with a count note.
 
 #### Scenario: A success carries its output
 - **WHEN** a tool completes successfully
-- **THEN** the update carries `completed` and the result text as content and as `rawOutput`
+- **THEN** the update carries `completed` and the result text as content
 
 #### Scenario: A failure carries its error
 - **WHEN** a tool returns an error
@@ -161,3 +160,25 @@ per-file and per-call caps SHALL compose, and the reported prefix SHALL be deter
 #### Scenario: Each dropped diff is visible on the wire result
 - **WHEN** a diff is dropped by any cap
 - **THEN** the result text names the reason
+
+### Requirement: The plain result travels as rawOutput
+The update that completes a call or denies it at the permission stage SHALL carry the plain
+result as `rawOutput` beside its `content`, except for a JetBrains Air client - one whose
+`initialize` declaration carries `_meta.jetbrains.air`: there `content` is the single carrier and
+`rawOutput` SHALL be omitted.
+
+#### Scenario: A non-Air success carries rawOutput too
+- **WHEN** a tool completes successfully for a client without the `jetbrains.air` declaration
+- **THEN** the update carries the result text as content and as `rawOutput`
+
+#### Scenario: A non-Air denial keeps rawOutput
+- **WHEN** a permission request is denied for a client without the `jetbrains.air` declaration
+- **THEN** the failed update carries the denial text as content and as `rawOutput`
+
+#### Scenario: An Air client gets the result once
+- **WHEN** a tool completes for a client that declared `_meta.jetbrains.air`
+- **THEN** the update carries the result text as content and no `rawOutput`
+
+#### Scenario: An Air denial carries no rawOutput
+- **WHEN** a call is refused by policy or denied by the user for a client that declared `_meta.jetbrains.air`
+- **THEN** the failed update carries the denial text as content and no `rawOutput`

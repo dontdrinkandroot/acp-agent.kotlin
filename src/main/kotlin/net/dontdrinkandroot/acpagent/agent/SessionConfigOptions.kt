@@ -4,6 +4,7 @@ import com.agentclientprotocol.annotations.UnstableApi
 import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.jsonRpcInvalidParams
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.json.JsonElement
 import net.dontdrinkandroot.acpagent.llm.OpenRouterModel
 import net.dontdrinkandroot.acpagent.llm.forModel
 import net.dontdrinkandroot.acpagent.providerrouting.ProviderOption
@@ -123,7 +124,9 @@ internal class SessionConfigOptions(
         id = "mode",
         name = "Session Mode",
         currentValue = state.mode.currentMode.value,
-        choices = availableModes.map { mode -> choice(mode.id.value, mode.name, mode.description) },
+        // The mode's own `_meta` (the Air kind hint) travels with its option value, so the
+        // picker and the mode list can never disagree.
+        choices = availableModes.map { mode -> choice(mode.id.value, mode.name, mode.description, _meta = mode._meta) },
         description = "Build modifies files; Plan is read-only; Bash is build plus a permission-gated shell",
         category = SessionConfigOptionCategory.MODE,
     )
@@ -173,8 +176,13 @@ internal class SessionConfigOptions(
     }
 
     /** One select option of the wire shape [`selectOption`] builds. */
-    private fun choice(value: String, name: String, description: String? = null): SessionConfigSelectOption =
-        SessionConfigSelectOption(SessionConfigValueId(value), name, description)
+    private fun choice(
+        value: String,
+        name: String,
+        description: String? = null,
+        _meta: JsonElement? = null,
+    ): SessionConfigSelectOption =
+        SessionConfigSelectOption(SessionConfigValueId(value), name, description, _meta)
 
     /** The one construction of a flat select option list - every picker renders the same way. */
     private fun selectOption(

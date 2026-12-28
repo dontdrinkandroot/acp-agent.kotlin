@@ -6,6 +6,12 @@ import com.agentclientprotocol.model.*
 import com.agentclientprotocol.protocol.JsonRpcException
 import com.agentclientprotocol.rpc.JsonRpcErrorCode
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import net.dontdrinkandroot.acpagent.config.Config
 import net.dontdrinkandroot.acpagent.config.Secret
 import net.dontdrinkandroot.acpagent.config.sessionStoreDir
@@ -13,6 +19,7 @@ import net.dontdrinkandroot.acpagent.llm.LlmClient
 import net.dontdrinkandroot.acpagent.spec.Pins
 import net.dontdrinkandroot.acpagent.tools.ToolRegistry
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -30,12 +37,23 @@ import kotlin.test.*
 @Pins("session-lifecycle", "The session cwd must be a usable directory")
 @Pins("session-lifecycle", "The session list filters, sorts and formats")
 @Pins("session-lifecycle", "Sessions are scoped to the profile")
+@Pins("session-lifecycle", "A session record has one live writer at a time")
+@Pins("session-lifecycle", "A lease that cannot be taken refuses the open")
+@Pins("session-lifecycle", "Work on a session held by another process is refused")
+@Pins("session-lifecycle", "A missing, corrupt or dead writer frees the session")
 class SessionLifecycleTest {
 
     private val storeDir = Files.createTempDirectory("acp-agent-lifecycle-test")
     private val store = SessionStore(storeDir)
 
-    private fun session(sessionId: String, cwd: String, restored: SessionRecord? = null, replay: Boolean = false) =
+    private fun session(
+        sessionId: String,
+        cwd: String,
+        restored: SessionRecord? = null,
+        replay: Boolean = false,
+        writerGuard: SessionWriterGuard? = null,
+        store: SessionStore = this.store,
+    ) =
         AgentSessionImpl(
             sessionId = SessionId(sessionId),
             cwd = cwd,
@@ -46,6 +64,7 @@ class SessionLifecycleTest {
             sessionStore = store,
             restored = restored,
             replayOnLoad = replay,
+            writerGuard = writerGuard,
         )
 
     private fun record(
@@ -72,11 +91,12 @@ class SessionLifecycleTest {
         zoneId: ZoneId = ZoneId.of("UTC"),
         cwdProblem: (String) -> String? = { null },
         store: SessionStore = this.store,
+        writerGuard: SessionWriterGuard = SessionWriterGuard(store.sessionsDir),
     ): Pair<AgentSupportImpl, DelegatingSessionFactory> {
         val factory = DelegatingSessionFactory { sessionId, cwd, restored, replay ->
-            session(sessionId, cwd, restored, replay)
+            session(sessionId, cwd, restored, replay, writerGuard, store)
         }
-        return AgentSupportImpl(factory, store, zoneId, cwdProblem) to factory
+        return AgentSupportImpl(factory, store, writerGuard, zoneId, cwdProblem) to factory
     }
 
     @Test
@@ -236,6 +256,43 @@ class SessionLifecycleTest {
             }
         }
         assertEquals(JsonRpcErrorCode.INVALID_PARAMS.code, e.code)
+    }
+
+    @Test
+    fun `loadSession hands the Air client and the replay flag to restore, resume keeps it without replay`() = runBlocking {
+        val (support, factory) = support()
+        store.save(record("sess_0000000000000001"))
+        store.save(record("sess_0000000000000002"))
+        support.initialize(
+            ClientInfo(
+                protocolVersion = 1,
+                implementation = Implementation(name = "test", version = "0"),
+                capabilities = ClientCapabilities(
+                    _meta = buildJsonObject {
+                        put("jetbrains", buildJsonObject {
+                            put("air", buildJsonObject {
+                                put("version", 1)
+                                put("capabilities", buildJsonArray { add(JsonPrimitive("loadReplayEnd")) })
+                            })
+                        })
+                    }
+                ),
+            )
+        )
+
+        support.loadSession(
+            SessionId("sess_0000000000000001"),
+            SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+        )
+        assertEquals(true, factory.lastRestore?.second, "load replays")
+        assertEquals(AirClient(setOf("loadReplayEnd")), factory.lastAir)
+
+        support.resumeSession(
+            SessionId("sess_0000000000000002"),
+            SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+        )
+        assertEquals(false, factory.lastRestore?.second, "resume does not replay")
+        assertEquals(AirClient(setOf("loadReplayEnd")), factory.lastAir)
     }
 
     @Test
@@ -484,6 +541,7 @@ class SessionLifecycleTest {
         val support = AgentSupportImpl(
             DelegatingSessionFactory { sessionId, cwd, restored, replay -> session(sessionId, cwd, restored, replay) },
             emptyStore,
+            SessionWriterGuard(emptyStore.sessionsDir),
             cwdProblem = { null },
         )
         assertTrue(support.listSessions(null, null, null).toList().isEmpty())
@@ -538,6 +596,190 @@ class SessionLifecycleTest {
         }
         assertTrue(support.listSessions(null, null, null).toList().isEmpty(), "a refused cwd must not create a record")
     }
+
+    private val holderIdentity = ProcessIdentity(100, 1000, "boot-a")
+    private val ownIdentity = ProcessIdentity(200, 2000, "boot-a")
+
+    private fun writeLease(dir: Path, sessionId: String, identity: ProcessIdentity) {
+        Files.writeString(
+            dir.resolve("$sessionId$WRITER_LEASE_SUFFIX"),
+            """{"pid":${identity.pid},"start_time":${identity.startTime},"boot_id":"${identity.bootId}"}""",
+        )
+    }
+
+    private fun assertActiveWriterRefusal(error: JsonRpcException, sessionId: String) {
+        assertEquals(JsonRpcErrorCode.INVALID_REQUEST.code, error.code)
+        val data = assertIs<JsonObject>(error.data)
+        assertEquals("thread_active_writer", data.getValue("reason").jsonPrimitive.content)
+        assertEquals(sessionId, data.getValue("sessionId").jsonPrimitive.content)
+        assertTrue(error.message.contains("pid 100"), "the message names the holder, got: ${error.message}")
+        assertTrue(data.getValue("details").jsonPrimitive.content.contains("pid 100"))
+    }
+
+    @Test
+    fun `load and resume of a session held by another live process are refused with thread_active_writer`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-writer-guard-test")
+        val guardStore = SessionStore(dir)
+        val record = record("sess_0000000000000001")
+        guardStore.save(record)
+        val recordFile = dir.resolve("sess_0000000000000001.json")
+        val before = Files.readAllBytes(recordFile)
+        writeLease(dir, record.sessionId, holderIdentity)
+        val guard = SessionWriterGuard(dir, FakeProcessProbe(ownIdentity, mutableMapOf(holderIdentity.pid to holderIdentity)))
+        val (support, factory) = support(store = guardStore, writerGuard = guard)
+
+        for (request in listOf<suspend () -> Unit>(
+            {
+                support.loadSession(
+                    SessionId(record.sessionId),
+                    SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+                )
+            },
+            {
+                support.resumeSession(
+                    SessionId(record.sessionId),
+                    SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+                )
+            },
+        )) {
+            assertActiveWriterRefusal(assertFailsWith<JsonRpcException> { request() }, record.sessionId)
+        }
+
+        assertContentEquals(before, Files.readAllBytes(recordFile), "a refusal leaves the record byte-identical")
+        assertEquals(0, factory.restoreCalls, "a refused open never reaches the session factory")
+    }
+
+    @Test
+    fun `a failed factory releases the lease it took and a later load succeeds`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-writer-guard-test")
+        val guardStore = SessionStore(dir)
+        guardStore.save(record("sess_0000000000000001"))
+        val (support, factory) = support(store = guardStore)
+        factory.failRestoreWith = IllegalStateException("model feed unavailable")
+
+        val error = assertFailsWith<IllegalStateException> {
+            support.loadSession(
+                SessionId("sess_0000000000000001"),
+                SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+            )
+        }
+        assertEquals("model feed unavailable", error.message)
+        assertFalse(
+            Files.exists(dir.resolve("sess_0000000000000001.lease")),
+            "a failed load releases the lease it took",
+        )
+
+        factory.failRestoreWith = null
+        val loaded = support.loadSession(
+            SessionId("sess_0000000000000001"),
+            SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+        )
+        assertEquals(SessionId("sess_0000000000000001"), loaded.sessionId)
+        assertTrue(Files.exists(dir.resolve("sess_0000000000000001.lease")))
+        loaded.close(null)
+        assertFalse(Files.exists(dir.resolve("sess_0000000000000001.lease")), "close releases the lease")
+    }
+
+    @Test
+    fun `create claims a lease and delete removes only a stale lease of a session not open here`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-writer-guard-test")
+        val guardStore = SessionStore(dir)
+        val guard = SessionWriterGuard(dir, FakeProcessProbe(ownIdentity, mutableMapOf(holderIdentity.pid to holderIdentity)))
+        val (support, _) = support(store = guardStore, writerGuard = guard)
+
+        val created = support.createSession(SessionCreationParameters(cwd = "/project", mcpServers = emptyList()))
+        val createdLease = dir.resolve("${created.sessionId.value}.lease")
+        assertTrue(Files.exists(createdLease), "createSession claims a lease for the minted id")
+        created.close(null)
+        assertFalse(Files.exists(createdLease), "close releases the lease")
+
+        val staleId = "sess_0000000000000001"
+        val liveId = "sess_0000000000000002"
+        guardStore.save(record(staleId))
+        guardStore.save(record(liveId))
+        writeLease(dir, staleId, ProcessIdentity(300, 3000, "boot-a"))
+        writeLease(dir, liveId, holderIdentity)
+
+        support.deleteSession(SessionId(staleId), null)
+        assertNull(guardStore.load(staleId), "delete still removes the record")
+        assertFalse(Files.exists(dir.resolve("$staleId.lease")), "a stale lease goes with the record")
+
+        support.deleteSession(SessionId(liveId), null)
+        assertNull(guardStore.load(liveId), "delete keeps working for a held session")
+        assertTrue(Files.exists(dir.resolve("$liveId.lease")), "a live foreign lease survives the delete")
+    }
+
+    @Test
+    fun `work on a live session whose lease another live process holds is refused before any change`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-writer-guard-test")
+        val guardStore = SessionStore(dir)
+        val restored = record("sess_0000000000000001")
+        guardStore.save(restored)
+        val recordFile = dir.resolve("sess_0000000000000001.json")
+        val before = Files.readAllBytes(recordFile)
+        writeLease(dir, restored.sessionId, holderIdentity)
+        val guard = SessionWriterGuard(dir, FakeProcessProbe(ownIdentity, mutableMapOf(holderIdentity.pid to holderIdentity)))
+        val guarded = session(restored.sessionId, "/project", restored = restored, writerGuard = guard, store = guardStore)
+
+        for (request in listOf<suspend () -> Unit>(
+            { guarded.prompt(listOf(ContentBlock.Text("hello"))).collect { } },
+            { guarded.setMode(SessionModeId("build"), null) },
+            { guarded.setModel(ModelId("other-model"), null) },
+            { guarded.setConfigOption(SessionConfigId("mode"), SessionConfigOptionValue.of("build"), null) },
+        )) {
+            assertActiveWriterRefusal(assertFailsWith<JsonRpcException> { request() }, restored.sessionId)
+        }
+
+        assertContentEquals(before, Files.readAllBytes(recordFile), "a refused request leaves the record untouched")
+        val option = guarded.configOptions.single() as SessionConfigOption.Select
+        assertEquals("plan", option.currentValue.value, "no refused config change was applied")
+    }
+
+    @Test
+    fun `persist under a foreign live lease skips the write`() = runBlocking {
+        val dir = Files.createTempDirectory("acp-agent-writer-guard-test")
+        val guardStore = SessionStore(dir)
+        val restored = record("sess_0000000000000001")
+        guardStore.save(restored)
+        val recordFile = dir.resolve("sess_0000000000000001.json")
+        val before = Files.readAllBytes(recordFile)
+        writeLease(dir, restored.sessionId, holderIdentity)
+        val guard = SessionWriterGuard(dir, FakeProcessProbe(ownIdentity, mutableMapOf(holderIdentity.pid to holderIdentity)))
+        val guarded = session(restored.sessionId, "/project", restored = restored, writerGuard = guard, store = guardStore)
+
+        guarded.persistState()
+        assertContentEquals(before, Files.readAllBytes(recordFile), "a turn that lost ownership must not overwrite the record")
+
+        Files.delete(dir.resolve("${restored.sessionId}.lease"))
+        guarded.persistState()
+        assertFalse(
+            before.contentEquals(Files.readAllBytes(recordFile)),
+            "without a foreign holder the same persist writes again",
+        )
+    }
+
+    @Test
+    fun `a session that holds its lease keeps working and claims a missing one`() = runBlocking {
+        store.save(record("sess_0000000000000001"))
+        val (support, _) = support()
+        val loaded = support.loadSession(
+            SessionId("sess_0000000000000001"),
+            SessionCreationParameters(cwd = "/project", mcpServers = emptyList()),
+        )
+        val lease = storeDir.resolve("sess_0000000000000001.lease")
+        assertTrue(Files.exists(lease), "load claims the lease")
+
+        loaded.setMode(SessionModeId("build"), null)
+        assertEquals("build", store.load("sess_0000000000000001")!!.mode)
+        assertTrue(Files.exists(lease), "the owned lease stays")
+
+        Files.delete(lease)
+        loaded.setMode(SessionModeId("plan"), null)
+        assertTrue(Files.exists(lease), "a missing lease is claimed on the next work request")
+        assertEquals("plan", store.load("sess_0000000000000001")!!.mode)
+        loaded.close(null)
+        assertFalse(Files.exists(lease), "close releases the claimed lease")
+    }
 }
 
 private class DelegatingSessionFactory(
@@ -546,8 +788,12 @@ private class DelegatingSessionFactory(
 
     var lastRestore: Pair<SessionRecord, Boolean>? = null
     var lastCreated: AgentSessionImpl? = null
+    var lastAir: AirClient? = null
+    var restoreCalls = 0
+    var failRestoreWith: Throwable? = null
 
-    override suspend fun create(parameters: SessionCreationParameters): AgentSessionImpl {
+    override suspend fun create(parameters: SessionCreationParameters, airClient: AirClient?): AgentSessionImpl {
+        lastAir = airClient
         val session = newSession(randomSessionId(), parameters.cwd, null, false)
         lastCreated = session
         return session
@@ -556,9 +802,13 @@ private class DelegatingSessionFactory(
     override suspend fun restore(
         record: SessionRecord,
         parameters: SessionCreationParameters,
-        replay: Boolean
+        replay: Boolean,
+        airClient: AirClient?,
     ): AgentSessionImpl {
+        lastAir = airClient
         lastRestore = record to replay
+        restoreCalls++
+        failRestoreWith?.let { throw it }
         return newSession(record.sessionId, record.cwd, record, replay)
     }
 }

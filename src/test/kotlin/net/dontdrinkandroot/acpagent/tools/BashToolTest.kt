@@ -21,6 +21,7 @@ import kotlin.test.*
 @Pins("command-execution", "Output is captured progressively with bounded tails")
 @Pins("command-execution", "The command runs through a shell in the session cwd")
 @Pins("tool-call-presentation", "Completion reports status and the result text")
+@Pins("command-output-streaming", "Output streams while the command runs")
 class BashToolTest {
 
     private val context = ToolContext(
@@ -93,6 +94,44 @@ class BashToolTest {
             "bash(command: ./gradlew test)",
             BashTool().title(buildJsonObject { put("command", "./gradlew test") }),
         )
+    }
+
+    @Test
+    fun `bash and run mark themselves as command tools`() {
+        assertTrue(BashTool().isCommandTool)
+        assertTrue(RunTool("/tmp").isCommandTool)
+        assertFalse(ReadFileTool().isCommandTool, "only the command tools open a terminal")
+    }
+
+    @Test
+    fun `a wired output sink receives the chunks while the model result stays the bounded tail`() = runBlocking {
+        val chunked = mutableListOf<String>()
+        val sink = CommandOutputSink { chunk -> chunked += chunk }
+        val streamed = BashTool().execute(buildJsonObject { put("command", "printf 'hello'") }, context.withCommandOutput(sink))
+        val plain = BashTool().execute(buildJsonObject { put("command", "printf 'hello'") }, context)
+        assertTrue(sink.started, "the real runner marks the process as started")
+        assertEquals(0, sink.exitCode)
+        assertEquals("hello", chunked.joinToString(""))
+        assertEquals(plain.text, streamed.text, "the model-visible result is unchanged by the channel")
+        assertFalse(streamed.isError)
+    }
+
+    @Test
+    fun `a timed-out command reports no exit code on the sink`() = runBlocking {
+        val sink = CommandOutputSink { _ -> }
+        val ctx = ToolContext(
+            cwd = "/tmp",
+            client = null,
+            clientCapabilities = ClientCapabilities(),
+            sessionId = SessionId("sess_test"),
+            fileExclusions = testExclusions("/tmp"),
+            commandRunner = DirectCommandRunner("/tmp", 1),
+            bashTimeoutSeconds = 1,
+        ).withCommandOutput(sink)
+        val result = BashTool().execute(buildJsonObject { put("command", "sleep 30") }, ctx)
+        assertTrue(result.isError)
+        assertTrue(sink.started)
+        assertNull(sink.exitCode, "a command killed by the timeout has no exit code")
     }
 
     @Test
