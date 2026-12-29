@@ -118,7 +118,10 @@ directory.
 - **Exclusions bound the shell too.** Coded env secrets and `.aiignore` targets in the
   project or a tier are masked at any depth. Policy paths stay readable but read-only. The
   view is composed per command, so a rule edit or new secret applies from the next command;
-  only entries that exist when the command starts can be masked.
+  only entries that exist when the command starts can be masked. The walk is bounded (100,000
+  directories, 1,000,000 entries, 10 s) and the composition itself has a 15 s deadline: a tier
+  that exceeds a bound or a mount that stops answering fails that command naming the root and
+  the bound instead of stalling the agent, so narrow such a tier or exclude it with `.aiignore`.
 - **The environment is rebuilt**, not inherited: identity, terminal, locale, git identity,
   allowed cache variables and `PWD` only. Tokens and `SSH_AUTH_SOCK` do not reach a command.
 - **The network stays shared**, so builds fetch and host loopback services remain reachable;

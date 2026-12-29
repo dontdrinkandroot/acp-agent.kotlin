@@ -215,7 +215,7 @@ internal fun composeInnerSandboxView(
     hostBinds.sortedWith(compareBy<HostBind> { depth(it.destination) }.thenBy { it.rank })
         .forEach { operations += it.operation }
 
-    appendMasks(base, session, cwd, tiers.map { it.path }, boundHostPaths, probes, operations)
+    appendMasks(base, session, cwd, tiers, boundHostPaths, probes, operations)
 
     val boundDestinations = mutableListOf<String>()
     operations.forEach { operation -> operationDestinations(operation).forEach { boundDestinations += it } }
@@ -429,17 +429,19 @@ private fun appendGradleHome(
  * the scratch directory and the session temp directory are not walked), and the agent's
  * credentials - the config and state directories and the resolved key file - are masked
  * wherever a bound path contains them: the cwd, a tier, the scratch directory, a tool cache or
- * the Gradle home.
+ * the Gradle home. A read-only tier is not judged on the write axis: its mount already refuses
+ * writes, so only the cwd and the writable tiers are write roots.
  */
 private fun appendMasks(
     base: InnerSandboxBase,
     session: InnerSandboxSession,
     cwd: String,
-    tierPaths: List<String>,
+    tiers: List<Tier>,
     boundHostPaths: List<String>,
     probes: HostProbes,
     operations: MutableList<InnerSandboxOperation>,
 ) {
+    val tierPaths = tiers.map { it.path }
     val masked = mutableListOf<String>()
     fun maskDirectory(path: String) {
         if (path in masked) return
@@ -484,6 +486,7 @@ private fun appendMasks(
             writableDirectories = session.writableDirectories,
         ),
         unwalkedPaths = listOf(session.scratchDir, session.tempDir),
+        writeRoots = listOf(cwd) + tiers.filter { !it.readOnly }.map { it.path },
     )
     excluded.forEach { entry ->
         when (entry.axis) {

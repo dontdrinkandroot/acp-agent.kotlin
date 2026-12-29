@@ -189,7 +189,87 @@ class ExclusionWalkTest {
         // directories, so the guard itself is exercised at its own scale: the constant is the
         // contract (`$HOME` needs 52,435 directories and must stay inside it).
         assertEquals(100_000, MAX_EXCLUDED_DIRECTORIES)
+        assertEquals(1_000_000, MAX_EXCLUDED_ENTRIES)
+        assertEquals(10_000L, MAX_EXCLUDED_WALK_MILLIS)
         val found = walk(project)
         assertTrue(found.isEmpty(), "an empty project reports nothing")
+    }
+
+    @Test
+    fun `the directory bound can be injected and names the root and the bound`() {
+        project.resolve("a/b/c").createDirectories()
+        val failure = assertFailsWith<ExclusionWalkException> {
+            walkExcludedPaths(
+                roots = listOf(project.toString()),
+                exclusions = FileAccessExclusions.create(cwd = project.toString()),
+                limits = ExclusionWalkLimits(maxDirectories = 2),
+            )
+        }
+        assertTrue(failure.message!!.contains(project.toString()), failure.message)
+        assertTrue(failure.message!!.contains("2 directories"), failure.message)
+    }
+
+    @Test
+    fun `the entry bound counts files and directories and names the root`() {
+        project.resolve("one.txt").writeText("1")
+        project.resolve("two.txt").writeText("2")
+        project.resolve("three.txt").writeText("3")
+        val failure = assertFailsWith<ExclusionWalkException> {
+            walkExcludedPaths(
+                roots = listOf(project.toString()),
+                exclusions = FileAccessExclusions.create(cwd = project.toString()),
+                limits = ExclusionWalkLimits(maxEntries = 2),
+            )
+        }
+        assertTrue(failure.message!!.contains(project.toString()), failure.message)
+        assertTrue(failure.message!!.contains("2 entries"), failure.message)
+    }
+
+    @Test
+    fun `the time budget fails the walk naming the root and the budget`() {
+        project.resolve("a/b").createDirectories()
+        var tick = 0L
+        val limits = ExclusionWalkLimits(
+            maxDurationMillis = 100,
+            nowMillis = { tick += 40; tick },
+        )
+        val failure = assertFailsWith<ExclusionWalkException> {
+            walkExcludedPaths(
+                roots = listOf(project.toString()),
+                exclusions = FileAccessExclusions.create(cwd = project.toString()),
+                limits = limits,
+            )
+        }
+        assertTrue(failure.message!!.contains(project.toString()), failure.message)
+        assertTrue(failure.message!!.contains("time budget"), failure.message)
+        assertTrue(failure.message!!.contains("100 ms"), failure.message)
+    }
+
+    @Test
+    fun `a read-only root is not judged on the write axis while a writable root is`() {
+        val readOnly = root.resolve("readonly").createDirectories()
+        readOnly.resolve(".aiignore").writeText("")
+        readOnly.resolve("kept.txt").writeText("x")
+        val writable = root.resolve("writable").createDirectories()
+        writable.resolve(".aiignore").writeText("")
+        val exclusions = FileAccessExclusions.create(cwd = project.toString())
+        val readOnlyFound = walkExcludedPaths(
+            roots = listOf(readOnly.toString()),
+            exclusions = exclusions,
+            writeRoots = emptyList(),
+        )
+        assertTrue(
+            readOnlyFound.isEmpty(),
+            "a read-only mount already refuses writes, so no write-axis mask is needed: $readOnlyFound",
+        )
+        val writableFound = walkExcludedPaths(
+            roots = listOf(writable.toString()),
+            exclusions = exclusions,
+            writeRoots = listOf(writable.toString()),
+        )
+        assertEquals(
+            listOf(ExcludedPath(writable.resolve(".aiignore").toString(), GlobEntryKind.FILE, AccessAxis.WRITE)),
+            writableFound,
+        )
     }
 }

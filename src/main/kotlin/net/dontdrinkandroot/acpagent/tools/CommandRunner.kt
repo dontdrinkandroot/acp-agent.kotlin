@@ -1,7 +1,5 @@
 package net.dontdrinkandroot.acpagent.tools
 
-import net.dontdrinkandroot.acpagent.mounts.RealHostProbes
-
 /**
  * The spawn seam of the command tools ([ToolContext.commandRunner]): one interface for both
  * modes, chosen by [CommandSandbox.commandRunner]. Deliberately required on the context - an
@@ -42,17 +40,21 @@ internal class DirectCommandRunner(
 /**
  * The sandboxed spawn: bound to the session facts and composing the view **per command**, so an
  * entry that appears while a command runs is masked for the next one and an `.aiignore` edit
- * applies from the next command rather than from the turn's cached verdicts.
+ * applies from the next command rather than from the turn's cached verdicts. The composition runs
+ * off the protocol handler under a deadline ([SandboxViewComposer]): it walks host trees with
+ * blocking queries, which must neither freeze the serialized request dispatcher nor outlive a
+ * stalled mount.
  */
 internal class SandboxedCommandRunner(
     private val sandbox: CommandSandbox,
     private val base: InnerSandboxBase,
     private val session: InnerSandboxSession,
     private val timeoutSeconds: Long,
+    private val viewComposer: SandboxViewComposer = SandboxViewComposer(),
 ) : CommandRunner {
     override suspend fun run(command: String, args: List<String>, output: CommandOutputSink?): ProcessResult {
         val helper = sandbox.requireHelper()
-        val view = composeInnerSandboxView(base, session, RealHostProbes())
+        val view = viewComposer.compose(base, session)
         sandbox.reportFindings(view.findings)
         return ProcessRunner.run(
             argv = renderInnerSandboxArgv(helper, view, command, args),

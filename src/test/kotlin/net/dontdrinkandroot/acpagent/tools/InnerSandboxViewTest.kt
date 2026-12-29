@@ -300,6 +300,29 @@ class InnerSandboxViewTest {
     }
 
     @Test
+    fun `a read-only tier emits no write-axis masks while a project inside it keeps them`() {
+        val enclosing = root.resolve("enclosing").createDirectories()
+        val innerProject = enclosing.resolve("project").createDirectories()
+        enclosing.resolve(".aiignore").writeText("")
+        enclosing.resolve(".ddr-acp-agent").createDirectories().resolve("run.json").writeText("{}")
+        innerProject.resolve(".aiignore").writeText("")
+        val view = compose(session(cwd = innerProject.toString(), readable = listOf(enclosing.toString())))
+        val tokens = view.tokens()
+        val outerRule = enclosing.resolve(".aiignore").toString()
+        val outerPolicy = enclosing.resolve(".ddr-acp-agent").toString()
+        assertTrue(
+            view.operations.filterIsInstance<RoBind>()
+                .none { it.destination == outerRule || it.destination == outerPolicy },
+            "a read-only tier's mount already refuses writes; no write-axis mask may be emitted: $tokens",
+        )
+        val innerRule = innerProject.resolve(".aiignore").toString()
+        assertTrue(
+            tokens.containsAll(listOf("--ro-bind", innerRule, innerRule)),
+            "the project inside the read-only tier is writable and keeps its write-axis mask: $tokens",
+        )
+    }
+
+    @Test
     fun `cache and scratch directories are not walked`() {
         project.resolve(".aiignore").writeText("")
         scratch.resolve(".env.local").writeText("SECRET=1\n")

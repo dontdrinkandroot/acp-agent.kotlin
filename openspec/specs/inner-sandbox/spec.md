@@ -384,8 +384,8 @@ answer is never unknown; answering costs no tokens and leaves no session trace.
 
 The view SHALL be composed for every `bash` and `run` invocation, so an entry that appears while
 a command runs is masked for the next one. Composition SHALL NOT create, delete or modify
-anything on the host, and SHALL fail loudly when it exceeds its enumeration bound instead of
-running long.
+anything on the host, SHALL NOT block the agent's handling of other requests, and SHALL fail
+loudly when it exceeds its directory, entry or time bound or its composition deadline.
 
 #### Scenario: A rule edit applies from the next command
 
@@ -404,8 +404,19 @@ running long.
 
 #### Scenario: An oversized tree fails the command
 
-- **WHEN** the composition exceeds its directory bound for a walked root
+- **WHEN** the composition exceeds its directory, entry or time bound for a walked root
 - **THEN** the command fails naming that root and the bound
+
+#### Scenario: A hung host query fails the command without blocking the agent
+
+- **WHEN** a host query of the composition does not answer within the composition deadline
+- **THEN** the command fails naming the deadline and the startup escape, while the agent keeps
+  answering other requests
+
+#### Scenario: A cancelled turn does not wait for a pending composition
+
+- **WHEN** the turn is cancelled while the command view is still being composed
+- **THEN** the tool call ends promptly and no sandbox process is started
 
 ### Requirement: The Android user home persists between commands
 

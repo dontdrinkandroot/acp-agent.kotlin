@@ -368,18 +368,8 @@ stable and an unknown or already closed id answers an empty response without cal
   `readProjectMcpConfig(cwd)` the strict, literal-only MCP declaration before any host write; a
   broken one fails that session (`-32603`, naming the file), not the process. Sandbox tiers are
   per-session facts (`InnerSandboxSession`), never `InnerSandboxBase` ones.
-- **The inner sandbox composes per command, never per turn.** `composeInnerSandboxView`
-  (`tools/InnerSandboxView.kt`) stays pure and write-free; the walk builds its *own*
-  `FileAccessExclusions` (a per-turn instance would replay cached verdicts and break the "rule
-  edit applies from the next command" cadence). `<state dir>/empty-mask` and
-  `<scratch>/tmp/<sessionId>` are prepared at session assembly; a missing one fails the command
-  naming the path. Masks come last and only cover existing entries; a mask's source must never be
-  a bound path (the state directory is masked, the scratch directory is not).
-- **The command view is a whitelist, so it fails closed.** A cwd that is the home directory or an
-  ancestor of it is refused by name (its bind would re-expose `~/.ssh` and friends); a missing
-  mount source, a broken `.aiignore`, an unreadable directory or the 100,000-directory bound all
-  fail the command instead of widening or narrowing the view. `--no-sandbox` is the only
-  escape and it is a startup argument - never an env variable.
+- **The inner sandbox composes per command, off the handler and under a deadline.** `composeInnerSandboxView` (`tools/InnerSandboxView.kt`) stays pure; the walk builds its *own* `FileAccessExclusions` (a per-turn instance would break the "rule edit applies from the next command" cadence). `<state dir>/empty-mask` and `<scratch>/tmp/<sessionId>` are prepared at session assembly (a missing one fails the command naming it); masks come last, cover existing entries only, and a mask's source must never be a bound path. `SandboxedCommandRunner` composes through `SandboxViewComposer` (private daemon pool, bounded await): the SDK serializes every handler on one dispatcher, so a blocking walk there freezes `session/cancel`, `/info` and other sessions, while a stalled mount fails the command at the deadline.
+- **The command view is a whitelist, so it fails closed.** A cwd that is the home directory or an ancestor of it is refused by name (its bind would re-expose `~/.ssh` and friends); a missing mount source, a broken `.aiignore`, an unreadable directory or a walk bound (100,000 directories, 1,000,000 entries, 10 s) fails the command instead of widening or narrowing the view. The walk skips the write axis on read-only tiers, stats each entry once and sorts once; `--no-sandbox` is the only escape (a startup argument, never an env variable).
 - **Command output streams in the turn coroutine, never from a reader thread.** A `flow { }`
   collector rejects emissions from another coroutine; `ProcessRunner.run` therefore runs the
   blocking wait and drain in child coroutines on `Dispatchers.IO`, feeds decoded chunks over one
@@ -389,7 +379,7 @@ stable and an unknown or already closed id answers an empty response without cal
   Chunks are never persisted or replayed (`E2eCommandOutputTest`).
 - **`ToolContext.commandRunner` has no default** (like `fileExclusions`): a construction path that
   forgot it must not spawn unsandboxed. `DirectCommandRunner` is the disabled mode,
-  `SandboxedCommandRunner` composes the view per call; both share `shellArgv`.
+  `SandboxedCommandRunner` composes via the bounded composer; both share `shellArgv`.
 - **One writer lease per session beside the record.** `<sessionsDir>/<id>.lease` (`{pid, start_time,
   boot_id}` via `llmWireJson`) names the holder; `.writer.lock` (OS flock + JVM monitor)
   serialises claim/release. Identity (`ProcessIdentity.kt`): PID + `/proc/<pid>/stat` field 22
