@@ -34,6 +34,9 @@ internal class AiIgnoreChain(
     private val parsed = mutableMapOf<Path, List<AiIgnoreRule>>()
     private val failures = mutableMapOf<Path, String>()
 
+    /** The trusted directories that can root a chain, outermost first. */
+    fun trustedRoots(): List<Path> = roots
+
     /**
      * Where the chain of [normalized] begins, or null when the path lies
      * outside every trusted directory - a tree reached through a one-off

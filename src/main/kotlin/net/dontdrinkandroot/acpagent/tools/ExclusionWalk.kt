@@ -27,7 +27,7 @@ internal class ExclusionWalkLimits(
     val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 )
 
-private const val WALK_BOUND_REMEDY =
+internal const val WALK_BOUND_REMEDY =
     "narrow the tier or exclude the tree with an .aiignore rule, or start the agent with --no-sandbox"
 
 /**
@@ -42,17 +42,6 @@ internal class ExclusionWalkException(message: String) : Exception(message)
 internal data class ExcludedPath(val path: String, val kind: GlobEntryKind, val axis: AccessAxis)
 
 /**
- * One directory of the walk queue: whether an ancestor already excludes it on the write axis,
- * and whether the directory lies under a writable root at all (a read-only tier is mounted
- * `--ro-bind`, so its entries need no write-axis mask).
- */
-private class WalkDirectory(
-    val path: NioPath,
-    val writeExcludedAbove: Boolean,
-    val writeAxisRelevant: Boolean,
-)
-
-/**
  * Walks the working directory and the trusted tiers and returns every entry the exclusion policy
  * hides, with the axis that decides how it is masked. Symlinks are never followed (a mask would
  * land on its target) and `.git` is never entered, like the search walker; every depth is
@@ -62,7 +51,8 @@ private class WalkDirectory(
  * by another root is walked once, so a tier nested inside the project cannot report every entry
  * twice (two identical mask destinations would make the command view ambiguous). The walk builds
  * its own policy instance ([FileAccessExclusions]), so the caller decides its cadence; the command
- * view walks per command.
+ * view keeps one [ExclusionWalkCache] per session and revalidates it instead of enumerating an
+ * unchanged tree again, while this function is the uncached walk (a fresh cache).
  *
  * The write axis is judged only for entries below one of [writeRoots] (default: every root). The
  * command view passes the cwd and the writable tiers, because a read-only tier's mount already
@@ -83,102 +73,11 @@ internal fun walkExcludedPaths(
     unwalkedPaths: List<String> = emptyList(),
     writeRoots: List<String> = roots,
     limits: ExclusionWalkLimits = ExclusionWalkLimits(),
-): List<ExcludedPath> {
-    val unwalked = unwalkedPaths.map { NioPath.of(it).toAbsolutePath().normalize() }.toSet()
-    val normalizedWriteRoots = writeRoots.map { NioPath.of(it).toAbsolutePath().normalize() }
-    val found = mutableListOf<ExcludedPath>()
-    val startedAt = limits.nowMillis()
-    var directories = 0
-    var entries = 0
+): List<ExcludedPath> =
+    // The uncached walk: a fresh cache, so nothing is revalidated or kept.
+    ExclusionWalkCache().walk(roots, exclusions, unwalkedPaths, writeRoots, limits)
 
-    fun checkLimits(root: String) {
-        if (directories > limits.maxDirectories) {
-            throw ExclusionWalkException(
-                "the exclusion walk of '$root' exceeded its bound of ${limits.maxDirectories} directories; " +
-                        WALK_BOUND_REMEDY
-            )
-        }
-        if (entries > limits.maxEntries) {
-            throw ExclusionWalkException(
-                "the exclusion walk of '$root' exceeded its bound of ${limits.maxEntries} entries; " +
-                        WALK_BOUND_REMEDY
-            )
-        }
-        if (limits.nowMillis() - startedAt > limits.maxDurationMillis) {
-            throw ExclusionWalkException(
-                "the exclusion walk of '$root' exceeded its time budget of " +
-                        "${durationText(limits.maxDurationMillis)} after $directories directories and " +
-                        "$entries entries; $WALK_BOUND_REMEDY"
-            )
-        }
-    }
-
-    for (root in outermostRoots(roots)) {
-        val start = NioPath.of(root).toAbsolutePath().normalize()
-        if (!Files.isDirectory(start)) continue
-        val pending = ArrayDeque<WalkDirectory>()
-        pending.addLast(
-            WalkDirectory(
-                path = start,
-                writeExcludedAbove = false,
-                writeAxisRelevant = underAny(start, normalizedWriteRoots),
-            )
-        )
-        while (pending.isNotEmpty()) {
-            val current = pending.removeFirst()
-            val directory = current.path
-            directories++
-            checkLimits(root)
-            try {
-                Files.newDirectoryStream(directory).use { stream ->
-                    for (entry in stream) {
-                        entries++
-                        checkLimits(root)
-                        // `.git` is never entered: its object store is VCS metadata, not user
-                        // content, and it would flood both the walk and the resulting mask list.
-                        if (entry.fileName.toString() != GIT_DIR) {
-                            val attributes = attributesOf(entry)
-                            // A symlink is never followed: a mask would land on its target.
-                            if (!attributes.isSymbolicLink) {
-                                val kind =
-                                    if (attributes.isDirectory) GlobEntryKind.DIRECTORY else GlobEntryKind.FILE
-                                if (exclusions.verdict(entry.toString(), kind, AccessAxis.READ)
-                                        is ExclusionVerdict.Excluded
-                                ) {
-                                    found += ExcludedPath(entry.toString(), kind, AccessAxis.READ)
-                                } else {
-                                    val writeAxisRelevant =
-                                        current.writeAxisRelevant || underAny(entry, normalizedWriteRoots)
-                                    val writeExcluded = writeAxisRelevant && (
-                                            current.writeExcludedAbove ||
-                                                    exclusions.verdict(entry.toString(), kind, AccessAxis.WRITE)
-                                                    is ExclusionVerdict.Excluded
-                                            )
-                                    if (writeExcluded && !current.writeExcludedAbove) {
-                                        found += ExcludedPath(entry.toString(), kind, AccessAxis.WRITE)
-                                    }
-                                    if (kind == GlobEntryKind.DIRECTORY && entry.normalize() !in unwalked) {
-                                        pending.addLast(WalkDirectory(entry, writeExcluded, writeAxisRelevant))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (e: IOException) {
-                throw ExclusionWalkException(
-                    "the exclusion walk cannot read directory '$directory': " +
-                            "${e.message ?: e.javaClass.simpleName}; " +
-                            "a subtree left unwalked would leave a hole in the masked view"
-                )
-            }
-        }
-    }
-    found.sortBy { it.path }
-    return found
-}
-
-private fun underAny(path: NioPath, roots: List<NioPath>): Boolean =
+internal fun underAny(path: NioPath, roots: List<NioPath>): Boolean =
     roots.any { path.startsWith(it) }
 
 /**
@@ -186,7 +85,7 @@ private fun underAny(path: NioPath, roots: List<NioPath>): Boolean =
  * the project must not be walked a second time. The spelling of the first covering root is kept,
  * because it names the root in the failure message.
  */
-private fun outermostRoots(roots: List<String>): List<String> {
+internal fun outermostRoots(roots: List<String>): List<String> {
     val normalized = roots.map { NioPath.of(it).toAbsolutePath().normalize() }
     val kept = mutableListOf<NioPath>()
     val result = mutableListOf<String>()
@@ -201,7 +100,7 @@ private fun outermostRoots(roots: List<String>): List<String> {
     return result
 }
 
-private fun attributesOf(entry: NioPath): BasicFileAttributes =
+internal fun attributesOf(entry: NioPath): BasicFileAttributes =
     try {
         Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
     } catch (e: IOException) {

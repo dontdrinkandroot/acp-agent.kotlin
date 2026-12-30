@@ -500,3 +500,46 @@ unusable selected value fails the command naming the variable.
 
 - **WHEN** `sandbox.mountCaches` is false and an SDK is configured
 - **THEN** no SDK mount or Android SDK variable is composed
+
+### Requirement: The exclusion walk revalidates cached directory state across commands
+
+Within a session, a command's exclusion masks SHALL be revalidated from the directory state
+recorded by the previous command instead of re-enumerating every walked root: an unchanged
+directory (same identity and change time) contributes its recorded masks without being enumerated,
+while a changed directory, changed rule file or changed walk input is scanned again. A failed walk
+SHALL commit no state, and reused entries still count against the bounds.
+
+#### Scenario: An unchanged tree reuses its recorded masks
+
+- **WHEN** a second command is composed for a session and the walked directories, rule files and
+  walk inputs did not change
+- **THEN** the view carries the same masks as for the first command and no walked directory is
+  enumerated again
+
+#### Scenario: A change inside a directory is scanned again
+
+- **WHEN** an entry is added to, removed from or renamed in a directory between two commands
+- **THEN** the next command's view reflects the change and only that directory's subtree is
+  enumerated again
+
+#### Scenario: A rule edit is revalidated
+
+- **WHEN** a rule file consulted by the exclusion chain changes between two commands
+- **THEN** the next command evaluates the edited rules for the directories the rule file governs
+
+#### Scenario: A failed walk is retried from scratch
+
+- **WHEN** a walk failed and the cause is gone by the next command
+- **THEN** the next command enumerates the roots afresh and no partial state from the failed walk
+  is reused
+
+#### Scenario: Reused state counts against the bounds
+
+- **WHEN** the revalidated tree exceeds the directory, entry or time bound
+- **THEN** the command fails naming the walked root and the bound
+
+#### Scenario: A new session starts without recorded state
+
+- **WHEN** a second session is created for the same working directory
+- **THEN** its first command enumerates the roots itself, because recorded state is scoped to one
+  session

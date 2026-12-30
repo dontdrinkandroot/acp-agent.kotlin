@@ -107,6 +107,9 @@ internal class FileAccessExclusions private constructor(
     private fun floorRefusal(path: Path, kind: GlobEntryKind, axis: AccessAxis): ExclusionVerdict.Excluded? =
         floor.denyingRule(path, kind, axis)?.let { ExclusionVerdict.Excluded(it, null) }
 
+    /** The outermost trusted directories that root every chain, outermost first. */
+    internal fun chainRoots(): List<Path> = chain.trustedRoots()
+
     /** The floor's verdict for one ancestor directory, without any chain. */
     private fun floorAncestorRefusal(ancestor: Path, axis: AccessAxis): ExclusionVerdict.Excluded? =
         floorRefusal(ancestor, GlobEntryKind.DIRECTORY, axis)

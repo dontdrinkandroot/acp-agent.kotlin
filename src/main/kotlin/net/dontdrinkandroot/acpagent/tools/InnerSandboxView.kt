@@ -47,6 +47,8 @@ internal class InnerSandboxSession(
     val tempDir: String,
     /** `<state dir>/empty-mask`, bound over a read-axis file entry. */
     val emptyMaskFile: String,
+    /** The session's exclusion-walk state, revalidated by every command of the session. */
+    val exclusionWalkCache: ExclusionWalkCache = ExclusionWalkCache(),
 )
 
 /** One operation of the view, ordered exactly as rendered - the typed form of the bwrap argv. */
@@ -476,7 +478,7 @@ private fun appendMasks(
         }
     }
 
-    val excluded = walkExcludedPaths(
+    val excluded = session.exclusionWalkCache.walk(
         roots = listOf(cwd) + tierPaths,
         exclusions = FileAccessExclusions.create(
             cwd = cwd,

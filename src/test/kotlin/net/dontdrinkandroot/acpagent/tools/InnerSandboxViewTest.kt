@@ -24,6 +24,7 @@ import kotlin.test.*
 @Pins("inner-sandbox", "Exclusions bound the command view")
 @Pins("inner-sandbox", "A command receives a rebuilt environment")
 @Pins("inner-sandbox", "The view is composed per command without writing to the host")
+@Pins("inner-sandbox", "The exclusion walk revalidates cached directory state across commands")
 class InnerSandboxViewTest {
 
     private val root: Path = Files.createTempDirectory(fixturesBase(), "inner-sandbox-")
@@ -213,6 +214,40 @@ class InnerSandboxViewTest {
             after.tokens()
                 .containsAll(listOf("--ro-bind", emptyMask.toString(), fresh.resolve(".env.local").toString())),
             "a secret that appeared must be masked by the next composition",
+        )
+    }
+
+    @Test
+    fun `a shared session reuses the recorded walk for an unchanged tree`() {
+        project.resolve(".env.local").writeText("SECRET=1\n")
+        project.resolve("sub").createDirectories().resolve("file.txt").writeText("x")
+        val shared = session()
+        val first = compose(session = shared)
+        assertTrue(shared.exclusionWalkCache.directoriesEnumerated > 0, "the first composition enumerates the roots")
+        val second = compose(session = shared)
+        assertEquals(first.tokens(), second.tokens(), "an unchanged tree composes identical operations")
+        assertEquals(0, shared.exclusionWalkCache.directoriesEnumerated, "no directory is enumerated again")
+    }
+
+    @Test
+    fun `a secret or rule edit between two commands of one session is masked by the second`() {
+        val shared = session()
+        project.resolve(".aiignore").writeText("")
+        val first = compose(session = shared)
+        assertTrue(first.tokens().none { it.contains(".env.local") || it.contains("secret.txt") })
+        Thread.sleep(20)
+        project.resolve(".env.local").writeText("SECRET=1\n")
+        project.resolve(".aiignore").writeText("secret.txt\n")
+        project.resolve("secret.txt").writeText("SECRET=2\n")
+        val second = compose(session = shared)
+        val tokens = second.tokens()
+        assertTrue(
+            tokens.containsAll(listOf("--ro-bind", emptyMask.toString(), project.resolve(".env.local").toString())),
+            "the new secret is masked: $tokens",
+        )
+        assertTrue(
+            tokens.containsAll(listOf("--ro-bind", emptyMask.toString(), project.resolve("secret.txt").toString())),
+            "the edited rule applies: $tokens",
         )
     }
 
